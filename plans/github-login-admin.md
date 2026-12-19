@@ -18,7 +18,7 @@
 - **Deployment** — Local only. Document GitHub OAuth setup. Do not deploy.
 
 ## Progress
-Active: 1 · 0/6 tasks
+Active: 2 · 3/6 tasks
 
 ### Slice 1 — Sign in with GitHub and sign out
 Users can open the app with a GitHub account and end the session.
@@ -31,7 +31,7 @@ Users can open the app with a GitHub account and end the session.
 **Verify:** In the local sign-in browser check, sign in and reload. Confirm the account persists. Sign out and reopen the app. Expect the login page. Sign in after a username change. Confirm one account with the new name and original signup date.
 
 ### Slice 2 — See who registered and who came back
-Admins can check adoption across all registered users.
+Admins can check adoption across all registered users. Recheck the account on foreground return so a tab reflects sign-out or an account change in another tab (slice 1 review).
 
 **Blocked by:** 1
 - [ ] Record authenticated app visits in shellfinch-web and shellfinch-server. Preserve existing accounts and their signup dates.

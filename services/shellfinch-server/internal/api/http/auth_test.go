@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -16,7 +17,6 @@ import (
 
 	"github.com/lwlee2608/shellfinch/internal/auth"
 	"github.com/lwlee2608/shellfinch/internal/db"
-	"github.com/lwlee2608/shellfinch/internal/db/sqlc"
 )
 
 func testDB(t *testing.T) *sql.DB {
@@ -38,7 +38,7 @@ func testRouter(pool *sql.DB, origin, provider string, now func() time.Time) *gi
 	github.UserURL = provider + "/user"
 	gin.SetMode(gin.ReleaseMode)
 	router := gin.New()
-	SetupRoute(router, &Services{Auth: auth.New(github, sqlc.New(pool), now), WebOrigin: origin})
+	SetupRoute(router, &Services{Auth: auth.New(github, pool, now), WebOrigin: origin})
 	return router
 }
 
@@ -65,11 +65,15 @@ func TestAuth(t *testing.T) {
 	now := time.Now()
 	clock := func() time.Time { return now }
 	router := testRouter(pool, origin, provider.URL, clock)
+	var binding *http.Cookie
 	do := func(method, path, from string, cookie *http.Cookie, status int) *http.Response {
 		t.Helper()
 		r := httptest.NewRequest(method, "/api/v1/auth/"+path, nil)
 		if cookie != nil {
 			r.AddCookie(cookie)
+			if cookie.Name == "__Host-shellfinch-session" && binding != nil {
+				r.AddCookie(binding)
+			}
 		}
 		r.Header.Set("Origin", from)
 		rec := httptest.NewRecorder()
@@ -103,6 +107,7 @@ func TestAuth(t *testing.T) {
 		if len(res.Cookies()) != 1 || res.Cookies()[0].Name != "__Host-shellfinch-session" {
 			t.Fatal("callback must only set the session cookie")
 		}
+		binding = cookie
 		session := res.Cookies()[0]
 		for _, c := range []*http.Cookie{cookie, session} {
 			if !c.Secure || !c.HttpOnly || c.SameSite != http.SameSiteLaxMode || c.Domain != "" || c.Path != "/" || strings.Contains(logs.String(), c.Value) {
@@ -177,7 +182,8 @@ func TestLogoutOverlappingLogin(t *testing.T) {
 	}))
 	defer provider.Close()
 	now := time.Now()
-	router := testRouter(testDB(t), origin, provider.URL, func() time.Time { return now })
+	pool := testDB(t)
+	router := testRouter(pool, origin, provider.URL, func() time.Time { return now })
 	do := func(method, path string, cookies ...*http.Cookie) *http.Response {
 		r := httptest.NewRequest(method, "/api/v1/auth/"+path, nil)
 		r.Header.Set("Origin", origin)
@@ -202,18 +208,9 @@ func TestLogoutOverlappingLogin(t *testing.T) {
 			t.Fatal("canceled or replayed callback changed browser cookies")
 		}
 	}
-	login := func() *http.Cookie {
-		path, browser := begin("normal")
-		res := do("GET", path, browser)
-		if res.Header.Get("Location") != "/app" || do("GET", "session", res.Cookies()[0]).StatusCode != 200 {
-			t.Fatal("fresh login failed")
-		}
-		rejected(do("GET", path, browser))
-		return res.Cookies()[0]
-	}
-	logout := func(session, browser *http.Cookie) {
+	logout := func(cookies ...*http.Cookie) {
 		t.Helper()
-		if do("POST", "logout", session, browser).StatusCode != 204 || do("GET", "session", session).StatusCode != 401 {
+		if do("POST", "logout", cookies...).StatusCode != 204 || do("GET", "session", cookies...).StatusCode != 401 {
 			t.Fatal("logout did not end the current session")
 		}
 	}
@@ -231,62 +228,127 @@ func TestLogoutOverlappingLogin(t *testing.T) {
 
 	// Starting a new attempt must not sign out a delivered session.
 	delivered := res.Cookies()[0]
-	begin("retry", delivered, newCookie)
-	if do("GET", "session", delivered).StatusCode != 200 {
+	starts := make(chan *http.Response, 2)
+	for range 2 {
+		go func() { starts <- do("GET", "github", delivered, newCookie) }()
+	}
+	for range 2 {
+		start := <-starts
+		if start.Header.Get("Location") != "/app" || len(start.Cookies()) != 0 {
+			t.Error("overlapping start created another login for an active session")
+		}
+	}
+	if do("GET", "session", delivered, newCookie).StatusCode != 200 {
 		t.Fatal("retry revoked an established session")
 	}
+	// Two first-ever requests may have no shared cookie. A session from one
+	// must never authenticate under the other browser binding.
+	_, original := begin("original")
+	if do("GET", "session", delivered, original).StatusCode != 401 || do("GET", "session", delivered).StatusCode != 401 {
+		t.Fatal("a session escaped its browser binding")
+	}
+	logout(delivered, newCookie)
 
-	session := login()
-	path, browser := begin("pending", session)
-	logout(session, browser)
-	rejected(do("GET", path, session, browser))
+	first, firstCookie := begin("first", original)
+	second, secondCookie := begin("second", original)
+	if firstCookie.Value != secondCookie.Value {
+		t.Error("same original cookies forked the browser into two owners")
+	}
+	logout(secondCookie)
+	rejected(do("GET", first, firstCookie))
+	rejected(do("GET", second, secondCookie))
 
 	for _, replace := range []bool{false, true} {
-		session := login()
-		path, browser := begin("pause", session)
+		_, prior := begin("original")
+		path, browser := begin("pause", prior)
 		result := make(chan *http.Response, 1)
-		go func() { result <- do("GET", path, session, browser) }()
+		go func() { result <- do("GET", path, browser) }()
 		var release chan struct{}
 		select {
 		case release = <-started:
 		case <-time.After(3 * time.Second):
 			t.Fatal("exchange did not start")
 		}
-		rejected(do("GET", strings.Replace(path, "pause", "replay", 1), session, browser))
+		rejected(do("GET", strings.Replace(path, "pause", "replay", 1), browser))
 		if replace {
-			newPath, newCookie := begin("new", session, browser)
-			if do("GET", newPath, newCookie, session).Header.Get("Location") != "/app" {
-				t.Fatal("replacement failed during exchange")
-			}
+			newPath, newCookie := begin("new", prior) // Same cookies as the paused start.
+			logout(newCookie)
+			rejected(do("GET", newPath, newCookie))
 		} else {
-			logout(session, browser)
+			logout(browser)
 		}
 		close(release)
 		rejected(<-result)
-		rejected(do("GET", path, session, browser))
+		rejected(do("GET", path, browser))
 	}
 
 	// A committed callback can arrive after another sign-in starts or logout finishes.
 	for _, replace := range []bool{false, true} {
-		session := login()
-		path, browser := begin("normal", session)
-		late := do("GET", path, session, browser).Cookies()[0]
+		path, browser := begin("normal")
+		late := do("GET", path, browser).Cookies()[0]
 		if browser.MaxAge < late.MaxAge+int(auth.LoginTTL.Seconds()) {
 			t.Fatal("browser may lose its revocation handle before the session expires")
 		}
 		now = now.Add(auth.LoginTTL)
 		begin("unrelated") // Trigger cleanup before delivering the delayed response.
 		if replace {
-			path, browser = begin("replacement", session, browser)
-			if do("GET", "session", late).StatusCode != 401 {
+			path, browser = begin("replacement", browser)
+			if do("GET", "session", late, browser).StatusCode != 401 {
 				t.Fatal("superseded callback remained valid")
 			}
 		}
-		logout(session, browser)
-		rejected(do("GET", path, session, browser))
-		if do("GET", "session", late).StatusCode != 401 {
+		logout(browser)
+		rejected(do("GET", path, browser))
+		if do("GET", "session", late, browser).StatusCode != 401 {
 			t.Errorf("late callback restored the session (replacement=%t)", replace)
 		}
 	}
-	login()
+
+	// Hold the only DB connection until the callback is waiting for its write.
+	pool.SetMaxOpenConns(1)
+	for _, cancel := range []string{"logout", "replace", "expiry"} {
+		if _, err := pool.Exec("DELETE FROM users"); err != nil {
+			t.Fatal(err)
+		}
+		if cancel != "logout" {
+			if _, err := pool.Exec("INSERT INTO users (github_id, username) VALUES (42, 'original')"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		conn, err := pool.Conn(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		waits := pool.Stats().WaitCount
+		path, browser := begin("normal")
+		result := make(chan *http.Response, 1)
+		go func() { result <- do("GET", path, browser) }()
+		deadline := time.Now().Add(3 * time.Second)
+		for pool.Stats().WaitCount == waits {
+			if time.Now().After(deadline) {
+				conn.Close()
+				t.Fatal("callback never reached SQLite")
+			}
+			runtime.Gosched()
+		}
+		begin("unrelated")
+		switch cancel {
+		case "logout":
+			logout(browser)
+		case "replace":
+			begin("replacement", browser)
+		case "expiry":
+			now = now.Add(auth.LoginTTL)
+		}
+		conn.Close()
+		rejected(<-result)
+		var count int
+		if err := pool.QueryRow("SELECT count(*) FROM users WHERE username = 'finch'").Scan(&count); err != nil || count != 0 {
+			t.Fatalf("%s during registration committed a user change", cancel)
+		}
+	}
+	path, browser := begin("normal")
+	if do("GET", path, browser).Header.Get("Location") != "/app" {
+		t.Fatal("fresh login failed after cancellation")
+	}
 }

@@ -15,7 +15,6 @@ import (
 	internalhttp "github.com/lwlee2608/shellfinch/internal/api/http"
 	"github.com/lwlee2608/shellfinch/internal/auth"
 	"github.com/lwlee2608/shellfinch/internal/db"
-	"github.com/lwlee2608/shellfinch/internal/db/sqlc"
 )
 
 var AppVersion = "dev"
@@ -46,7 +45,7 @@ func main() {
 	}
 
 	services := &internalhttp.Services{
-		Auth:      auth.New(auth.NewGitHub(config.Auth), sqlc.New(dbPool), time.Now),
+		Auth:      auth.New(auth.NewGitHub(config.Auth), dbPool, time.Now),
 		WebOrigin: config.Auth.WebOrigin,
 	}
 

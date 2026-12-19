@@ -3,8 +3,8 @@ package auth
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"errors"
-	"maps"
 	"sync"
 	"time"
 
@@ -18,126 +18,142 @@ const (
 	SessionTTL = 24 * time.Hour
 )
 
-type login struct {
+// A browser has one current attempt or one session. The binding is stable
+// across tabs; a new secret is required to authenticate after each login.
+type browser struct {
+	mu              sync.Mutex
 	state, verifier string
+	key             string
+	githubID        int64
 	expires         time.Time
-	claimed         bool
-	issued          string
-}
-
-type session struct {
-	githubID int64
-	expires  time.Time
 }
 
 type Service struct {
 	github GitHub
-	users  *sqlc.Queries
+	pool   *sql.DB
 	now    func() time.Time
 
 	mu        sync.Mutex
-	logins    map[string]*login
-	sessions  map[string]session
+	browsers  map[string]*browser
 	nextSweep time.Time
 }
 
-func New(github GitHub, users *sqlc.Queries, now func() time.Time) *Service {
-	return &Service{
-		github: github, users: users, now: now,
-		logins: make(map[string]*login), sessions: make(map[string]session),
-	}
+func New(github GitHub, pool *sql.DB, now func() time.Time) *Service {
+	return &Service{github: github, pool: pool, now: now, browsers: make(map[string]*browser)}
 }
 
-// retireLogin runs under mu. If the session cookie has not reached the
-// browser, revoking the attempt must also revoke its delayed response.
-func (s *Service) retireLogin(browser, delivered string) {
-	if l := s.logins[browser]; l != nil {
-		if l.issued != delivered {
-			delete(s.sessions, l.issued)
-		}
-		delete(s.logins, browser)
-	}
+func (s *Service) lookup(id string) *browser {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.browsers[id]
 }
 
-func (s *Service) Begin(priorLogin, currentSession string) (browser, redirect string) {
+func (s *Service) Begin(id, key string) (binding, redirect string) {
 	if s.github.OAuth.ClientID == "" {
-		return "", ""
+		return "", "/login?error=unavailable"
 	}
-	browser = rand.Text()
 	state, verifier := rand.Text(), oauth2.GenerateVerifier()
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	now := s.now()
 	if !now.Before(s.nextSweep) {
-		maps.DeleteFunc(s.logins, func(_ string, l *login) bool { return !now.Before(l.expires) })
-		maps.DeleteFunc(s.sessions, func(_ string, v session) bool { return !now.Before(v.expires) })
+		for id, b := range s.browsers {
+			// Never wait for another browser's database commit under the map lock.
+			if b.mu.TryLock() {
+				if !now.Before(b.expires) {
+					delete(s.browsers, id)
+				}
+				b.mu.Unlock()
+			}
+		}
 		s.nextSweep = now.Add(time.Minute)
 	}
-	s.retireLogin(priorLogin, currentSession)
-	s.logins[browser] = &login{state: state, verifier: verifier, expires: now.Add(LoginTTL)}
-	return browser, s.github.OAuth.AuthCodeURL(state, oauth2.S256ChallengeOption(verifier))
-}
+	b := s.browsers[id]
+	if b == nil {
+		id = rand.Text()
+		b = &browser{expires: now.Add(LoginTTL)}
+		s.browsers[id] = b
+	}
+	s.mu.Unlock()
 
-func (s *Service) Finish(ctx context.Context, browser, state, code, previous string) (string, error) {
-	s.mu.Lock()
-	l := s.logins[browser]
-	if l == nil || l.claimed || state != l.state || !s.now().Before(l.expires) {
-		s.mu.Unlock()
-		return "", errors.New("invalid or used login")
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if key != "" && key == b.key && s.now().Before(b.expires) {
+		return "", "/app"
 	}
-	// Claim once, but leave the record revocable while GitHub responds.
-	l.claimed = true
-	s.mu.Unlock()
-	if code == "" {
-		return "", errors.New("invalid login")
-	}
-	user, err := s.github.identify(ctx, code, l.verifier)
-	if err != nil {
-		return "", err
-	}
-	s.mu.Lock()
-	active := s.logins[browser] == l && s.now().Before(l.expires)
-	s.mu.Unlock()
-	if !active {
-		return "", ErrSignedOut
-	}
-	_, err = s.users.UpsertUser(ctx, sqlc.UpsertUserParams{GithubID: user.ID, Username: user.Login, Now: s.now().UTC()})
-	if err != nil {
-		return "", err
-	}
-	key := rand.Text()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.logins[browser] != l || !s.now().Before(l.expires) {
-		return "", ErrSignedOut
-	}
-	// Keep revocation possible after the short OAuth deadline, even if
-	// another browser triggers cleanup before this response arrives.
-	l.issued = key
-	l.expires = s.now().Add(SessionTTL)
-	l.state, l.verifier = "", ""
-	delete(s.sessions, previous)
-	s.sessions[key] = session{user.ID, l.expires}
-	return key, nil
+	b.state, b.verifier = state, verifier
+	b.key, b.githubID = "", 0
+	b.expires = s.now().Add(LoginTTL)
+	return id, s.github.OAuth.AuthCodeURL(state, oauth2.S256ChallengeOption(verifier))
 }
 
 var ErrSignedOut = errors.New("signed out")
 
-func (s *Service) Current(ctx context.Context, key string) (sqlc.User, error) {
-	s.mu.Lock()
-	v, ok := s.sessions[key]
-	if !ok || !s.now().Before(v.expires) {
-		delete(s.sessions, key)
-		s.mu.Unlock()
-		return sqlc.User{}, ErrSignedOut
+func (s *Service) Finish(ctx context.Context, id, state, code string) (string, error) {
+	b := s.lookup(id)
+	if b == nil {
+		return "", ErrSignedOut
 	}
-	s.mu.Unlock()
-	return s.users.GetUser(ctx, v.githubID)
+	b.mu.Lock()
+	if state == "" || state != b.state || b.verifier == "" || !s.now().Before(b.expires) {
+		b.mu.Unlock()
+		return "", ErrSignedOut
+	}
+	verifier := b.verifier
+	b.verifier = "" // Claim once; retain state to detect replacement or logout.
+	b.mu.Unlock()
+	if code == "" {
+		return "", ErrSignedOut
+	}
+	user, err := s.github.identify(ctx, code, verifier)
+	if err != nil {
+		return "", err
+	}
+	tx, err := s.pool.BeginTx(ctx, nil)
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	_, err = sqlc.New(tx).UpsertUser(ctx, sqlc.UpsertUserParams{GithubID: user.ID, Username: user.Login, Now: s.now().UTC()})
+	if err != nil {
+		return "", err
+	}
+	key := rand.Text()
+	// Only this browser's logout/replacement must serialize with commit.
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.state != state || !s.now().Before(b.expires) {
+		return "", ErrSignedOut
+	}
+	if err := tx.Commit(); err != nil {
+		return "", err
+	}
+	b.state = ""
+	b.key, b.githubID = key, user.ID
+	b.expires = s.now().Add(SessionTTL)
+	return key, nil
 }
 
-func (s *Service) SignOut(key, browser string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	delete(s.sessions, key)
-	s.retireLogin(browser, "")
+func (s *Service) Current(ctx context.Context, id, key string) (sqlc.User, error) {
+	b := s.lookup(id)
+	if b == nil {
+		return sqlc.User{}, ErrSignedOut
+	}
+	b.mu.Lock()
+	valid := key != "" && b.key == key && s.now().Before(b.expires)
+	githubID := b.githubID
+	b.mu.Unlock()
+	if !valid {
+		return sqlc.User{}, ErrSignedOut
+	}
+	return sqlc.New(s.pool).GetUser(ctx, githubID)
+}
+
+func (s *Service) SignOut(id string) {
+	if b := s.lookup(id); b != nil {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		b.state, b.verifier, b.key = "", "", ""
+		b.githubID = 0
+		b.expires = time.Time{}
+	}
 }

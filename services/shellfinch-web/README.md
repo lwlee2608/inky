@@ -46,6 +46,9 @@ process environment, then `auth.adminIDs` in `application.yml`. An explicit `AUT
 access to everyone, even if a lower-priority source lists admins. The default is no admins.
 The `.env` file is optional. If it exists but cannot be loaded, the server stops at startup.
 
+In `application.yml`, Adder requires `adminIDs` to be a string. Under `auth`, quote the entire value:
+`adminIDs: "42"` for one admin or `adminIDs: "42,99"` for two. Adder ignores an unquoted number.
+
 Sign in as a configured admin and open **Admin console** from `/app`. The server checks each list
 request. The console shows all accounts, including those with no visits. Times are UTC. A visible
 app open or return updates the last visit. Each UTC day counts once per account. GitHub sign-in,

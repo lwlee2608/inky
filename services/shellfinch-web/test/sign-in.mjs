@@ -52,6 +52,29 @@ try {
     Object.defineProperty(document, "visibilityState", { configurable: true, value });
     document.dispatchEvent(new Event("visibilitychange"));
   }, state);
+  const focus = (tab) => tab.evaluate(() => {
+    if (document.visibilityState !== "visible") throw new Error("Expected a visible window");
+    window.dispatchEvent(new FocusEvent("focus"));
+  });
+  // Hold a real admin result past the next focus, even if fetch has been aborted.
+  const holdResult = async (tab, path) => {
+    await tab.evaluate((url) => {
+      const original = window.fetch;
+      window.fetch = async (input, options) => {
+        const response = await original(input, options);
+        if (input === url && response.ok) {
+          window.fetch = original;
+          const data = await response.json();
+          response.json = () => new Promise((resolve) => {
+            window.releaseResult = () => resolve(data);
+          });
+        }
+        return response;
+      };
+    }, path);
+    await focus(tab);
+    await tab.waitForFunction(() => !!window.releaseResult);
+  };
   const login = page.getByRole("link", { name: "Sign in with GitHub" });
   const account = (name) => page.getByText(`@${name}`, { exact: true }).waitFor();
   const admin = page.getByRole("link", { name: "Admin console" });
@@ -70,6 +93,17 @@ try {
 
   await visibility("hidden");
   await fixture("tuesday");
+  await page.evaluate(() => {
+    const original = window.fetch;
+    let requested = false;
+    window.fetch = (...args) => {
+      requested = true;
+      return original(...args);
+    };
+    window.dispatchEvent(new FocusEvent("focus"));
+    window.fetch = original;
+    if (requested) throw new Error("Hidden focus sent a request");
+  });
   const returned = page.waitForResponse(`${origin}/api/v1/auth/visit`);
   await visibility("visible");
   assert((await returned).ok());
@@ -102,9 +136,12 @@ try {
   const accountTab = await context.newPage();
   await accountTab.goto(`${origin}/app`);
   await accountTab.getByText("@operator", { exact: true }).waitFor();
-  await visibility("hidden", accountTab);
   await fixture("later");
   await admin.click();
+  await page.getByRole("table").waitFor();
+  await page.evaluate(() => window.dispatchEvent(new FocusEvent("blur")));
+  assert.equal(await page.getByRole("table").count(), 0);
+  await focus(page);
   await page.getByRole("table").waitFor();
   const rows = await page.locator("tbody tr").evaluateAll((rows) =>
     rows.map((row) => [...row.cells].map((cell) => cell.textContent)));
@@ -114,24 +151,50 @@ try {
   ]);
   console.log("Admin sees both accounts; opening the console at 10:00 UTC did not count as a visit", rows);
 
-  await visibility("hidden");
-  assert.equal(await page.getByRole("table").count(), 0);
+  await accountTab.evaluate(() => window.dispatchEvent(new FocusEvent("blur")));
+  assert.equal(await accountTab.getByText("@operator").count(), 0);
   await logout.click();
   await otherLogin.waitFor();
   await denied(401);
-  await visibility("visible", accountTab);
+  await focus(accountTab);
   await accountTab.waitForURL(`${origin}/login`);
-  await visibility("visible");
+  await focus(page);
   await login.waitFor();
   await page.goto(`${origin}/app`);
   await login.waitFor();
   assert.equal(page.url(), `${origin}/login`);
   console.log("Signed out; list API denied and both console and app returned to /login");
 
+  await otherLogin.click();
+  await other.getByText("@operator", { exact: true }).waitFor();
+  await page.goto(`${origin}/admin`);
+  await page.getByRole("table").waitFor();
+  await accountTab.goto(`${origin}/app`);
+  await accountTab.getByText("@operator", { exact: true }).waitFor();
+  await holdResult(page, "/api/v1/admin/users");
+  await holdResult(accountTab, "/api/v1/auth/visit");
+  assert.equal(await page.getByRole("table").count(), 0);
+  assert.equal(await accountTab.getByText("@operator").count(), 0);
+  await logout.click();
+  await otherLogin.waitFor();
   await fixture("rename");
-  await login.click();
-  await account("after-rename");
-  await page.getByText("2026-01-05", { exact: true }).waitFor();
+  await otherLogin.click();
+  await other.getByText("@after-rename", { exact: true }).waitFor();
+  await focus(page);
+  await focus(accountTab);
+  await page.getByText("Access denied.", { exact: false }).waitFor();
+  await accountTab.getByText("@after-rename", { exact: true }).waitFor();
+  for (const tab of [page, accountTab]) {
+    await tab.evaluate(async () => {
+      window.releaseResult();
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    });
+  }
+  assert.equal(await page.getByRole("table").count(), 0);
+  assert.equal(await accountTab.getByRole("link", { name: "Admin console" }).count(), 0);
+  await accountTab.getByText("@after-rename", { exact: true }).waitFor();
+  await accountTab.getByText("2026-01-05", { exact: true }).waitFor();
+  console.log("Focus without visibility change rechecked both views; delayed admin results discarded");
   for (const value of ["fixture-code", "fixture-token", session.value, "state="]) {
     assert(!logs.includes(value), "Credential in dev proxy logs");
   }

@@ -39,7 +39,11 @@ trust a device or grant terminal access.
 
 Set `AUTH_ADMINIDS` in `../shellfinch-server/.env` to a comma-separated list of numeric GitHub
 account IDs, for example `AUTH_ADMINIDS=42,99`. Use each GitHub profile's numeric `id`, not the
-username. Leave the setting empty to deny access to everyone. Restart the server after a change.
+username. Restart the server after a change.
+
+The server uses the first setting present: `AUTH_ADMINIDS` in `.env`, then `AUTH_ADMINIDS` in the
+process environment, then `auth.adminIDs` in `application.yml`. An explicit `AUTH_ADMINIDS=` denies
+access to everyone, even if a lower-priority source lists admins. The default is no admins.
 
 Sign in as a configured admin and open **Admin console** from `/app`. The server checks each list
 request. The console shows all accounts, including those with no visits. Times are UTC. A visible

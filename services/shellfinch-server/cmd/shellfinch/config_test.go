@@ -24,6 +24,9 @@ func TestAuthConfig(t *testing.T) {
 	t.Setenv("AUTH_CLIENTID", "")
 	t.Setenv("AUTH_CLIENTSECRET", "")
 	t.Setenv("AUTH_ADMINIDS", "")
+	if err := os.Unsetenv("AUTH_ADMINIDS"); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Unsetenv("AUTH_WEBORIGIN"); err != nil {
 		t.Fatal(err)
 	}
@@ -38,6 +41,10 @@ func TestAuthConfig(t *testing.T) {
 	}
 	if err := InitConfig(); err != nil || config.Auth.AdminIDs != "42,99" {
 		t.Fatal("incorrect auth.adminIDs YAML binding")
+	}
+	t.Setenv("AUTH_ADMINIDS", "")
+	if err := InitConfig(); err != nil || config.Auth.AdminIDs != "" {
+		t.Fatal("explicitly empty environment must revoke YAML admins")
 	}
 	want := auth.Config{WebOrigin: "https://web.test", ClientID: "test-id", ClientSecret: "test-secret", AdminIDs: "42, 12345678901"}
 	t.Setenv("AUTH_WEBORIGIN", want.WebOrigin)
@@ -59,5 +66,11 @@ func TestAuthConfig(t *testing.T) {
 	t.Logf("overridden auth.adminIDs: %q", config.Auth.AdminIDs)
 	if output, err := os.ReadFile(file.Name()); err != nil || bytes.Contains(output, []byte(want.ClientSecret)) {
 		t.Fatal("debug config log must not contain the client secret")
+	}
+	if err := os.WriteFile(".env", []byte("AUTH_ADMINIDS=\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := InitConfig(); err != nil || config.Auth.AdminIDs != "" {
+		t.Fatal("explicitly empty .env must revoke both environment and YAML admins")
 	}
 }

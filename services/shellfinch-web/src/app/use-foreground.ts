@@ -37,6 +37,12 @@ export function useForeground<T>(path: string, method: "GET" | "POST") {
       }
     }
 
+    function refocus() {
+      // Two windows can stay visible while the session changes in one of them.
+      hide();
+      void show();
+    }
+
     function visibilityChanged() {
       if (document.visibilityState === "visible") void show();
       else hide();
@@ -44,11 +50,15 @@ export function useForeground<T>(path: string, method: "GET" | "POST") {
 
     void show();
     document.addEventListener("visibilitychange", visibilityChanged);
+    window.addEventListener("blur", hide);
+    window.addEventListener("focus", refocus);
     window.addEventListener("pagehide", hide);
     window.addEventListener("pageshow", show);
     return () => {
       active?.abort();
       document.removeEventListener("visibilitychange", visibilityChanged);
+      window.removeEventListener("blur", hide);
+      window.removeEventListener("focus", refocus);
       window.removeEventListener("pagehide", hide);
       window.removeEventListener("pageshow", show);
     };

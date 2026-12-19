@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"strings"
 
 	"github.com/joho/godotenv"
@@ -35,6 +36,11 @@ func InitConfig() error {
 
 	if err := adder.Unmarshal(&config); err != nil {
 		return err
+	}
+
+	// Adder skips empty env values. An explicit empty allowlist revokes YAML grants.
+	if ids, set := os.LookupEnv("AUTH_ADMINIDS"); set && ids == "" {
+		config.Auth.AdminIDs = ""
 	}
 
 	initLogger(config.Log.Level)

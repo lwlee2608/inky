@@ -1,0 +1,6 @@
+log:
+  level: debug
+http:
+  port: 8080
+db:
+  path: data/shellfinch.db

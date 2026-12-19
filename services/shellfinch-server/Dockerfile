@@ -20,6 +20,7 @@ RUN apk add --no-cache ca-certificates
 COPY application.yml /go/bin/application.yml
 COPY --from=build-env /build/app .
 
+ENV LOG_LEVEL=info
 ENV DB_PATH=/data/shellfinch.db
 
 EXPOSE 8080

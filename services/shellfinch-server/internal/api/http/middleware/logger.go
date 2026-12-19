@@ -12,12 +12,10 @@ func RequestLogger() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		start := time.Now()
 		path := c.Request.URL.Path
-		query := c.Request.URL.RawQuery
 
 		slog.Debug("Incoming request",
 			"method", c.Request.Method,
 			"path", path,
-			"query", query,
 			"client_ip", c.ClientIP(),
 		)
 

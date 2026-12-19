@@ -1,13 +1,13 @@
 package main
 
 import (
-	"log/slog"
 	"strings"
 
 	"github.com/joho/godotenv"
 	"github.com/lwlee2608/adder"
 
 	"github.com/lwlee2608/shellfinch/internal/api/http"
+	"github.com/lwlee2608/shellfinch/internal/auth"
 	"github.com/lwlee2608/shellfinch/internal/db"
 )
 
@@ -15,6 +15,7 @@ type Config struct {
 	Log  LogConfig
 	Http http.Config
 	DB   db.Config
+	Auth auth.Config
 }
 
 var config Config
@@ -38,13 +39,5 @@ func InitConfig() error {
 
 	initLogger(config.Log.Level)
 
-	if strings.ToUpper(config.Log.Level) == LOG_LEVEL_DEBUG {
-		configJSON, err := adder.PrettyJSON(config)
-		if err == nil {
-			slog.Debug("Config loaded:")
-			slog.Debug(configJSON)
-		}
-	}
-
-	return nil
+	return config.Auth.Validate()
 }

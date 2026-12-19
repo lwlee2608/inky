@@ -24,9 +24,9 @@ Active: 1 · 0/6 tasks
 Users can open the app with a GitHub account and end the session.
 
 **Blocked by:** none
-- [ ] Add GitHub sign-in, registration and session checks to shellfinch-server. Protect secrets in all log modes.
-- [ ] Add the login page, account view and sign-out action to shellfinch-web.
-- [ ] Document the OAuth callback through the web proxy. Add a simulated provider and clock for local browser tests only.
+- [x] Add GitHub sign-in, registration and session checks to shellfinch-server. Protect secrets in all log modes.
+- [x] Add the login page, account view and sign-out action to shellfinch-web.
+- [x] Document the OAuth callback through the web proxy. Add a simulated provider and clock for local browser tests only.
 
 **Verify:** In the local sign-in browser check, sign in and reload. Confirm the account persists. Sign out and reopen the app. Expect the login page. Sign in after a username change. Confirm one account with the new name and original signup date.
 

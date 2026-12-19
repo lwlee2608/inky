@@ -7,6 +7,7 @@ package sqlc
 
 import (
 	"context"
+	"time"
 )
 
 const getUser = `-- name: GetUser :one
@@ -28,22 +29,23 @@ func (q *Queries) GetUser(ctx context.Context, githubID int64) (User, error) {
 
 const upsertUser = `-- name: UpsertUser :one
 INSERT INTO users (
-    github_id, username
+    github_id, username, created_at, updated_at
 ) VALUES (
-    ?, ?
+    ?, ?, ?3, ?3
 )
 ON CONFLICT (github_id) DO UPDATE
-SET username = excluded.username, updated_at = CURRENT_TIMESTAMP
+SET username = excluded.username, updated_at = excluded.updated_at
 RETURNING github_id, username, created_at, updated_at
 `
 
 type UpsertUserParams struct {
-	GithubID int64  `json:"github_id"`
-	Username string `json:"username"`
+	GithubID int64     `json:"github_id"`
+	Username string    `json:"username"`
+	Now      time.Time `json:"now"`
 }
 
 func (q *Queries) UpsertUser(ctx context.Context, arg UpsertUserParams) (User, error) {
-	row := q.db.QueryRowContext(ctx, upsertUser, arg.GithubID, arg.Username)
+	row := q.db.QueryRowContext(ctx, upsertUser, arg.GithubID, arg.Username, arg.Now)
 	var i User
 	err := row.Scan(
 		&i.GithubID,

@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	internalhttp "github.com/lwlee2608/shellfinch/internal/api/http"
+	"github.com/lwlee2608/shellfinch/internal/auth"
 	"github.com/lwlee2608/shellfinch/internal/db"
 	"github.com/lwlee2608/shellfinch/internal/db/sqlc"
 )
@@ -45,12 +46,12 @@ func main() {
 	}
 
 	services := &internalhttp.Services{
-		Queries: sqlc.New(dbPool),
+		Auth:      auth.New(auth.NewGitHub(config.Auth), sqlc.New(dbPool), time.Now),
+		WebOrigin: config.Auth.WebOrigin,
 	}
 
 	gin.SetMode(gin.ReleaseMode)
 	engine := gin.New()
-	engine.Use(gin.Recovery())
 	// Private ranges cover nginx on the VM and Railway. Behind a public proxy (GKE load balancer, Cloudflare), add its ranges or set TrustedPlatform.
 	engine.SetTrustedProxies([]string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"})
 	internalhttp.SetupRoute(engine, services)

@@ -11,11 +11,7 @@ func ErrorHandler() gin.HandlerFunc {
 		c.Next()
 
 		if len(c.Errors) > 0 {
-			err := c.Errors.Last()
-			slog.Error("Request error",
-				"path", c.Request.URL.Path,
-				"method", c.Request.Method,
-				"error", err.Error())
+			slog.Error("Request error", "path", c.FullPath(), "method", c.Request.Method)
 
 			if !c.Writer.Written() {
 				c.JSON(500, gin.H{

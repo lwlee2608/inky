@@ -18,7 +18,7 @@
 - **Deployment** — Local only. Document GitHub OAuth setup. Do not deploy.
 
 ## Progress
-Active: 2 · 3/6 tasks
+Active: none · 6/6 tasks
 
 ### Slice 1 — Sign in with GitHub and sign out
 Users can open the app with a GitHub account and end the session.

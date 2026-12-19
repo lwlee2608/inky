@@ -1,5 +1,13 @@
 #!/bin/sh
 
+# nginx replaces the request path with any path in BACKEND_URL, so allow only an origin
+BACKEND_URL=$(echo "$BACKEND_URL" | sed 's#/*$##')
+if ! echo "$BACKEND_URL" | grep -qE '^https?://[^/]+$'; then
+    echo "[entrypoint] BACKEND_URL must be an origin such as http://server:8080, got '${BACKEND_URL}'" >&2
+    exit 1
+fi
+export BACKEND_URL
+
 # Extract DNS resolver from /etc/resolv.conf for nginx dynamic resolution
 # (needed for dynamic upstreams like docker-compose service names or
 # Railway internal hostnames such as <service>.railway.internal)

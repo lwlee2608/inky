@@ -9,3 +9,5 @@ Frontend for Shellfinch, built with Next.js + React + TypeScript. `next build` w
 pnpm install
 pnpm dev
 ```
+
+The Docker image requires `BACKEND_URL`, the origin of the server, such as `http://server:8080`.

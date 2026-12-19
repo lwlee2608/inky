@@ -15,7 +15,9 @@ The Docker image requires `BACKEND_URL`, the origin of the server, such as `http
 
 ## Local GitHub sign-in
 
-1. Register a GitHub **OAuth App** with homepage `http://localhost:3000` and authorization callback URL
+1. Register a new GitHub **OAuth App** dedicated to Shellfinch. Do not reuse an app that has requested
+   repository permissions: GitHub can include previously granted permissions in the token. Set the homepage
+   to `http://localhost:3000` and the authorization callback URL to
    `http://localhost:3000/api/v1/auth/github/callback`. Use the web port, not the Go port.
 2. Copy `../shellfinch-server/.env.example` to `../shellfinch-server/.env`. Set `AUTH_CLIENTID` and
    `AUTH_CLIENTSECRET` there only. The server starts without them, but sign-in stays disabled.
@@ -23,8 +25,9 @@ The Docker image requires `BACKEND_URL`, the origin of the server, such as `http
    Open `http://localhost:3000` and choose **Open the app**.
 
 The dev proxy forwards `/api` to `127.0.0.1:8080` before Next can log callback URLs. nginx also forwards
-`/api` for static builds. If you change the web port, match `PORT`, `AUTH_WEBORIGIN` (no trailing slash)
-and the GitHub callback. Use HTTPS outside localhost. Secure cookies require a browser that treats
+`/api` for static builds. If you change the web port, match `PORT`, `AUTH_WEBORIGIN` and the GitHub callback.
+Use lowercase for the origin, without a trailing slash or a default port (`:80` for HTTP, `:443` for HTTPS).
+Use HTTPS outside localhost. Secure cookies require a browser that treats
 localhost as trustworthy, such as Chrome.
 
 The server asks for no repository permissions. It uses the GitHub token once to read the account ID and

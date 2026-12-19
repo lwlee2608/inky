@@ -28,7 +28,8 @@ func setCookie(c *gin.Context, name, value string, ttl time.Duration) {
 }
 
 func (h *AuthHandler) Login(c *gin.Context) {
-	browser, redirect := h.Auth.Begin()
+	priorLogin, _ := c.Cookie(loginCookie)
+	browser, redirect := h.Auth.Begin(priorLogin)
 	if browser == "" {
 		c.Redirect(http.StatusSeeOther, "/login?error=unavailable")
 		return
@@ -40,7 +41,6 @@ func (h *AuthHandler) Login(c *gin.Context) {
 func (h *AuthHandler) Callback(c *gin.Context) {
 	browser, _ := c.Cookie(loginCookie)
 	previous, _ := c.Cookie(sessionCookie)
-	setCookie(c, loginCookie, "", -time.Second)
 	query := c.Request.URL.Query()
 	var code string
 	if !query.Has("error") && len(query["code"]) == 1 && len(query["state"]) == 1 {
@@ -51,6 +51,8 @@ func (h *AuthHandler) Callback(c *gin.Context) {
 		c.Redirect(http.StatusSeeOther, "/login?error=failed")
 		return
 	}
+	// A failed replay must not clear the cookie that lets logout cancel an in-flight callback.
+	setCookie(c, loginCookie, "", -time.Second)
 	setCookie(c, sessionCookie, key, auth.SessionTTL)
 	c.Redirect(http.StatusSeeOther, "/app")
 }

@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -89,7 +90,7 @@ func TestAuth(t *testing.T) {
 	}
 	reject := func(path string, cookie *http.Cookie) {
 		res := do("GET", path, "", cookie, 303)
-		if res.Header.Get("Location") != "/login?error=failed" || len(res.Cookies()) != 1 || res.Cookies()[0].MaxAge >= 0 {
+		if res.Header.Get("Location") != "/login?error=failed" || len(res.Cookies()) != 0 {
 			t.Fatal("invalid callback was not rejected")
 		}
 	}
@@ -148,4 +149,95 @@ func TestAuth(t *testing.T) {
 			t.Fatal("sensitive value in server logs")
 		}
 	}
+}
+
+func TestLogoutOverlappingLogin(t *testing.T) {
+	const origin = "https://example.com"
+	started, release := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/token":
+			if r.PostFormValue("code") == "pause" {
+				close(started)
+				<-release
+			}
+			w.Write([]byte(`{"access_token":"test-token"}`))
+		case "/user":
+			w.Write([]byte(`{"id":42,"login":"finch"}`))
+		}
+	}))
+	defer provider.Close()
+	defer unblock()
+	router := testRouter(testDB(t), origin, provider.URL, time.Now)
+	do := func(method, path string, cookies ...*http.Cookie) *http.Response {
+		r := httptest.NewRequest(method, "/api/v1/auth/"+path, nil)
+		r.Header.Set("Origin", origin)
+		for _, c := range cookies {
+			r.AddCookie(c)
+		}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, r)
+		return rec.Result()
+	}
+	begin := func(code string, cookies ...*http.Cookie) (string, *http.Cookie) {
+		res := do("GET", "github", cookies...)
+		u, err := res.Location()
+		if err != nil {
+			t.Fatal("missing login redirect")
+		}
+		return "github/callback?code=" + code + "&state=" + u.Query().Get("state"), res.Cookies()[0]
+	}
+	rejected := func(res *http.Response) {
+		t.Helper()
+		if res.Header.Get("Location") != "/login?error=failed" || len(res.Cookies()) != 0 {
+			t.Fatal("canceled or replayed callback changed browser cookies")
+		}
+	}
+	login := func() *http.Cookie {
+		path, browser := begin("normal")
+		res := do("GET", path, browser)
+		if res.Header.Get("Location") != "/app" || do("GET", "session", res.Cookies()[1]).StatusCode != 200 {
+			t.Fatal("fresh login failed")
+		}
+		rejected(do("GET", path, browser))
+		return res.Cookies()[1]
+	}
+	logout := func(session, browser *http.Cookie) {
+		t.Helper()
+		if do("POST", "logout", session, browser).StatusCode != 204 || do("GET", "session", session).StatusCode != 401 {
+			t.Fatal("logout did not end the current session")
+		}
+	}
+
+	session := login()
+	path, browser := begin("pending", session)
+	logout(session, browser)
+	rejected(do("GET", path, session, browser))
+
+	session = login()
+	path, browser = begin("pause", session)
+	result := make(chan *http.Response, 1)
+	go func() { result <- do("GET", path, session, browser) }()
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("exchange did not start")
+	}
+	rejected(do("GET", strings.Replace(path, "pause", "replay", 1), session, browser))
+	logout(session, browser)
+	unblock()
+	rejected(<-result)
+	rejected(do("GET", path, session, browser))
+
+	// The callback may have committed before logout but its response may arrive last.
+	session = login()
+	path, browser = begin("normal", session)
+	late := do("GET", path, session, browser).Cookies()[1]
+	logout(session, browser)
+	if do("GET", "session", late).StatusCode != 401 {
+		t.Fatal("late callback cookie restored the session")
+	}
+	login()
 }

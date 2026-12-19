@@ -7,6 +7,7 @@
 
 ## Decisions
 - **Interview depth** — Key decisions only.
+- **Build mode** — Orchestrator. Workers and reviewers: `velocirouter/gpt-6.3-astra`, high effort.
 - **Plan location** — Local plan file.
 - **Adoption** — Count each UTC day with an authenticated app visit once per GitHub account. Do not count logins as visits.
 - **Admins** — The operator configures numeric GitHub IDs on the server. Check every list request on the server and deny access by default. Keep user data out of static pages and caches.

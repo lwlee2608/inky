@@ -40,7 +40,7 @@ func TestSignInBrowser(t *testing.T) {
 		defer mu.Unlock()
 		return now
 	}
-	username := "before-rename"
+	githubID, username := 42, "before-rename"
 	var challenge string
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
@@ -71,17 +71,38 @@ func TestSignInBrowser(t *testing.T) {
 				w.WriteHeader(401)
 				return
 			}
-			json.NewEncoder(w).Encode(map[string]any{"id": 42, "login": username})
-		case "/rename":
-			username = "after-rename"
+			json.NewEncoder(w).Encode(map[string]any{"id": githubID, "login": username})
+		case "/tuesday":
+			u, err := sqlc.New(pool).GetUser(r.Context(), 42)
+			if err != nil || u.ActiveDays != 1 || !u.LastVisitMs.Valid || u.LastVisitMs.Int64 != first.UnixMilli() {
+				t.Error("expected exactly one active day after Monday visits")
+			}
 			now = first.Add(12 * time.Hour)
+			w.WriteHeader(204)
+		case "/admin":
+			githubID, username = 99, "operator"
+			w.WriteHeader(204)
+		case "/later":
+			now = first.Add(13 * time.Hour)
+			w.WriteHeader(204)
+		case "/fail-visits":
+			_, err := pool.ExecContext(r.Context(), `CREATE TRIGGER fail_visits BEFORE UPDATE OF last_visit_ms ON users
+				BEGIN SELECT RAISE(ABORT, 'fixture write failure'); END`)
+			if err != nil {
+				t.Error(err)
+				w.WriteHeader(500)
+				return
+			}
+			w.WriteHeader(204)
+		case "/rename":
+			githubID, username = 42, "after-rename"
 			w.WriteHeader(204)
 		default:
 			w.WriteHeader(404)
 		}
 	}))
 	defer provider.Close()
-	backend := httptest.NewServer(testRouter(pool, origin, provider.URL, clock))
+	backend := httptest.NewServer(testRouter(pool, origin, provider.URL, clock, 99))
 	defer backend.Close()
 	_, backendPort, _ := net.SplitHostPort(backend.Listener.Addr().String())
 
@@ -98,12 +119,12 @@ func TestSignInBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	var count int
-	if err := pool.QueryRow("SELECT count(*) FROM users").Scan(&count); err != nil || count != 1 {
-		t.Fatal("expected exactly one registered account")
+	if err := pool.QueryRow("SELECT count(*) FROM users").Scan(&count); err != nil || count != 2 {
+		t.Fatal("expected exactly two registered accounts")
 	}
 	user, err := sqlc.New(pool).GetUser(t.Context(), 42)
-	if err != nil || user.Username != "after-rename" || !user.CreatedAt.Equal(first) || !user.UpdatedAt.Equal(clock()) {
+	if err != nil || user.Username != "after-rename" || !user.CreatedAt.Equal(first) || !user.UpdatedAt.Equal(clock()) || user.ActiveDays != 2 {
 		t.Fatal("rename must preserve signup time")
 	}
-	t.Log("one account: @after-rename, original signup 2026-01-05 21:00 UTC")
+	t.Log("one row for @after-rename, original signup 2026-01-05 21:00 UTC and two active days")
 }

@@ -1,39 +1,14 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { useForeground } from "../use-foreground";
 
-type User = { username: string; createdAt: string };
+type User = { username: string; createdAt: string; admin: boolean };
 
 export default function Account() {
-  const [user, setUser] = useState<User>();
+  const { data: user, error: loadError } = useForeground<User>("/api/v1/auth/visit", "POST");
   const [error, setError] = useState("");
   const [signingOut, setSigningOut] = useState(false);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    async function checkSession() {
-      try {
-        const response = await fetch("/api/v1/auth/session", {
-          cache: "no-store",
-          signal: controller.signal,
-        });
-        if (response.status === 401) return location.replace("/login");
-        if (!response.ok) throw new Error();
-        setUser(await response.json());
-      } catch {
-        if (!controller.signal.aborted) setError("Could not check your session.");
-      }
-    }
-    function restore(event: PageTransitionEvent) {
-      if (event.persisted) location.reload();
-    }
-    void checkSession();
-    window.addEventListener("pageshow", restore);
-    return () => {
-      controller.abort();
-      window.removeEventListener("pageshow", restore);
-    };
-  }, []);
 
   async function signOut() {
     setSigningOut(true);
@@ -48,16 +23,19 @@ export default function Account() {
     }
   }
 
-  if (!user) {
-    return error ? (
-      <p role="alert">{error} <a href="/app">Retry</a></p>
-    ) : <p role="status">Checking your session…</p>;
-  }
+  if (!user && !loadError) return <p role="status">Checking your session…</p>;
 
   return (
     <>
-      <p>Signed in as <strong>@{user.username}</strong></p>
-      <p>Joined <time dateTime={user.createdAt}>{user.createdAt.slice(0, 10)}</time> (UTC)</p>
+      {user ? (
+        <>
+          <p>Signed in as <strong>@{user.username}</strong></p>
+          <p>Joined <time dateTime={user.createdAt}>{user.createdAt.slice(0, 10)}</time> (UTC)</p>
+          {user.admin && <p><a href="/admin">Admin console</a></p>}
+        </>
+      ) : (
+        <p role="alert">{loadError} <a href="/app">Retry</a></p>
+      )}
       {error && <p role="alert">{error}</p>}
       <button className="action" disabled={signingOut} onClick={signOut}>
         {signingOut ? "Signing out…" : "Sign out"}

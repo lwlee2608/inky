@@ -8,3 +8,4 @@ auth:
   webOrigin: http://localhost:3000
   clientID: ""
   clientSecret: ""
+  adminIDs: ""

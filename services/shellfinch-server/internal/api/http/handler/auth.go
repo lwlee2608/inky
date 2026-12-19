@@ -8,6 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/lwlee2608/shellfinch/internal/auth"
+	"github.com/lwlee2608/shellfinch/internal/db/sqlc"
 )
 
 const (
@@ -57,19 +58,67 @@ func (h *AuthHandler) Callback(c *gin.Context) {
 	c.Redirect(http.StatusSeeOther, "/app")
 }
 
-func (h *AuthHandler) Session(c *gin.Context) {
-	key, _ := c.Cookie(sessionCookie)
+func sessionCookies(c *gin.Context) (string, string) {
 	browser, _ := c.Cookie(loginCookie)
-	user, err := h.Auth.Current(c.Request.Context(), browser, key)
-	if errors.Is(err, auth.ErrSignedOut) {
+	key, _ := c.Cookie(sessionCookie)
+	return browser, key
+}
+
+func sessionError(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, auth.ErrSignedOut):
 		c.Status(http.StatusUnauthorized)
-		return
-	}
-	if err != nil {
+	case errors.Is(err, auth.ErrNotAdmin):
+		c.Status(http.StatusForbidden)
+	default:
 		c.Status(http.StatusInternalServerError)
+	}
+}
+
+func (h *AuthHandler) Session(c *gin.Context) {
+	browser, key := sessionCookies(c)
+	user, err := h.Auth.Current(c.Request.Context(), browser, key)
+	h.account(c, user, err)
+}
+
+func (h *AuthHandler) Visit(c *gin.Context) {
+	if c.GetHeader("Origin") != h.WebOrigin {
+		c.Status(http.StatusForbidden)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"username": user.Username, "createdAt": user.CreatedAt})
+	browser, key := sessionCookies(c)
+	user, err := h.Auth.Visit(c.Request.Context(), browser, key)
+	h.account(c, user, err)
+}
+
+func (h *AuthHandler) account(c *gin.Context, user sqlc.User, err error) {
+	if err != nil {
+		sessionError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"username": user.Username, "createdAt": user.CreatedAt, "admin": h.Auth.IsAdmin(user.GithubID)})
+}
+
+func (h *AuthHandler) Users(c *gin.Context) {
+	browser, key := sessionCookies(c)
+	users, err := h.Auth.ListUsers(c.Request.Context(), browser, key)
+	if err != nil {
+		sessionError(c, err)
+		return
+	}
+	rows := make([]gin.H, 0, len(users))
+	for _, u := range users {
+		var lastVisit *time.Time
+		if u.LastVisitMs.Valid {
+			at := time.UnixMilli(u.LastVisitMs.Int64).UTC()
+			lastVisit = &at
+		}
+		rows = append(rows, gin.H{
+			"username": u.Username, "createdAt": u.CreatedAt.UTC(),
+			"lastVisit": lastVisit, "activeDays": u.ActiveDays,
+		})
+	}
+	c.JSON(http.StatusOK, rows)
 }
 
 func (h *AuthHandler) Logout(c *gin.Context) {

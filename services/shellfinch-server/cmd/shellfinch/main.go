@@ -25,6 +25,12 @@ func main() {
 		os.Exit(1)
 	}
 
+	adminIDs, err := config.Auth.AdminGitHubIDs()
+	if err != nil {
+		slog.Error("Invalid admin configuration", "error", err)
+		os.Exit(1)
+	}
+
 	slog.Info("shellfinch", "version", AppVersion)
 
 	if config.DB.Path == "" {
@@ -45,7 +51,7 @@ func main() {
 	}
 
 	services := &internalhttp.Services{
-		Auth:      auth.New(auth.NewGitHub(config.Auth), dbPool, time.Now),
+		Auth:      auth.New(auth.NewGitHub(config.Auth), dbPool, time.Now, adminIDs),
 		WebOrigin: config.Auth.WebOrigin,
 	}
 

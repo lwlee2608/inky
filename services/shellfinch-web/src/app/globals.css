@@ -14,6 +14,32 @@ main {
   overflow-wrap: anywhere;
 }
 
+.console {
+  max-width: 60rem;
+}
+
+.user-list {
+  overflow-x: auto;
+}
+
+.user-list table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.user-list th,
+.user-list td {
+  padding: 0.75rem;
+  border-bottom: 1px solid #d2dae6;
+}
+
+.user-list thead {
+  background: #eef3fa;
+}
+
 .action {
   display: inline-block;
   border: 0;

@@ -13,11 +13,27 @@ type Config struct {
 	WebOrigin    string
 	ClientID     string
 	ClientSecret string
+	AdminIDs     string
+}
+
+func (c Config) AdminGitHubIDs() ([]int64, error) {
+	var ids []int64
+	if c.AdminIDs == "" {
+		return nil, nil
+	}
+	for part := range strings.SplitSeq(c.AdminIDs, ",") {
+		id, err := strconv.ParseInt(strings.TrimSpace(part), 10, 64)
+		if err != nil || id <= 0 {
+			return nil, errors.New("auth.adminIDs must be a comma-separated list of positive numeric GitHub IDs")
+		}
+		ids = append(ids, id)
+	}
+	return ids, nil
 }
 
 var dnsName = regexp.MustCompile(`^([a-z0-9-]+\.)*[a-z][a-z0-9-]*\.?$`)
 
-// Logout compares Origin exactly. Accept the browser's serialized form only.
+// Visit and logout compare Origin exactly. Accept the browser's serialized form only.
 func browserOrigin(origin string) bool {
 	u, err := url.Parse(origin)
 	if err != nil || (u.Scheme != "https" && !(u.Scheme == "http" && u.Hostname() == "localhost")) {

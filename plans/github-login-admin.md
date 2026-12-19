@@ -34,9 +34,9 @@ Users can open the app with a GitHub account and end the session.
 Admins can check adoption across all registered users. Recheck the account on foreground return so a tab reflects sign-out or an account change in another tab (slice 1 review).
 
 **Blocked by:** 1
-- [ ] Record authenticated app visits in shellfinch-web and shellfinch-server. Preserve existing accounts and their signup dates.
-- [ ] Restrict the user list to configured admins in shellfinch-server and document local admin setup.
-- [ ] Add the admin link and read-only console to shellfinch-web. Extend the local browser check to cover visits and admin access.
+- [x] Record authenticated app visits in shellfinch-web and shellfinch-server. Preserve existing accounts and their signup dates.
+- [x] Restrict the user list to configured admins in shellfinch-server and document local admin setup.
+- [x] Add the admin link and read-only console to shellfinch-web. Extend the local browser check to cover visits and admin access.
 
 **Verify:** In the local console browser check, confirm the admin sees both accounts. Two same-day visits count once. A return the next UTC day updates the last visit and count to two. Direct list requests without a session or as a non-admin must fail without user data.
 

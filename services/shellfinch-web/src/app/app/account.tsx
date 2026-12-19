@@ -23,17 +23,19 @@ export default function Account() {
     }
   }
 
-  if (!user) {
-    return loadError ? (
-      <p role="alert">{loadError} <a href="/app">Retry</a></p>
-    ) : <p role="status">Checking your session…</p>;
-  }
+  if (!user && !loadError) return <p role="status">Checking your session…</p>;
 
   return (
     <>
-      <p>Signed in as <strong>@{user.username}</strong></p>
-      <p>Joined <time dateTime={user.createdAt}>{user.createdAt.slice(0, 10)}</time> (UTC)</p>
-      {user.admin && <p><a href="/admin">Admin console</a></p>}
+      {user ? (
+        <>
+          <p>Signed in as <strong>@{user.username}</strong></p>
+          <p>Joined <time dateTime={user.createdAt}>{user.createdAt.slice(0, 10)}</time> (UTC)</p>
+          {user.admin && <p><a href="/admin">Admin console</a></p>}
+        </>
+      ) : (
+        <p role="alert">{loadError} <a href="/app">Retry</a></p>
+      )}
       {error && <p role="alert">{error}</p>}
       <button className="action" disabled={signingOut} onClick={signOut}>
         {signingOut ? "Signing out…" : "Sign out"}

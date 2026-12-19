@@ -9,6 +9,39 @@ import (
 	"github.com/lwlee2608/shellfinch/internal/auth"
 )
 
+func TestBrokenEnvStopsStartup(t *testing.T) {
+	defaults, err := os.ReadFile("../../application.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{"malformed", "unreadable", "broken link", "invalid value"} {
+		t.Run(kind, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			t.Setenv("AUTH_ADMINIDS", "42")
+			if err := os.WriteFile("application.yml", defaults, 0600); err != nil {
+				t.Fatal(err)
+			}
+			var err error
+			switch kind {
+			case "malformed":
+				err = os.WriteFile(".env", []byte("AUTH_ADMINIDS=\nAUTH_CLIENTSECRET=\"fixture-secret"), 0600)
+			case "unreadable":
+				err = os.Mkdir(".env", 0700)
+			case "broken link":
+				err = os.Symlink("missing", ".env")
+			case "invalid value":
+				err = os.WriteFile(".env", []byte("AUTH_ADMINIDS=\x00\n"), 0600)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := InitConfig(); err == nil || err.Error() != "could not load .env" {
+				t.Fatal("broken .env must stop startup without exposing its contents")
+			}
+		})
+	}
+}
+
 func TestAuthConfig(t *testing.T) {
 	defaults, err := os.ReadFile("../../application.yml")
 	if err != nil {

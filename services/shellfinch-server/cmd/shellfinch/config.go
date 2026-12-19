@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"strings"
 
@@ -21,8 +22,31 @@ type Config struct {
 
 var config Config
 
+func loadEnv() error {
+	// Only an absent file is optional. A broken symlink must not restore YAML grants.
+	if _, err := os.Lstat(".env"); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	values, err := godotenv.Read(".env")
+	if err != nil {
+		return err
+	}
+	// godotenv.Overload discards errors from Setenv.
+	for name, value := range values {
+		if err := os.Setenv(name, value); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func InitConfig() error {
-	_ = godotenv.Overload()
+	if err := loadEnv(); err != nil {
+		// Parser errors can contain secrets from the file.
+		return errors.New("could not load .env")
+	}
 
 	adder.SetConfigName("application")
 	adder.AddConfigPath(".")

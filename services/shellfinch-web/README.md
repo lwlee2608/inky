@@ -44,6 +44,7 @@ username. Restart the server after a change.
 The server uses the first setting present: `AUTH_ADMINIDS` in `.env`, then `AUTH_ADMINIDS` in the
 process environment, then `auth.adminIDs` in `application.yml`. An explicit `AUTH_ADMINIDS=` denies
 access to everyone, even if a lower-priority source lists admins. The default is no admins.
+The `.env` file is optional. If it exists but cannot be loaded, the server stops at startup.
 
 Sign in as a configured admin and open **Admin console** from `/app`. The server checks each list
 request. The console shows all accounts, including those with no visits. Times are UTC. A visible

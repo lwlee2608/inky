@@ -195,6 +195,21 @@ try {
   await accountTab.getByText("@after-rename", { exact: true }).waitFor();
   await accountTab.getByText("2026-01-05", { exact: true }).waitFor();
   console.log("Focus without visibility change rechecked both views; delayed admin results discarded");
+  await fixture("fail-visits");
+  const failedVisit = other.waitForResponse(`${origin}/api/v1/auth/visit`);
+  await focus(other);
+  assert.equal((await failedVisit).status(), 500);
+  await other.getByRole("link", { name: "Retry" }).waitFor();
+  assert.equal(await other.getByText("@after-rename").count(), 0);
+  assert.equal((await context.request.get(`${origin}/api/v1/auth/session`)).status(), 200);
+  await other.route("**/api/v1/auth/logout", (route) => route.fulfill({ status: 503 }), { times: 1 });
+  await logout.click();
+  await other.getByText("Could not sign out. Please try again.").waitFor();
+  await logout.click();
+  await otherLogin.waitFor();
+  assert.equal((await context.request.get(`${origin}/api/v1/auth/session`)).status(), 401);
+  console.log("SQLite rejected visit writes; sign-out remained available and retry ended the session");
+
   for (const value of ["fixture-code", "fixture-token", session.value, "state="]) {
     assert(!logs.includes(value), "Credential in dev proxy logs");
   }

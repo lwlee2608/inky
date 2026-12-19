@@ -85,6 +85,15 @@ func TestSignInBrowser(t *testing.T) {
 		case "/later":
 			now = first.Add(13 * time.Hour)
 			w.WriteHeader(204)
+		case "/fail-visits":
+			_, err := pool.ExecContext(r.Context(), `CREATE TRIGGER fail_visits BEFORE UPDATE OF last_visit_ms ON users
+				BEGIN SELECT RAISE(ABORT, 'fixture write failure'); END`)
+			if err != nil {
+				t.Error(err)
+				w.WriteHeader(500)
+				return
+			}
+			w.WriteHeader(204)
 		case "/rename":
 			githubID, username = 42, "after-rename"
 			w.WriteHeader(204)

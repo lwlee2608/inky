@@ -48,7 +48,18 @@ func New(github GitHub, users *sqlc.Queries, now func() time.Time) *Service {
 	}
 }
 
-func (s *Service) Begin(priorLogin string) (browser, redirect string) {
+// retireLogin runs under mu. If the session cookie has not reached the
+// browser, revoking the attempt must also revoke its delayed response.
+func (s *Service) retireLogin(browser, delivered string) {
+	if l := s.logins[browser]; l != nil {
+		if l.issued != delivered {
+			delete(s.sessions, l.issued)
+		}
+		delete(s.logins, browser)
+	}
+}
+
+func (s *Service) Begin(priorLogin, currentSession string) (browser, redirect string) {
 	if s.github.OAuth.ClientID == "" {
 		return "", ""
 	}
@@ -62,7 +73,7 @@ func (s *Service) Begin(priorLogin string) (browser, redirect string) {
 		maps.DeleteFunc(s.sessions, func(_ string, v session) bool { return !now.Before(v.expires) })
 		s.nextSweep = now.Add(time.Minute)
 	}
-	delete(s.logins, priorLogin)
+	s.retireLogin(priorLogin, currentSession)
 	s.logins[browser] = &login{state: state, verifier: verifier, expires: now.Add(LoginTTL)}
 	return browser, s.github.OAuth.AuthCodeURL(state, oauth2.S256ChallengeOption(verifier))
 }
@@ -70,14 +81,14 @@ func (s *Service) Begin(priorLogin string) (browser, redirect string) {
 func (s *Service) Finish(ctx context.Context, browser, state, code, previous string) (string, error) {
 	s.mu.Lock()
 	l := s.logins[browser]
-	if l == nil || l.claimed {
+	if l == nil || l.claimed || state != l.state || !s.now().Before(l.expires) {
 		s.mu.Unlock()
-		return "", errors.New("unknown or used login")
+		return "", errors.New("invalid or used login")
 	}
 	// Claim once, but leave the record revocable while GitHub responds.
 	l.claimed = true
 	s.mu.Unlock()
-	if state != l.state || code == "" || !s.now().Before(l.expires) {
+	if code == "" {
 		return "", errors.New("invalid login")
 	}
 	user, err := s.github.identify(ctx, code, l.verifier)
@@ -100,10 +111,13 @@ func (s *Service) Finish(ctx context.Context, browser, state, code, previous str
 	if s.logins[browser] != l || !s.now().Before(l.expires) {
 		return "", ErrSignedOut
 	}
-	// Logout can race the Set-Cookie response even after issuance.
+	// Keep revocation possible after the short OAuth deadline, even if
+	// another browser triggers cleanup before this response arrives.
 	l.issued = key
+	l.expires = s.now().Add(SessionTTL)
+	l.state, l.verifier = "", ""
 	delete(s.sessions, previous)
-	s.sessions[key] = session{user.ID, s.now().Add(SessionTTL)}
+	s.sessions[key] = session{user.ID, l.expires}
 	return key, nil
 }
 
@@ -125,8 +139,5 @@ func (s *Service) SignOut(key, browser string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.sessions, key)
-	if l := s.logins[browser]; l != nil {
-		delete(s.sessions, l.issued)
-		delete(s.logins, browser)
-	}
+	s.retireLogin(browser, "")
 }

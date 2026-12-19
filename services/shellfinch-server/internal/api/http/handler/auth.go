@@ -29,12 +29,15 @@ func setCookie(c *gin.Context, name, value string, ttl time.Duration) {
 
 func (h *AuthHandler) Login(c *gin.Context) {
 	priorLogin, _ := c.Cookie(loginCookie)
-	browser, redirect := h.Auth.Begin(priorLogin)
+	current, _ := c.Cookie(sessionCookie)
+	browser, redirect := h.Auth.Begin(priorLogin, current)
 	if browser == "" {
 		c.Redirect(http.StatusSeeOther, "/login?error=unavailable")
 		return
 	}
-	setCookie(c, loginCookie, browser, auth.LoginTTL)
+	// Keep the revocation handle as long as a delayed session can be valid.
+	// The server independently expires unclaimed state after LoginTTL.
+	setCookie(c, loginCookie, browser, auth.LoginTTL+auth.SessionTTL)
 	c.Redirect(http.StatusSeeOther, redirect)
 }
 
@@ -42,17 +45,19 @@ func (h *AuthHandler) Callback(c *gin.Context) {
 	browser, _ := c.Cookie(loginCookie)
 	previous, _ := c.Cookie(sessionCookie)
 	query := c.Request.URL.Query()
-	var code string
-	if !query.Has("error") && len(query["code"]) == 1 && len(query["state"]) == 1 {
+	var state, code string
+	if len(query["state"]) == 1 {
+		state = query.Get("state")
+	}
+	if !query.Has("error") && len(query["code"]) == 1 {
 		code = query.Get("code")
 	}
-	key, err := h.Auth.Finish(c.Request.Context(), browser, query.Get("state"), code, previous)
+	key, err := h.Auth.Finish(c.Request.Context(), browser, state, code, previous)
 	if err != nil {
 		c.Redirect(http.StatusSeeOther, "/login?error=failed")
 		return
 	}
-	// A failed replay must not clear the cookie that lets logout cancel an in-flight callback.
-	setCookie(c, loginCookie, "", -time.Second)
+	// A delayed callback must not clear a newer attempt's browser binding.
 	setCookie(c, sessionCookie, key, auth.SessionTTL)
 	c.Redirect(http.StatusSeeOther, "/app")
 }

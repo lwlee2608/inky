@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -101,7 +100,10 @@ func TestAuth(t *testing.T) {
 			t.Fatal("login failed")
 		}
 		reject(path, cookie)
-		session := res.Cookies()[1]
+		if len(res.Cookies()) != 1 || res.Cookies()[0].Name != "__Host-shellfinch-session" {
+			t.Fatal("callback must only set the session cookie")
+		}
+		session := res.Cookies()[0]
 		for _, c := range []*http.Cookie{cookie, session} {
 			if !c.Secure || !c.HttpOnly || c.SameSite != http.SameSiteLaxMode || c.Domain != "" || c.Path != "/" || strings.Contains(logs.String(), c.Value) {
 				t.Fatal("unsafe cookie")
@@ -119,6 +121,7 @@ func TestAuth(t *testing.T) {
 	reject(path+"wrong", cookie)
 	path, cookie = begin()
 	reject(path+"&error=access_denied", cookie)
+	reject(path, cookie) // Matching state is single-use even on provider denial.
 	path, cookie = begin()
 	reject(path+"&state=extra", cookie)
 	path, cookie = begin()
@@ -153,15 +156,19 @@ func TestAuth(t *testing.T) {
 
 func TestLogoutOverlappingLogin(t *testing.T) {
 	const origin = "https://example.com"
-	started, release := make(chan struct{}), make(chan struct{})
-	unblock := sync.OnceFunc(func() { close(release) })
+	started := make(chan chan struct{}, 1)
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/token":
 			if r.PostFormValue("code") == "pause" {
-				close(started)
-				<-release
+				release := make(chan struct{})
+				started <- release
+				select {
+				case <-release:
+				case <-r.Context().Done():
+					return
+				}
 			}
 			w.Write([]byte(`{"access_token":"test-token"}`))
 		case "/user":
@@ -169,8 +176,8 @@ func TestLogoutOverlappingLogin(t *testing.T) {
 		}
 	}))
 	defer provider.Close()
-	defer unblock()
-	router := testRouter(testDB(t), origin, provider.URL, time.Now)
+	now := time.Now()
+	router := testRouter(testDB(t), origin, provider.URL, func() time.Time { return now })
 	do := func(method, path string, cookies ...*http.Cookie) *http.Response {
 		r := httptest.NewRequest(method, "/api/v1/auth/"+path, nil)
 		r.Header.Set("Origin", origin)
@@ -198,11 +205,11 @@ func TestLogoutOverlappingLogin(t *testing.T) {
 	login := func() *http.Cookie {
 		path, browser := begin("normal")
 		res := do("GET", path, browser)
-		if res.Header.Get("Location") != "/app" || do("GET", "session", res.Cookies()[1]).StatusCode != 200 {
+		if res.Header.Get("Location") != "/app" || do("GET", "session", res.Cookies()[0]).StatusCode != 200 {
 			t.Fatal("fresh login failed")
 		}
 		rejected(do("GET", path, browser))
-		return res.Cookies()[1]
+		return res.Cookies()[0]
 	}
 	logout := func(session, browser *http.Cookie) {
 		t.Helper()
@@ -211,33 +218,75 @@ func TestLogoutOverlappingLogin(t *testing.T) {
 		}
 	}
 
+	oldPath, oldCookie := begin("old")
+	newPath, newCookie := begin("new", oldCookie)
+	rejected(do("GET", oldPath, oldCookie))
+	rejected(do("GET", oldPath, newCookie))
+	rejected(do("GET", newPath+"&state=ambiguous", newCookie))
+	res := do("GET", newPath, newCookie)
+	if res.Header.Get("Location") != "/app" {
+		t.Fatal("stale state consumed the newer login")
+	}
+	rejected(do("GET", newPath, newCookie))
+
+	// Starting a new attempt must not sign out a delivered session.
+	delivered := res.Cookies()[0]
+	begin("retry", delivered, newCookie)
+	if do("GET", "session", delivered).StatusCode != 200 {
+		t.Fatal("retry revoked an established session")
+	}
+
 	session := login()
 	path, browser := begin("pending", session)
 	logout(session, browser)
 	rejected(do("GET", path, session, browser))
 
-	session = login()
-	path, browser = begin("pause", session)
-	result := make(chan *http.Response, 1)
-	go func() { result <- do("GET", path, session, browser) }()
-	select {
-	case <-started:
-	case <-time.After(3 * time.Second):
-		t.Fatal("exchange did not start")
+	for _, replace := range []bool{false, true} {
+		session := login()
+		path, browser := begin("pause", session)
+		result := make(chan *http.Response, 1)
+		go func() { result <- do("GET", path, session, browser) }()
+		var release chan struct{}
+		select {
+		case release = <-started:
+		case <-time.After(3 * time.Second):
+			t.Fatal("exchange did not start")
+		}
+		rejected(do("GET", strings.Replace(path, "pause", "replay", 1), session, browser))
+		if replace {
+			newPath, newCookie := begin("new", session, browser)
+			if do("GET", newPath, newCookie, session).Header.Get("Location") != "/app" {
+				t.Fatal("replacement failed during exchange")
+			}
+		} else {
+			logout(session, browser)
+		}
+		close(release)
+		rejected(<-result)
+		rejected(do("GET", path, session, browser))
 	}
-	rejected(do("GET", strings.Replace(path, "pause", "replay", 1), session, browser))
-	logout(session, browser)
-	unblock()
-	rejected(<-result)
-	rejected(do("GET", path, session, browser))
 
-	// The callback may have committed before logout but its response may arrive last.
-	session = login()
-	path, browser = begin("normal", session)
-	late := do("GET", path, session, browser).Cookies()[1]
-	logout(session, browser)
-	if do("GET", "session", late).StatusCode != 401 {
-		t.Fatal("late callback cookie restored the session")
+	// A committed callback can arrive after another sign-in starts or logout finishes.
+	for _, replace := range []bool{false, true} {
+		session := login()
+		path, browser := begin("normal", session)
+		late := do("GET", path, session, browser).Cookies()[0]
+		if browser.MaxAge < late.MaxAge+int(auth.LoginTTL.Seconds()) {
+			t.Fatal("browser may lose its revocation handle before the session expires")
+		}
+		now = now.Add(auth.LoginTTL)
+		begin("unrelated") // Trigger cleanup before delivering the delayed response.
+		if replace {
+			path, browser = begin("replacement", session, browser)
+			if do("GET", "session", late).StatusCode != 401 {
+				t.Fatal("superseded callback remained valid")
+			}
+		}
+		logout(session, browser)
+		rejected(do("GET", path, session, browser))
+		if do("GET", "session", late).StatusCode != 401 {
+			t.Errorf("late callback restored the session (replacement=%t)", replace)
+		}
 	}
 	login()
 }

@@ -23,6 +23,7 @@ func TestAuthConfig(t *testing.T) {
 	t.Setenv("AUTH_WEBORIGIN", "http://localhost:3000")
 	t.Setenv("AUTH_CLIENTID", "")
 	t.Setenv("AUTH_CLIENTSECRET", "")
+	t.Setenv("AUTH_ADMINIDS", "")
 	if err := os.Unsetenv("AUTH_WEBORIGIN"); err != nil {
 		t.Fatal(err)
 	}
@@ -30,10 +31,19 @@ func TestAuthConfig(t *testing.T) {
 		t.Fatal("incorrect auth defaults")
 	}
 
-	want := auth.Config{WebOrigin: "https://web.test", ClientID: "test-id", ClientSecret: "test-secret"}
+	t.Logf("default auth.adminIDs: %q", config.Auth.AdminIDs)
+	withAdmins := bytes.Replace(defaults, []byte(`adminIDs: ""`), []byte(`adminIDs: "42,99"`), 1)
+	if err := os.WriteFile("application.yml", withAdmins, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := InitConfig(); err != nil || config.Auth.AdminIDs != "42,99" {
+		t.Fatal("incorrect auth.adminIDs YAML binding")
+	}
+	want := auth.Config{WebOrigin: "https://web.test", ClientID: "test-id", ClientSecret: "test-secret", AdminIDs: "42, 12345678901"}
 	t.Setenv("AUTH_WEBORIGIN", want.WebOrigin)
 	t.Setenv("AUTH_CLIENTID", want.ClientID)
 	t.Setenv("AUTH_CLIENTSECRET", want.ClientSecret)
+	t.Setenv("AUTH_ADMINIDS", want.AdminIDs)
 	file, err := os.CreateTemp(t.TempDir(), "output")
 	if err != nil {
 		t.Fatal(err)
@@ -46,6 +56,7 @@ func TestAuthConfig(t *testing.T) {
 	if err != nil || config.Auth != want {
 		t.Fatal("incorrect auth environment bindings")
 	}
+	t.Logf("overridden auth.adminIDs: %q", config.Auth.AdminIDs)
 	if output, err := os.ReadFile(file.Name()); err != nil || bytes.Contains(output, []byte(want.ClientSecret)) {
 		t.Fatal("debug config log must not contain the client secret")
 	}

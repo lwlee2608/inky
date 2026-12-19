@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"errors"
+	"slices"
 	"sync"
 	"time"
 
@@ -29,17 +30,18 @@ type browser struct {
 }
 
 type Service struct {
-	github GitHub
-	pool   *sql.DB
-	now    func() time.Time
+	github   GitHub
+	pool     *sql.DB
+	now      func() time.Time
+	adminIDs []int64
 
 	mu        sync.Mutex
 	browsers  map[string]*browser
 	nextSweep time.Time
 }
 
-func New(github GitHub, pool *sql.DB, now func() time.Time) *Service {
-	return &Service{github: github, pool: pool, now: now, browsers: make(map[string]*browser)}
+func New(github GitHub, pool *sql.DB, now func() time.Time, adminIDs []int64) *Service {
+	return &Service{github: github, pool: pool, now: now, adminIDs: adminIDs, browsers: make(map[string]*browser)}
 }
 
 func (s *Service) lookup(id string) *browser {
@@ -77,7 +79,7 @@ func (s *Service) Begin(id, key string) (binding, redirect string) {
 
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if key != "" && key == b.key && s.now().Before(b.expires) {
+	if b.authenticated(key, s.now()) {
 		return "", "/app"
 	}
 	b.state, b.verifier = state, verifier
@@ -133,19 +135,80 @@ func (s *Service) Finish(ctx context.Context, id, state, code string) (string, e
 	return key, nil
 }
 
+func (b *browser) authenticated(key string, now time.Time) bool {
+	return key != "" && b.key == key && now.Before(b.expires)
+}
+
+func (s *Service) sessionID(id, key string) (int64, error) {
+	b := s.lookup(id)
+	if b == nil {
+		return 0, ErrSignedOut
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.authenticated(key, s.now()) {
+		return 0, ErrSignedOut
+	}
+	return b.githubID, nil
+}
+
 func (s *Service) Current(ctx context.Context, id, key string) (sqlc.User, error) {
+	githubID, err := s.sessionID(id, key)
+	if err != nil {
+		return sqlc.User{}, err
+	}
+	return sqlc.New(s.pool).GetUser(ctx, githubID)
+}
+
+func (s *Service) Visit(ctx context.Context, id, key string) (sqlc.User, error) {
+	githubID, err := s.sessionID(id, key)
+	if err != nil {
+		return sqlc.User{}, err
+	}
+	// BEGIN IMMEDIATE orders visits before sampling the clock, even across midnight.
+	tx, err := s.pool.BeginTx(ctx, nil)
+	if err != nil {
+		return sqlc.User{}, err
+	}
+	defer tx.Rollback()
+	user, err := sqlc.New(tx).RecordVisit(ctx, sqlc.RecordVisitParams{GithubID: githubID, VisitMs: s.now().UnixMilli()})
+	if err != nil {
+		return sqlc.User{}, err
+	}
 	b := s.lookup(id)
 	if b == nil {
 		return sqlc.User{}, ErrSignedOut
 	}
 	b.mu.Lock()
-	valid := key != "" && b.key == key && s.now().Before(b.expires)
-	githubID := b.githubID
-	b.mu.Unlock()
-	if !valid {
+	defer b.mu.Unlock()
+	if !b.authenticated(key, s.now()) {
 		return sqlc.User{}, ErrSignedOut
 	}
-	return sqlc.New(s.pool).GetUser(ctx, githubID)
+	return user, tx.Commit()
+}
+
+var ErrNotAdmin = errors.New("not an admin")
+
+func (s *Service) IsAdmin(githubID int64) bool {
+	return slices.Contains(s.adminIDs, githubID)
+}
+
+func (s *Service) ListUsers(ctx context.Context, id, key string) ([]sqlc.User, error) {
+	githubID, err := s.sessionID(id, key)
+	if err != nil {
+		return nil, err
+	}
+	if !s.IsAdmin(githubID) {
+		return nil, ErrNotAdmin
+	}
+	users, err := sqlc.New(s.pool).ListUsers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.sessionID(id, key); err != nil {
+		return nil, err
+	}
+	return users, nil
 }
 
 func (s *Service) SignOut(id string) {

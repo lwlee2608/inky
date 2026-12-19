@@ -11,7 +11,7 @@ import (
 )
 
 const getUser = `-- name: GetUser :one
-SELECT github_id, username, created_at, updated_at FROM users
+SELECT github_id, username, created_at, updated_at, last_visit_ms, active_days FROM users
 WHERE github_id = ? LIMIT 1
 `
 
@@ -23,6 +23,72 @@ func (q *Queries) GetUser(ctx context.Context, githubID int64) (User, error) {
 		&i.Username,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.LastVisitMs,
+		&i.ActiveDays,
+	)
+	return i, err
+}
+
+const listUsers = `-- name: ListUsers :many
+SELECT github_id, username, created_at, updated_at, last_visit_ms, active_days FROM users ORDER BY username COLLATE NOCASE, github_id
+`
+
+func (q *Queries) ListUsers(ctx context.Context) ([]User, error) {
+	rows, err := q.db.QueryContext(ctx, listUsers)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []User{}
+	for rows.Next() {
+		var i User
+		if err := rows.Scan(
+			&i.GithubID,
+			&i.Username,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.LastVisitMs,
+			&i.ActiveDays,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const recordVisit = `-- name: RecordVisit :one
+UPDATE users
+SET active_days = active_days + CASE
+        WHEN last_visit_ms IS NULL OR last_visit_ms / 86400000 < CAST(?1 AS INTEGER) / 86400000 THEN 1
+        ELSE 0 END,
+    last_visit_ms = max(coalesce(last_visit_ms, ?1), ?1)
+WHERE github_id = ?2
+RETURNING github_id, username, created_at, updated_at, last_visit_ms, active_days
+`
+
+type RecordVisitParams struct {
+	VisitMs  int64 `json:"visit_ms"`
+	GithubID int64 `json:"github_id"`
+}
+
+// Unix milliseconds divided by the length of a UTC day give its day number.
+func (q *Queries) RecordVisit(ctx context.Context, arg RecordVisitParams) (User, error) {
+	row := q.db.QueryRowContext(ctx, recordVisit, arg.VisitMs, arg.GithubID)
+	var i User
+	err := row.Scan(
+		&i.GithubID,
+		&i.Username,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.LastVisitMs,
+		&i.ActiveDays,
 	)
 	return i, err
 }
@@ -35,7 +101,7 @@ INSERT INTO users (
 )
 ON CONFLICT (github_id) DO UPDATE
 SET username = excluded.username, updated_at = excluded.updated_at
-RETURNING github_id, username, created_at, updated_at
+RETURNING github_id, username, created_at, updated_at, last_visit_ms, active_days
 `
 
 type UpsertUserParams struct {
@@ -52,6 +118,8 @@ func (q *Queries) UpsertUser(ctx context.Context, arg UpsertUserParams) (User, e
 		&i.Username,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.LastVisitMs,
+		&i.ActiveDays,
 	)
 	return i, err
 }

@@ -28,12 +28,15 @@ func SetupRoute(engine *gin.Engine, srvs *Services) {
 	engine.GET("/health", healthHandler.Check)
 
 	h := handler.AuthHandler{Auth: srvs.Auth, WebOrigin: srvs.WebOrigin}
-	group := engine.Group("/api/v1/auth", func(c *gin.Context) {
+	api := engine.Group("/api/v1", func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
 		c.Header("Referrer-Policy", "no-referrer")
 	})
+	api.GET("/admin/users", h.Users)
+	group := api.Group("/auth")
 	group.GET("/github", h.Login)
 	group.GET("/github/callback", h.Callback)
 	group.GET("/session", h.Session)
+	group.POST("/visit", h.Visit)
 	group.POST("/logout", h.Logout)
 }

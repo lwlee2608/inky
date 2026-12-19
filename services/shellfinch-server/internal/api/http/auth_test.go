@@ -3,6 +3,7 @@ package http
 import (
 	"bytes"
 	"database/sql"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -31,14 +32,14 @@ func testDB(t *testing.T) *sql.DB {
 	return pool
 }
 
-func testRouter(pool *sql.DB, origin, provider string, now func() time.Time) *gin.Engine {
+func testRouter(pool *sql.DB, origin, provider string, now func() time.Time, adminIDs ...int64) *gin.Engine {
 	github := auth.NewGitHub(auth.Config{WebOrigin: origin, ClientID: "test-client", ClientSecret: "test-secret"})
 	github.OAuth.Endpoint.AuthURL = provider + "/authorize"
 	github.OAuth.Endpoint.TokenURL = provider + "/token"
 	github.UserURL = provider + "/user"
 	gin.SetMode(gin.ReleaseMode)
 	router := gin.New()
-	SetupRoute(router, &Services{Auth: auth.New(github, pool, now), WebOrigin: origin})
+	SetupRoute(router, &Services{Auth: auth.New(github, pool, now, adminIDs), WebOrigin: origin})
 	return router
 }
 
@@ -139,16 +140,50 @@ func TestAuth(t *testing.T) {
 	if err := pool.QueryRow("SELECT count(*) FROM users").Scan(&count); err != nil || count != 0 {
 		t.Fatal("failed callback registered an account")
 	}
+	list := func(session *http.Cookie, status int) {
+		t.Helper()
+		r := httptest.NewRequest("GET", "/api/v1/admin/users", nil)
+		r.AddCookie(binding)
+		r.AddCookie(session)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, r)
+		if rec.Code != status || rec.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("unexpected list status %d or cache policy", rec.Code)
+		}
+		if status != 200 {
+			if rec.Body.Len() != 0 {
+				t.Fatal("denial returned data")
+			}
+			return
+		}
+		var rows []map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &rows); err != nil || len(rows) != 1 || len(rows[0]) != 4 ||
+			rows[0]["username"] != "finch" || rows[0]["lastVisit"] != nil || rows[0]["activeDays"] != float64(0) {
+			t.Fatal("expected one registered user with no visits")
+		}
+	}
 	session := login()
+	list(session, 403) // No configured admins.
 	do("POST", "logout", "https://foreign.test", session, 403)
 	do("GET", "session", "", session, 200)
 	do("POST", "logout", origin, session, 204)
 	do("GET", "session", "", session, 401)
+	router = testRouter(pool, origin, provider.URL, clock, 42)
 	session = login()
+	do("POST", "visit", "https://foreign.test", session, 403)
+	do("POST", "visit", origin, nil, 401)
 	now = now.Add(auth.SessionTTL - time.Second)
 	do("GET", "session", "", session, 200)
+	list(session, 200)
+	list(session, 200)
 	now = now.Add(time.Second)
 	do("GET", "session", "", session, 401)
+	do("POST", "visit", origin, session, 401)
+	list(session, 401)
+	session = login()
+	list(session, 200)
+	do("POST", "logout", origin, session, 204)
+	list(session, 401)
 	session = login()
 	router = testRouter(pool, origin, provider.URL, clock)
 	do("GET", "session", "", session, 401)

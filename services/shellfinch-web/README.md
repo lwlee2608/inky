@@ -5,6 +5,7 @@ Frontend for Shellfinch, built with Next.js + React + TypeScript. `next build` w
 - `/`: prerendered landing page
 - `/app`: client-only account view; redirects signed-out users to `/login`
 - `/login`: GitHub sign-in
+- `/admin`: read-only user list for configured admins
 
 ```bash
 pnpm install
@@ -34,6 +35,17 @@ The server asks for no repository permissions. It uses the GitHub token once to 
 username, then discards it. Sign-out, 24 hours or a server restart ends the session. Signing in does not
 trust a device or grant terminal access.
 
+## Local admin setup
+
+Set `AUTH_ADMINIDS` in `../shellfinch-server/.env` to a comma-separated list of numeric GitHub
+account IDs, for example `AUTH_ADMINIDS=42,99`. Use each GitHub profile's numeric `id`, not the
+username. Leave the setting empty to deny access to everyone. Restart the server after a change.
+
+Sign in as a configured admin and open **Admin console** from `/app`. The server checks each list
+request. The console shows all accounts, including those with no visits. Times are UTC. A visible
+app open or return updates the last visit. Each UTC day counts once per account. GitHub sign-in,
+background requests and the console itself do not count. Existing accounts start with no visits.
+
 ## Local browser check
 
 With Go, Node, Google Chrome and the web dependencies installed, run this from the web directory in a
@@ -45,4 +57,6 @@ make -C ../shellfinch-server test-browser
 
 The check runs the dev proxy, server and simulated GitHub on temporary loopback ports. It uses a temporary
 SQLite database, a test clock and a fresh Chrome context. It needs no GitHub credentials. It checks reload,
-sign-out and a username change without a second registration or a new signup date.
+sign-out and a username change without a second registration or a new signup date. It also checks a
+Monday evening signup and Tuesday morning return with the same session, admin and non-admin access,
+active days, and a change of account or sign-out in another tab.

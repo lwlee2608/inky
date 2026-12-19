@@ -22,7 +22,7 @@ help:
 	@echo "  build       Build the application binary into bin/"
 	@echo "  run         Run the application from source"
 	@echo "  test        Run unit tests"
-	@echo "  test-browser  Run local sign-in check with Chrome and installed web dependencies"
+	@echo "  test-browser  Run local sign-in and console checks with Chrome and installed web dependencies"
 	@echo "  generate    Regenerate sqlc code from SQL queries"
 	@echo "  docker      Build Docker image tagged with version and latest"
 

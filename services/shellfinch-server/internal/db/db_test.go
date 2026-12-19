@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/lwlee2608/shellfinch/internal/db/sqlc"
 )
@@ -22,8 +23,9 @@ func TestUpsertUserKeepsOneRowPerGithubID(t *testing.T) {
 	}
 
 	queries := sqlc.New(pool)
-	for _, username := range []string{"old-name", "new-name"} {
-		if _, err := queries.UpsertUser(ctx, sqlc.UpsertUserParams{GithubID: 42, Username: username}); err != nil {
+	created := time.Now().UTC()
+	for i, username := range []string{"old-name", "new-name"} {
+		if _, err := queries.UpsertUser(ctx, sqlc.UpsertUserParams{GithubID: 42, Username: username, Now: created.AddDate(0, 0, i)}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -35,7 +37,7 @@ func TestUpsertUserKeepsOneRowPerGithubID(t *testing.T) {
 	if user.Username != "new-name" {
 		t.Errorf("username = %q, want %q", user.Username, "new-name")
 	}
-	if user.CreatedAt.IsZero() {
-		t.Error("created_at is zero")
+	if !user.CreatedAt.Equal(created) || !user.UpdatedAt.Equal(created.AddDate(0, 0, 1)) {
+		t.Error("rename should only change the update timestamp")
 	}
 }

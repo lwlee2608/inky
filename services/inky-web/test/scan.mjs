@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { setTimeout as sleep } from "node:timers/promises";
 import { chromium } from "playwright-core";
 import { terminal } from "../../inky-pi/test/terminal.mjs";
 import { origin, provider, ready, stop } from "./local.mjs";
@@ -19,7 +20,7 @@ try {
     return phone;
   }
   const page = await login("before-rename");
-  const manifest = await page.evaluate(async () => (await fetch(document.querySelector('link[rel="manifest"]').href)).json());
+  const manifest = await page.evaluate(async () => (await fetch(document.querySelector('link[rel="manifest"]').href, { signal: AbortSignal.timeout(3000) })).json());
   assert.equal(manifest.display, "standalone");
   assert.equal(manifest.start_url, "/app");
   await page.getByText(/Only scan a QR code from your own Pi/).waitFor();
@@ -397,6 +398,7 @@ try {
   await retry.command(" forget");
   await retry.wait(/Forget a phone/);
   await retry.cancel();
+  retry.close();
   console.log("Early retry kept the pending approval and recovered the late commit");
   assert(await a.evaluate(() => window.interrupted));
   await pair(a, pi, 1);
@@ -408,14 +410,21 @@ try {
   await pair(second, laptop, 2);
   const lost = await a.getByText("This browser", { exact: true }).locator("..").locator("p").first().innerText();
   const list = async phone => phone.evaluate(async () => {
-    const { pairing } = await (await fetch("/api/v1/auth/session")).json();
-    return (await fetch("/api/v1/pair/devices", { method: "POST", body: JSON.stringify({ view: pairing.view }) })).json();
+    const signal = AbortSignal.timeout(5000);
+    const { pairing } = await (await fetch("/api/v1/auth/session", { signal })).json();
+    return (await fetch("/api/v1/pair/devices", { signal, method: "POST", body: JSON.stringify({ view: pairing.view }) })).json();
   });
   const all = await list(a);
   assert.equal(all.links.length, 4);
   assert.equal(all.devices.length, 4);
   assert.equal((await list(b)).devices.length, 0);
-  const view = (await (await b.context().request.get(`${origin}/api/v1/auth/session`)).json()).pairing.view;
+  const { view, account } = (await (await b.context().request.get(`${origin}/api/v1/auth/session`)).json()).pairing;
+  await a.getByText("Online", { exact: true }).nth(1).waitFor();
+  const presence = id => b.request.post(`${origin}/api/v1/pair/presence`, {
+    headers: { Origin: origin, "X-Inky-View": view, "X-Inky-Account": id }, timeout: 3000,
+  });
+  assert.deepEqual(await (await presence(account)).json(), []);
+  assert.equal((await presence("42")).status(), 401);
   const remove = await b.context().request.post(`${origin}/api/v1/pair/devices`, { headers: { Origin: origin }, data: { view, remove: all.devices[0].public } });
   assert.equal(remove.status(), 403);
   console.log("Lost receipt recovered, retry stayed unique, two phones linked to two computers; B saw and removed nothing");
@@ -434,8 +443,7 @@ try {
   pi.send("Enter");
   await pi.wait(/Phone forgotten/);
   await pi.cancel();
-  await a.reload();
-  await linked(a).first().waitFor();
+  await linked(a).nth(1).waitFor({ state: "hidden", timeout: 12000 });
   assert.equal(await linked(a).count(), 1);
   assert.equal((await list(a)).links.length, 3);
   assert.equal((await approvals(a)).length, 1);
@@ -450,10 +458,10 @@ try {
   await a.goto(`${origin}/app`);
   await a.getByText(/Could not check devices/).waitFor();
   await approve(a, pi);
-  async function revoke(name) {
-    await second.getByRole("button", { name: `Remove ${name}`, exact: true }).click();
-    await second.getByRole("button", { name: "Remove device" }).click();
-    await second.getByText(name, { exact: true }).waitFor({ state: "hidden" });
+  async function revoke(name, phone = second) {
+    await phone.getByRole("button", { name: `Remove ${name}`, exact: true }).click();
+    await phone.getByRole("button", { name: "Remove device" }).click();
+    await phone.getByText(name, { exact: true }).waitFor({ state: "hidden" });
   }
   await revoke(lost);
   pi.send("Enter");
@@ -461,9 +469,11 @@ try {
   await pi.cancel();
   assert.equal((await a.context().request.get(`${origin}/api/v1/auth/session`)).status(), 401);
   await a.unroute("**/api/v1/pair/devices");
+  retry.start();
   await retry.command(" forget");
   await retry.wait(/No linked phones/);
   await retry.cancel();
+  retry.close();
   console.log("Revocation found a re-login even though the browser closed before inventory");
   assert.equal((await list(second)).links.length, 2);
   assert.equal(await linked(second).count(), 2);
@@ -589,6 +599,76 @@ try {
     await signIn(second);
   }
   console.log("Noncanonical browser keys allowed account-only removal and explicit reset");
+
+  laptop.close();
+  // The earlier removal chose by random key order. It may have left the
+  // offline laptop listed after Pi paired with a replacement key.
+  for (const computer of (await list(second)).devices.filter(d => d.kind === "computer")) {
+    await revoke(`Computer ${computer.public.slice(2, 10)}`);
+  }
+  await pair(second, pi, 1);
+  assert.equal(await second.getByText(/^Computer /).count(), 1);
+  const online = second.getByText("Online", { exact: true });
+  const offline = second.getByText("Offline", { exact: true });
+  async function connections(active, after = -1) {
+    for (let i = 0; i < 80; i++) {
+      const snapshot = await (await fetch(`${provider}/connections`, { signal: AbortSignal.timeout(3000) })).json();
+      if (snapshot.active === active && snapshot.attempts > after) return snapshot.attempts;
+      await sleep(100);
+    }
+    throw new Error(`Expected ${active} presence sockets after ${after} attempts`);
+  }
+  await online.waitFor();
+  pi.close();
+  await offline.waitFor();
+  const beforeStart = await connections(0);
+  pi.start();
+  const extra = terminal(origin, "extra", "first");
+  await online.waitFor();
+  await sleep(1500);
+  assert.equal(await connections(1), beforeStart + 1);
+  pi.close();
+  await sleep(2000);
+  await online.waitFor();
+  assert.equal(await connections(1), beforeStart + 1);
+  extra.close();
+  await offline.waitFor();
+  await connections(0);
+  console.log("Two Pi sessions shared one presence connection. Only closing the last went offline, without reloading");
+  pi.start();
+  await online.waitFor();
+  await fixture("interrupt");
+  await offline.waitFor();
+  await fixture("restore");
+  await online.waitFor({ timeout: 15000 });
+  console.log("Pi restarted and recovered automatically after network loss");
+  await fixture("restart");
+  await second.waitForURL("**/login");
+  await signIn(second);
+  await online.waitFor();
+  assert.equal(await linked(second).count(), 1);
+  const name = await linked(second).locator("..").locator("p").first().innerText();
+  const owner = await login("after-rename");
+  const beforeRevoke = await connections(1);
+  await revoke(name, owner);
+  await connections(0, beforeRevoke);
+  await second.getByText(name, { exact: true }).waitFor({ state: "hidden", timeout: 12000 });
+  await second.getByText("Account devices").waitFor();
+  assert.equal(await linked(second).count(), 0);
+  assert.deepEqual(await approvals(second), []);
+  console.log("The open phone removed forgotten links and a computer revoked from another browser without reloading");
+  pi.close();
+  await sleep(500);
+  await fixture("restart");
+  const attempts = await connections(0);
+  pi.start();
+  await connections(0, attempts);
+  await signIn(second);
+  assert.equal(await linked(second).count(), 0);
+  assert.equal((await list(second)).devices.filter(d => d.kind === "computer").length, 0);
+  await sleep(2000);
+  assert.equal(await connections(0), attempts + 1);
+  console.log("Server restart required login but no scan. Removal disconnected Pi and denied its credential after both restarted");
 } finally {
   await browser?.close();
   await stop();

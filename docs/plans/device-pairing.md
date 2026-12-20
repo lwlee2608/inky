@@ -24,7 +24,7 @@
 - **Runtime** — One private TypeScript helper per OS user on macOS and Linux. Use the Go server and web origin, including the local proxy. Leave pi-extensions unchanged. `agent`
 
 ## Progress
-Active: 3 · 5/8 tasks
+Active: 3 · 8/8 tasks
 
 ### Slice 1 — Scan and verify the computer
 This preview cannot grant trust.
@@ -51,9 +51,9 @@ This preview cannot grant trust.
 ### Slice 3 — See the computer online whenever Pi runs
 
 **Blocked by:** 2
-- [ ] Start or reuse one helper on Pi launch. Authenticate the computer, recover from network loss and stop after the last session exits (services/inky-pi).
-- [ ] Show live account-scoped presence. Expire dead connections, disconnect revoked computers and refuse revoked credentials on reconnect (services/inky-server, services/inky-web).
-- [ ] Complete the automated demo and document local setup, recovery and the difference from Pi Remote (services/inky-pi, docs).
+- [x] Start or reuse one helper on Pi launch. Authenticate the computer, recover from network loss and stop after the last session exits (services/inky-pi).
+- [x] Show live account-scoped presence. Expire dead connections, disconnect revoked computers and refuse revoked credentials on reconnect (services/inky-server, services/inky-web).
+- [x] Complete the automated demo and document local setup, recovery and the difference from Pi Remote (services/inky-pi, docs).
 
 **Verify:** In the local presence check, start two Pi sessions without a scan. Observe without page reloads. Expect one online computer. Close one, then the last. Expect online, then offline. Restart Pi and interrupt the connection. Expect offline then automatic recovery. Revoke the computer and restart Pi. Expect no reconnect.
 

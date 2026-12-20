@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -69,6 +70,10 @@ func browserCheck(t *testing.T, script string) {
 	var challenge string
 	var app http.Handler
 	var serving sync.RWMutex
+	connections, disconnect := context.WithCancel(t.Context())
+	defer func() { disconnect() }()
+	var offline bool
+	var attempts, active atomic.Int32
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -118,11 +123,18 @@ func browserCheck(t *testing.T, script string) {
 			}
 			now = first.Add(12 * time.Hour)
 			w.WriteHeader(204)
-		case "/restart":
+		case "/restart", "/interrupt", "/restore":
 			serving.Lock()
-			app = fixtureRouter(pool, origin, "http://"+r.Host, clock, true, 99)
+			disconnect()
+			connections, disconnect = context.WithCancel(t.Context())
+			offline = r.URL.Path == "/interrupt"
+			if r.URL.Path == "/restart" {
+				app = fixtureRouter(pool, origin, "http://"+r.Host, clock, true, 99)
+			}
 			serving.Unlock()
 			w.WriteHeader(204)
+		case "/connections":
+			json.NewEncoder(w).Encode(map[string]int32{"attempts": attempts.Load(), "active": active.Load()})
 		case "/admin":
 			githubID, username = 99, "operator"
 			w.WriteHeader(204)
@@ -149,14 +161,31 @@ func browserCheck(t *testing.T, script string) {
 	app = fixtureRouter(pool, origin, provider.URL, clock, script == "scan", 99)
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		serving.RLock()
-		current := app
+		current, live, blocked := app, connections, offline
 		serving.RUnlock()
+		if r.URL.Path == "/api/v1/pair/presence" && r.Method == "GET" {
+			attempts.Add(1)
+			if blocked {
+				w.WriteHeader(503)
+				return
+			}
+			active.Add(1)
+			defer active.Add(-1)
+			ctx, cancel := context.WithCancel(r.Context())
+			defer cancel()
+			defer context.AfterFunc(live, cancel)()
+			r = r.WithContext(ctx)
+		}
 		current.ServeHTTP(w, r)
 	}))
 	defer backend.Close()
 	_, backendPort, _ := net.SplitHostPort(backend.Listener.Addr().String())
 
-	ctx, cancel := context.WithTimeout(t.Context(), 70*time.Second)
+	limit := 70 * time.Second
+	if script == "scan" {
+		limit = 115 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), limit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "node", "test/"+script+".mjs", port, backendPort, provider.URL)
 	cmd.Dir = "../../../../inky-web"

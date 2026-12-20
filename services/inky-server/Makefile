@@ -41,7 +41,7 @@ test:
 test-browser:
 	$(GO) test -tags browser -run '^TestSignInBrowser$$' -count=1 -timeout 90s -v ./internal/api/http
 test-scan:
-	$(GO) test -tags browser -run '^TestScanBrowser$$' -count=1 -timeout 90s -v ./internal/api/http
+	$(GO) test -tags browser -run '^TestScanBrowser$$' -count=1 -timeout 130s -v ./internal/api/http
 generate:
 	sqlc generate
 docker:

@@ -39,7 +39,8 @@ type Service struct {
 	now      func() time.Time
 	adminIDs []int64
 
-	deviceMu  sync.Mutex // Serialize phone binding and revocation across sessions.
+	deviceMu  sync.Mutex // Serialize phone binding, presence and revocation.
+	online    map[string]*presence
 	mu        sync.Mutex
 	browsers  map[string]*browser
 	nextSweep time.Time

@@ -228,6 +228,7 @@ func (s *Service) Devices(ctx context.Context, login SignIn, phone, remove strin
 		return Devices{}, err
 	}
 	if remove != "" {
+		s.disconnect(remove)
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		for id, b := range s.browsers {

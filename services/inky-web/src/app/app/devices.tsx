@@ -4,18 +4,64 @@ import { ErrorAlert } from "@/components/error-alert";
 import { inventory, resetIdentity } from "@/lib/devices";
 import type { Session } from "@/lib/scan";
 
+function usePresence({ account, view }: Session, enabled: boolean) {
+  const [online, setOnline] = useState<Set<string>>();
+  useEffect(() => {
+    if (!enabled) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let timer: number;
+    async function refresh() {
+      try {
+        const response = await fetch("/api/v1/pair/presence", {
+          method: "POST", headers: { "X-Inky-View": view, "X-Inky-Account": account },
+          signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+        });
+        if (signal.aborted) return;
+        if (response.status === 401) return location.replace("/login");
+        if (!response.ok) throw new Error();
+        const keys: string[] = await response.json();
+        if (!signal.aborted) setOnline(new Set(keys));
+      } catch {
+        if (!signal.aborted) setOnline(undefined);
+      }
+      if (!signal.aborted) timer = window.setTimeout(refresh, 1500);
+    }
+    void refresh();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [account, view, enabled]);
+  return online;
+}
+
 export default function Devices({ session }: { session: Session }) {
   const [list, setList] = useState<Awaited<ReturnType<typeof inventory>>>();
   const [remove, setRemove] = useState("");
   const [error, setError] = useState(false);
   const [busy, setBusy] = useState(false);
+  const online = usePresence(session, !busy && !error && !!list?.devices.some(d => d.kind === "computer"));
+  // Online keys alone cannot distinguish disconnection from revocation or
+  // forgetting a phone. Recheck receipts less often, even while Pi is offline.
+  const loaded = !!list;
   useEffect(() => {
+    if (busy) return;
     const controller = new AbortController();
-    inventory(session, controller.signal).then(setList).catch(() => {
-      if (!controller.signal.aborted) setError(true);
-    });
-    return () => controller.abort();
-  }, [session]);
+    const { signal } = controller;
+    let timer: number;
+    async function refresh() {
+      try {
+        const next = await inventory(session, signal);
+        if (signal.aborted) return;
+        setList(next);
+        setError(false);
+      } catch {
+        if (!signal.aborted) setError(true);
+      }
+      if (!signal.aborted) timer = window.setTimeout(refresh, 5000);
+    }
+    if (loaded) timer = window.setTimeout(refresh, 5000);
+    else void refresh();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [session, busy, loaded]);
 
   async function reset() {
     setBusy(true);
@@ -48,6 +94,9 @@ export default function Devices({ session }: { session: Session }) {
         <div className="flex items-center justify-between gap-2">
           <div>
             <p>{name}</p>
+            {device.kind === "computer" && <p className="text-sm" role="status">
+              {!online ? "Status unavailable" : online.has(id) ? "Online" : "Offline"}
+            </p>}
             {id === list.phone && <p className="text-sm text-primary">This browser</p>}
             {list.linked.has(id) && <p className="text-sm text-primary">Linked to this browser</p>}
           </div>

@@ -1,4 +1,7 @@
-import { fork } from "node:child_process";
+import { spawn } from "node:child_process";
+import { createConnection } from "node:net";
+import { fileURLToPath } from "node:url";
+import { local, messages } from "./local.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import QRCode from "qrcode";
@@ -26,13 +29,63 @@ export function helperOptions(origin: string) {
   };
 }
 
+// A session socket is a lease: even SIGKILL closes it. The detached helper
+// survives the terminal that launched it, but not the last lease.
+function attach(origin: string, helper: URL) {
+  const { path } = local(origin);
+  let closed = false;
+  let ready = false;
+  let retry: NodeJS.Timeout | undefined;
+  let lastLaunch = -Infinity;
+  let delay = 100;
+  function connect() {
+    const socket = createConnection(path);
+    socket.unref();
+    const send = messages(socket, message => {
+      if (message.ready === true) {
+        ready = true;
+        delay = 100;
+      }
+    });
+    socket.once("connect", () => send({ role: "session", origin }));
+    socket.once("error", (error: NodeJS.ErrnoException) => {
+      if (closed || !["ENOENT", "ECONNREFUSED"].includes(error.code ?? "") || performance.now() - lastLaunch < 2000) return;
+      lastLaunch = performance.now();
+      const { env, execArgv } = helperOptions(origin);
+      const child = spawn(process.execPath, [...execArgv, fileURLToPath(helper)], { env, detached: true, stdio: "ignore" });
+      child.on("error", () => {});
+      child.unref();
+    });
+    socket.once("close", () => {
+      ready = false;
+      if (!closed) retry = setTimeout(() => { lease = connect(); }, delay).unref();
+      delay = Math.min(2000, delay * 2);
+    });
+    return socket;
+  }
+  let lease = connect();
+  return {
+    origin, path,
+    get ready() { return ready; },
+    close() { closed = true; clearTimeout(retry); lease.destroy(); },
+  };
+}
+
 export default function inky(pi: ExtensionAPI) {
   registerInky(pi, new URL("./helper.ts", import.meta.url));
 }
 
 export function registerInky(pi: ExtensionAPI, helper: URL) {
   let cancel: (() => void) | undefined;
-  pi.on("session_shutdown", () => cancel?.());
+  let session: ReturnType<typeof attach> | undefined;
+  pi.on("session_start", () => {
+    if (!session && process.env.INKY_ORIGIN) session = attach(process.env.INKY_ORIGIN, helper);
+  });
+  pi.on("session_shutdown", () => {
+    cancel?.();
+    session?.close();
+    session = undefined;
+  });
   pi.registerCommand("inky", {
     description: "Link a phone or use /inky forget to remove one",
     async handler(args, ctx) {
@@ -44,12 +97,26 @@ export function registerInky(pi: ExtensionAPI, helper: URL) {
         ctx.ui.notify("Disable PI_TUI_DEBUG and PI_TUI_WRITE_LOG and restart Pi before scanning.", "error");
         return;
       }
-      const origin = process.env.INKY_ORIGIN;
+      const active = session;
+      if (!active || active.origin !== process.env.INKY_ORIGIN) {
+        ctx.ui.notify("Restart Pi with your Inky origin.", "error");
+        return;
+      }
+      const { origin, path } = active;
       await ctx.ui.custom<void>((tui, theme, kb, done) => {
         let lines = ["Starting Inky…"];
-        const child = fork(helper, [args.trim()], {
-          ...helperOptions(origin), stdio: ["ignore", "ignore", "ignore", "ipc"],
-        });
+        let client: ReturnType<typeof createConnection> | undefined;
+        let send: ReturnType<typeof messages> | undefined;
+        const deadline = performance.now() + 8000;
+        const wait = setInterval(() => {
+          if (!active.ready && performance.now() < deadline) return;
+          clearInterval(wait);
+          if (!active.ready) return update(["Helper unavailable. Check INKY_ORIGIN and restart Pi."]);
+          client = createConnection(path);
+          send = messages(client, receive);
+          client.once("connect", () => send?.({ origin, role: "command", forget: args.trim() === "forget" }));
+          client.once("close", ended);
+        }, 50);
         let closed = false;
         let finished = false;
         let visible = false;
@@ -63,7 +130,8 @@ export function registerInky(pi: ExtensionAPI, helper: URL) {
           if (closed) return;
           closed = true;
           cancel = undefined;
-          child.kill();
+          clearInterval(wait);
+          client?.destroy();
           done();
         }
         cancel = close;
@@ -73,13 +141,12 @@ export function registerInky(pi: ExtensionAPI, helper: URL) {
           lines = next;
           tui.requestRender();
         }
-        child.on("error", close);
-        child.on("exit", () => {
+        function ended() {
           action = undefined;
           phones = [];
           if (!finished) update(["Scan ended. Check linked devices in Inky or run /inky again."]);
-        });
-        child.on("message", message => {
+        }
+        function receive(message: unknown) {
           const { qr, username, account, computer, phone, digits, confirm, result } = message as Record<string, string>;
           if (result) {
             finished = true;
@@ -96,7 +163,7 @@ export function registerInky(pi: ExtensionAPI, helper: URL) {
               `Code: ${digits}`, confirm ? "Enter to link if everything matches" : "Waiting for approval on your phone…",
             ]);
           }
-        });
+        }
         return {
           render(width) {
             const fits = lines.length < tui.terminal.rows && lines.every(line => visibleWidth(line) <= width);
@@ -106,9 +173,9 @@ export function registerInky(pi: ExtensionAPI, helper: URL) {
           },
           handleInput(data) {
             if (kb.matches(data, "tui.select.cancel")) return close();
-            if (!visible || !child.connected) return;
+            if (!visible || !send || !client?.writable) return;
             if (kb.matches(data, "tui.select.confirm") && action !== undefined) {
-              child.send(action);
+              send(action);
               action = undefined;
               update(["Saving…"]);
             } else if (phones.length) {

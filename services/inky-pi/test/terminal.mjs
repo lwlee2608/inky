@@ -3,10 +3,10 @@ import { copyFileSync, mkdirSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
-export function terminal(origin, name = "first") {
+export function terminal(origin, name = "first", profile = name) {
   const root = process.env.INKY_TEST_HOME;
   if (!root) throw new Error("Start the fixture with make test-scan");
-  const home = resolve(root, name);
+  const home = resolve(root, profile);
   mkdirSync(home, { recursive: true });
   const env = { HOME: home, PATH: process.env.PATH, TERM: "xterm-256color", INKY_ORIGIN: origin };
   const tmux = (...args) => execFileSync("tmux", ["-f", "/dev/null", "-S", `${root}/tmux`, ...args], {
@@ -18,17 +18,21 @@ export function terminal(origin, name = "first") {
   start();
   const send = (...keys) => tmux("send-keys", "-t", name, ...keys);
   async function wait(pattern) {
+    let status;
     for (let i = 0; i < 100; i++) {
       const screen = tmux("capture-pane", "-t", name, "-p");
       if (pattern.test(screen)) return screen;
+      status = screen.match(/Helper unavailable|Scan ended|No linked phones|Starting Inky|Forget a phone|Restart Pi|Scan in Inky|Approval still pending/)?.[0];
       await sleep(80);
     }
-    throw new Error(`Pi did not show ${pattern}`);
+    throw new Error(`Pi did not show ${pattern} (status: ${status})`);
   }
   return {
     wait,
     send,
-    restart() { tmux("kill-session", "-t", name); start(); },
+    close() { tmux("kill-session", "-t", name); },
+    start,
+    restart() { this.close(); start(); },
     // Simulate a restart with the pre-receipt profile while the old socket
     // is still live on the server. Only copy disposable fixture data.
     retry(name) {
@@ -40,6 +44,7 @@ export function terminal(origin, name = "first") {
       return terminal(origin, name);
     },
     async command(args = "") {
+      await wait(/Fixture ready/);
       send("-l", `/inky${args}`);
       await sleep(150);
       send("Enter");

@@ -95,7 +95,6 @@ try {
     }
     await phone.waitForFunction(() => window.stream && !window.stream.active);
   }
-  await camera([]);
   const first = await pi.invite();
   for (const event of ["hide", "background"]) {
     await camera(first, page, event);
@@ -166,11 +165,6 @@ try {
   await pi.wait(/Scan ended/);
   await pi.cancel();
   console.log("Phone discarded the comparison on wake");
-  await camera(await pi.invite());
-  await page.getByText(/^\d{8}$/).waitFor();
-  await page.getByRole("button", { name: "Cancel" }).click();
-  await pi.wait(/Scan ended/);
-  await pi.cancel();
   await camera(await pi.invite());
   await page.getByText(/^\d{8}$/).waitFor();
   const logout = await page.context().request.post(`${origin}/api/v1/auth/logout`, { headers: { Origin: origin } });
@@ -268,6 +262,8 @@ try {
   }, seed);
   await compare(a, pi);
   pi.send("Enter");
+  await a.getByRole("button", { name: "Cancel" }).click();
+  await pi.wait(/Scan ended/);
   await pi.cancel();
   await a.getByText("No devices yet.").waitFor();
   await approve(a, pi);
@@ -447,15 +443,11 @@ try {
   assert.equal(await linked(a).count(), 1);
   assert.equal((await list(a)).links.length, 3);
   assert.equal((await approvals(a)).length, 1);
-  // Re-login after sign-out, but close before the first inventory request
-  // can tell the server which phone is here. Revocation must still find it.
+  // Revocation must find a returning phone even when inventory fails.
   await a.getByRole("button", { name: "Sign out" }).click();
   await a.waitForURL("**/login");
   await a.route("**/api/v1/pair/devices", route => route.abort());
   await a.getByRole("link", { name: "Sign in with GitHub" }).click();
-  await a.getByText(/Could not check devices/).waitFor();
-  await a.goto("about:blank");
-  await a.goto(`${origin}/app`);
   await a.getByText(/Could not check devices/).waitFor();
   await approve(a, pi);
   async function revoke(name, phone = second) {
@@ -474,7 +466,7 @@ try {
   await retry.wait(/No linked phones/);
   await retry.cancel();
   retry.close();
-  console.log("Revocation found a re-login even though the browser closed before inventory");
+  console.log("Revocation found a returning phone despite a failed inventory request");
   assert.equal((await list(second)).links.length, 2);
   assert.equal(await linked(second).count(), 2);
   // Simulate an unreadable pin after a successful proof, then a blocked

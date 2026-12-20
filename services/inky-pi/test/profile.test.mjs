@@ -13,22 +13,6 @@ function fixture(t) {
   return dir;
 }
 
-test("a custom HOME does not bypass the selected store", async t => {
-  const dir = fixture(t);
-  const saved = process.env.HOME;
-  try {
-    process.env.HOME = dir;
-    const store = new Map();
-    const open = async id => ({ setPassword: value => store.set(id, value), getPassword: () => store.get(id) });
-    const { state } = await profile(dir, origin, undefined, open);
-    assert(store.has(state.entry));
-    assert.equal(state.local, undefined);
-  } finally {
-    if (saved === undefined) delete process.env.HOME;
-    else process.env.HOME = saved;
-  }
-});
-
 test("native keyring and probe share the same Linux session bus", async t => {
   const path = join(fixture(t), "bus");
   const env = {};

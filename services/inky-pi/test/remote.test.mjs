@@ -124,7 +124,7 @@ test("a fresh signed exchange and exact local approval protect a single ordered 
   assert.deepEqual(frames, [{ id }]);
 });
 
-test("helper binds prompts and final checks to one reader, approval, share and idle run", async t => {
+test("helper binds commands and final checks to one reader, approval, share and matching run", async t => {
   const root = mkdtempSync("/tmp/inky-input-");
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const origin = "https://inky.test", account = "42", nonce = "B".repeat(26), view = "D".repeat(26);
@@ -196,6 +196,31 @@ test("helper binds prompts and final checks to one reader, approval, share and i
   await stream.receive(await reconnected.seal(command));
   assert.deepEqual(dispatched, []);
   assert.deepEqual(frames.shift(), { id: "H".repeat(26) });
+  for (const [index, action] of ["steer", "stop"].entries()) {
+    const id = (index ? "J" : "K").repeat(26);
+    const reader = await connect(id);
+    const request = () => ({ ...prompt(), action, text: action === "steer" ? "change" : undefined });
+    for (const [busy, active, waiting] of [[false, false, false], [true, false, false], [true, true, true]]) {
+      Object.assign(share, { busy, active, conversation: { waiting } });
+      const stale = request();
+      await stream.receive(await reader.seal(stale));
+      assert.deepEqual(control.receipt, { id: stale.id, action, status: "rejected" });
+      assert.deepEqual(dispatched, []);
+    }
+    share.conversation.waiting = false;
+    const current = request();
+    await stream.receive(await reader.seal(current));
+    assert.equal(dispatched.shift().prompt.action, action);
+    stream.check(share, current.id);
+    const confirmation = await reader.seal({ id: current.id, confirm: control.pending.challenge });
+    if (index) share.run = crypto.randomUUID();
+    else share.active = false;
+    await stream.receive(confirmation);
+    assert.deepEqual(dispatched.splice(0), [{ cancel: current.id, grant: grant.id }]);
+    assert.deepEqual(control.receipt, { id: current.id, action, status: "uncertain" });
+    assert.deepEqual(frames.shift(), { id });
+  }
+  share.busy = share.active = false;
   const final = await connect("I".repeat(26));
   const delayed = prompt();
   await stream.receive(await final.seal(delayed));

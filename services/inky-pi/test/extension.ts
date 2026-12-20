@@ -45,8 +45,16 @@ export default function fixture(pi: ExtensionAPI) {
     },
   });
   let requests = 0, settled = 0;
-  pi.on("agent_settled", (_, ctx) => {
-    ctx.ui.setStatus("models", `Settled ${++settled} · Model requests ${requests}`);
+  let release: (() => void) | undefined;
+  pi.on("session_start", (_, ctx) => {
+    ctx.ui.onTerminalInput(key => {
+      if (key !== "~" || !release) return;
+      release();
+      return { consume: true };
+    });
+  });
+  pi.on("agent_settled", ({ aborted }, ctx) => {
+    ctx.ui.setStatus("models", `Settled ${++settled} · Model requests ${requests}${aborted ? " · Aborted" : ""}`);
     const prompts = ctx.sessionManager.buildSessionProjection().messages.filter(m => m.role === "custom" && m.customType === "inky-prompt");
     ctx.ui.setStatus("projection", prompts.length && prompts.every(m => m.role === "custom" && m.details === "accepted")
       ? "Only accepted prompts" : undefined);
@@ -71,7 +79,10 @@ export default function fixture(pi: ExtensionAPI) {
           last.content[0].type === "text" && last.content[0].text === "First phone prompt";
         const history = context.messages.filter(m => m.role === "user").map(m => JSON.stringify(m.content));
         const clean = history.some(text => text.includes("First phone prompt")) && !history.some(text => text.includes("[Remote prompt"));
-        const reply = prompt.includes("After Escape") ? [clean ? "Clean model history" : "Unexpected model history"]
+        const hold = prompt.includes("Hold run");
+        const reply = hold ? ["Holding turn", " until released"]
+          : prompt.includes("Change direction") && history.filter(text => text.includes("Change direction")).length === 1 ? ["New direction taken"]
+          : prompt.includes("After Escape") ? [clean ? "Clean model history" : "Unexpected model history"]
           : exact ? ["Received exact phone text"] : check ? ["First fragment", " and second fragment"] : last?.role === "toolResult" ? ["Alpha complete"]
           : prompt.includes("Long history") ? ["a".repeat(12000) + "History ends"] : ["Done"];
         stream.push({ type: "start", partial: message });
@@ -84,7 +95,17 @@ export default function fixture(pi: ExtensionAPI) {
         stream.push({ type: "text_start", contentIndex: 1, partial: message });
         for (const delta of reply) {
           if (text.text || prompt.includes("Desk activity")) {
-            try { await sleep(check ? 4000 : 2000, undefined, { signal: options?.signal }); }
+            try {
+              if (hold) {
+                const gate = Promise.withResolvers<void>();
+                release = gate.resolve;
+                options?.signal?.addEventListener("abort", release, { once: true });
+                if (!options?.signal?.aborted) await gate.promise;
+                options?.signal?.removeEventListener("abort", release);
+                release = undefined;
+                options?.signal?.throwIfAborted();
+              } else await sleep(check ? 4000 : 2000, undefined, { signal: options?.signal });
+            }
             catch {
               message.stopReason = "aborted";
               message.errorMessage = "Operation aborted";
@@ -126,6 +147,7 @@ export default function fixture(pi: ExtensionAPI) {
   // while the terminal is apparently idle and the core editor is empty.
   pi.on("input", async (event, ctx) => {
     if (event.text === "After Escape") ctx.ui.notify("Input after Escape");
+    if (event.text === "During Stop" && event.streamingBehavior) ctx.ui.notify("Desk submission during Stop");
     if (event.text === "Combined desk submission") {
       checkCleanup = true;
       ctx.ui.setStatus("combined", "Combined input started");
@@ -140,7 +162,7 @@ export default function fixture(pi: ExtensionAPI) {
         if (data !== key) return;
         off();
         resolve();
-        if (key === "~") return { consume: true };
+        if (key !== "\x1b") return { consume: true };
       });
       ctx.ui.notify(phase);
     });
@@ -180,6 +202,9 @@ export default function fixture(pi: ExtensionAPI) {
     ctx.ui.notify("Leaving settlement");
   });
   pi.on("message_end", async ({ message }, ctx) => {
+    if (message.role === "assistant" && message.stopReason === "aborted" && message.content.some(block => block.type === "text" && block.text === "Holding turn")) {
+      await pause(ctx, "Holding Stop cleanup");
+    }
     if (!testEscape || message.role !== "custom" || message.customType !== "inky-prompt" || !ctx.signal?.aborted) return;
     testEscape = false;
     if (checkCleanup) await pause(ctx, "Combined cancellation", "\x1b");
@@ -188,11 +213,12 @@ export default function fixture(pi: ExtensionAPI) {
   // These handlers run *after* Inky. Phone messages must skip the first
   // hook and reserve their run before entering the slow startup hook.
   pi.on("input", async (event, ctx) => {
+    if (event.text === "Preparing desk steer") await pause(ctx, "Preparing after Inky", "^");
     if (race && event.source === "extension") {
       ctx.ui.notify("Unexpected phone input hook");
       await sleep(800);
     }
-    if (event.source === "interactive" && ["Keep desk submission", "Combined desk submission"].includes(event.text)) {
+    if (event.source === "interactive" && ["Keep desk submission", "Combined desk submission", "During Stop"].includes(event.text)) {
       ctx.ui.setStatus("combined", undefined);
       const ready = event.text !== "Combined desk submission" || cleanupDone;
       ctx.ui.notify(ready && ctx.isIdle() && event.streamingBehavior ? `Resumed safely: ${event.text}` : "Desk resumed too soon");

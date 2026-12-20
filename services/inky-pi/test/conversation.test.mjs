@@ -57,14 +57,17 @@ test("active path and streamed text exclude non-chat content and keep distinct i
   assert.deepEqual(f.read(), live);
 });
 
-test("only accepted Inky prompts join bounded user history", () => {
+test("only accepted Inky prompts and steers join bounded user history", () => {
   const f = fixture();
   f.custom("private", "cancelled");
   f.custom("private", "accepted", "other");
   f.custom("private", "accepted", "inky-prompt", false);
   f.custom("[Remote prompt]", crypto.randomUUID());
   f.custom("actual phone prompt");
-  assert.deepEqual(f.read().messages, [{ role: "user", text: "actual phone prompt" }]);
+  f.custom("private", "cancelled", "inky-steer");
+  f.custom("private", "accepted", "inky-steer", false);
+  f.custom("change direction", "accepted", "inky-steer");
+  assert.deepEqual(f.read().messages, [{ role: "user", text: "actual phone prompt" }, { role: "user", text: "change direction" }]);
   for (let i = 0; i < 24; i++) f.custom(String(i));
   assert.equal(f.read().messages.length, 24);
   assert.equal(f.read().truncated, true);

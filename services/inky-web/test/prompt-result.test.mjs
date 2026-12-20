@@ -41,9 +41,9 @@ test("reload before helper admission never turns an old receipt into a new succe
   assert.deepEqual([...data.values()], ["B"]);
 });
 
-test("only the matching result resolves a reloaded prompt, once, in its exact scope", t => {
+test("only the matching result resolves a reloaded command, once, in its exact scope", t => {
   const { data } = tab(t);
-  for (const status of ["started", "rejected", "uncertain"]) {
+  for (const status of ["started", "steered", "stopped", "rejected", "uncertain"]) {
     const receipt = { id: crypto.randomUUID(), status };
     reload().dispatch(receipt.id, sent);
     for (let i = 0; i < scope.length; i++) {

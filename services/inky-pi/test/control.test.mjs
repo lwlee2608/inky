@@ -29,7 +29,10 @@ function fixture(defer = false, inline = false) {
   };
   const emit = (name, event = {}) => events[name]?.(event, ctx);
   const start = () => { preparing = false; run = new AbortController(); emit("agent_start"); };
-  const beginSettlement = () => { emit("agent_end"); run = undefined; emit("agent_settled"); };
+  const beginSettlement = () => {
+    const aborted = !!run?.signal.aborted;
+    emit("agent_end"); run = undefined; emit("agent_settled", { aborted });
+  };
   const finishSettlement = () => { idle?.resolve(); idle = undefined; };
   const settle = () => { beginSettlement(); finishSettlement(); };
   const deliver = async message => {
@@ -66,7 +69,7 @@ function fixture(defer = false, inline = false) {
   remote.observe(ctx);
   remote.bind("share", grant);
   const execute = async (change = {}, ready = async () => true) => {
-    const id = crypto.randomUUID();
+    const id = change.id ?? crypto.randomUUID();
     await remote.execute({ id, share: "share", run: remote.run, text: "private request", grant: grant.id, issued: Date.now(), ...change }, ctx, ready);
     return id;
   };
@@ -78,6 +81,258 @@ function fixture(defer = false, inline = false) {
       for (const key of Object.keys(events)) delete events[key];
       if (reinstall) control(pi, send).bind("share", grant);
     } };
+}
+
+const turn = { outcome: "completed", entries: [{ type: "custom", customType: "earlier" }], context: { pendingMessages: [] } };
+const stop = { action: "stop", text: undefined };
+const steer = { action: "steer" };
+
+test("steer joins the next completed turn once, preserving earlier boundary proposals", async () => {
+  const f = fixture();
+  f.start();
+  const id = await f.execute(steer);
+  assert.deepEqual(f.checks, []);
+  const delivery = f.emit("turn_end", turn);
+  assert.deepEqual(f.checks, [id]);
+  f.remote.reply(id, "other", true);
+  assert.deepEqual(f.receipts, []);
+  f.remote.reply(id, "grant", true);
+  assert.deepEqual(await delivery, { continue: true, entries: [...turn.entries,
+    { type: "custom_message", customType: "inky-steer", display: true, content: "private request", details: "accepted" }] });
+  assert.deepEqual(f.receipts, [{ id, status: "steered" }]);
+  await f.execute({ ...steer, id });
+  assert.equal(f.receipts.at(-1).status, "rejected");
+  assert.equal(f.emit("turn_end", turn), undefined);
+  assert.deepEqual(f.tickets, []);
+});
+
+test("steer cannot cross a failed turn, a queue or the original deadline, even if the timer is late", async t => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 100000 });
+  for (const reason of ["error", "aborted", "queue", "pending", "timeout", "sleep", "dialog", "compaction", "new run"]) {
+    const f = fixture();
+    f.start();
+    const id = await f.execute({ ...steer, issued: Date.now() - commandLifetime + 50 });
+    if (reason === "queue") f.ctx.pending = "desk";
+    if (reason === "timeout") t.mock.timers.tick(50);
+    if (reason === "sleep") t.mock.timers.setTime(Date.now() + 50);
+    if (reason === "dialog") { f.emit("ui_prompt_start"); f.emit("ui_prompt_end"); }
+    if (reason === "compaction") { f.emit("session_before_compact"); f.emit("session_compact_failed"); }
+    if (reason === "new run") { f.settle(); f.start(); }
+    const outcome = reason === "error" || reason === "aborted" ? reason : "completed";
+    const context = { pendingMessages: reason === "pending" ? [{}] : [] };
+    assert.equal(await f.emit("turn_end", { ...turn, outcome, context }), undefined, reason);
+    assert.deepEqual(f.receipts, [{ id, status: "rejected" }], reason);
+    assert.deepEqual(f.checks, []);
+    assert(!f.ctx.signal.aborted);
+  }
+});
+
+test("a missing confirmation releases the turn and a late reply cannot replay the steer", async t => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 100000 });
+  const f = fixture();
+  f.start();
+  const id = await f.execute(steer);
+  const delivery = f.emit("turn_end", turn);
+  t.mock.timers.tick(10000);
+  assert.equal(await delivery, undefined);
+  f.remote.reply(id, "grant", true);
+  assert.equal(f.emit("turn_end", turn), undefined);
+  assert.deepEqual(f.receipts, [{ id, status: "rejected" }]);
+  assert(!f.ctx.signal.aborted);
+});
+
+test("stop waits for an aborted settlement and never reports a different run as stopped", async () => {
+  for (const reason of ["settled", "replacement", "not aborted"]) {
+    const f = fixture();
+    f.start();
+    const id = crypto.randomUUID();
+    const delivery = f.execute({ ...stop, id });
+    assert.deepEqual(f.checks, [id]);
+    assert(!f.ctx.signal.aborted);
+    f.remote.reply(id, "grant", true);
+    await delivery;
+    assert(f.ctx.signal.aborted);
+    f.emit("agent_end");
+    assert.deepEqual(f.receipts, []);
+    if (reason === "replacement") f.start();
+    f.emit("agent_settled", { aborted: reason !== "not aborted" });
+    assert.deepEqual(f.receipts, [{ id, status: reason === "settled" ? "stopped" : "uncertain" }]);
+  }
+});
+
+test("a desk steer during preparation blocks Stop through agent_start and retries until settlement", async () => {
+  const f = fixture();
+  f.emit("before_agent_start", { messageType: "user", prompt: "desk run" });
+  f.emit("input", { source: "interactive", streamingBehavior: "steer" });
+  // A later input hook still has the text; the queue and editor are empty.
+  for (const stage of ["startup", "retry"]) {
+    f.start();
+    const id = crypto.randomUUID();
+    const delivery = f.execute({ ...stop, id });
+    f.remote.reply(id, "grant", true);
+    await delivery;
+    assert(!f.ctx.signal.aborted, stage);
+    assert.deepEqual(f.receipts.shift(), { id, status: "rejected" });
+    if (stage === "startup") f.emit("agent_end");
+  }
+  f.settle();
+  await flush();
+  f.start();
+  const id = crypto.randomUUID();
+  const delivery = f.execute({ ...stop, id });
+  f.remote.reply(id, "grant", true);
+  await delivery;
+  f.settle();
+  assert.deepEqual(f.receipts, [{ id, status: "stopped" }]);
+});
+
+test("Stop refuses a desk submission in a later input hook until a fresh run", async () => {
+  for (const streamingBehavior of ["steer", "followUp"]) {
+    const f = fixture();
+    f.start();
+    assert.equal(f.emit("input", { source: "interactive", streamingBehavior }), undefined);
+    // A later hook is still preparing the input: no draft or queue yet.
+    const attempt = async () => {
+      const id = crypto.randomUUID();
+      const delivery = f.execute({ ...stop, id });
+      f.remote.reply(id, "grant", true);
+      await delivery;
+      assert.deepEqual(f.receipts.shift(), { id, status: "rejected" });
+      assert(!f.ctx.signal.aborted);
+    };
+    await attempt();
+    f.ctx.pending = "desk";
+    await attempt();
+    f.ctx.pending = undefined;
+    await f.user("desk");
+    await attempt(); // no reliable signal that every input hook finished
+    f.settle();
+    await flush();
+    f.start();
+    const id = crypto.randomUUID();
+    const delivery = f.execute({ ...stop, id });
+    f.remote.reply(id, "grant", true);
+    await delivery;
+    assert(f.ctx.signal.aborted);
+    f.settle();
+    assert.deepEqual(f.receipts, [{ id, status: "stopped" }]);
+  }
+});
+
+test("desk submissions wait for Stop cleanup, even after the receipt expires", async t => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 100000 });
+  for (const streamingBehavior of ["steer", "followUp"]) {
+    for (const expired of [false, true]) {
+      const f = fixture();
+      f.start();
+      const desk = { source: "interactive", streamingBehavior };
+      f.ctx.pending = "before stop";
+      const refused = await f.execute(stop);
+      assert.deepEqual(f.receipts.shift(), { id: refused, status: "rejected" });
+      assert.equal(f.ctx.pending, "before stop");
+      f.ctx.pending = undefined;
+      const id = crypto.randomUUID();
+      const delivery = f.execute({ ...stop, id });
+      f.remote.reply(id, "grant", true);
+      await delivery;
+      assert(f.ctx.signal.aborted);
+      if (expired) t.mock.timers.tick(10000);
+      assert.equal(f.emit("input", { ...desk, source: "extension" }), undefined);
+      const resumed = [];
+      const submit = async () => { await f.emit("input", desk); resumed.push(f.ctx.isIdle()); };
+      const during = submit();
+      await flush();
+      assert.deepEqual(resumed, []);
+      f.beginSettlement();
+      const late = submit();
+      await flush();
+      assert.deepEqual(resumed, []);
+      assert.deepEqual(f.receipts, [{ id, status: expired ? "uncertain" : "stopped" }]);
+      f.finishSettlement();
+      await Promise.all([during, late]);
+      assert.deepEqual(resumed, [true, true]);
+      f.start();
+      assert.equal(f.emit("input", desk), undefined);
+    }
+  }
+});
+
+test("a deferred run accepts steering while earlier Stop submissions still wait for idle", async () => {
+  const f = fixture();
+  f.start();
+  const id = crypto.randomUUID();
+  const delivery = f.execute({ ...stop, id });
+  f.remote.reply(id, "grant", true);
+  await delivery;
+  const desk = { source: "interactive", streamingBehavior: "steer" };
+  let resumed = false;
+  const held = f.emit("input", desk).then(() => { resumed = true; });
+  f.beginSettlement();
+  // Pi starts a deferred action before it resolves the original idle wait.
+  f.start();
+  assert.equal(f.emit("input", desk), undefined);
+  await flush();
+  assert(!resumed);
+  f.settle();
+  await held;
+  assert(resumed);
+  assert.deepEqual(f.receipts, [{ id, status: "stopped" }]);
+});
+
+for (const command of [steer, stop]) {
+  test(`${command.action} requires an active, matching and unblocked run`, async () => {
+    const f = fixture();
+    await f.execute(command);
+    f.start();
+    const run = f.remote.run;
+    f.settle(); f.start();
+    for (const change of [{ run }, { grant: "other" }, { share: "other" }, { issued: Date.now() - commandLifetime },
+      { action: "invalid" }, { text: "\x1b" }]) await f.execute({ ...command, ...change });
+    f.emit("ui_prompt_start"); await f.execute(command); f.emit("ui_prompt_end");
+    f.emit("session_before_compact"); await f.execute(command); f.emit("session_compact");
+    f.ctx.pending = "queued"; await f.execute(command);
+    f.ctx.pending = undefined; f.ctx.draft = "draft"; await f.execute(command);
+    assert.equal(f.receipts.length, 11);
+    assert(f.receipts.every(r => r.status === "rejected"));
+    assert.deepEqual(f.checks, []);
+    assert(!f.ctx.signal.aborted);
+  });
+
+  test(`${command.action} rechecks desk input, run and control at final confirmation`, async t => {
+    t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 100000 });
+    for (const reason of ["queue", "draft", "both", "input", "dialog", "compaction", "disconnect", "expire", "stale",
+      "replace", "unshare", "new run", "tree", "escape"]) {
+      const f = fixture();
+      f.start();
+      const id = crypto.randomUUID();
+      const submission = f.execute({ ...command, id });
+      const delivery = command === steer ? f.emit("turn_end", turn) : submission;
+      assert.deepEqual(f.checks, [id]);
+      const queued = reason === "queue" || reason === "both";
+      const draft = reason === "draft" || reason === "both";
+      if (queued) f.ctx.pending = "queued";
+      if (draft) f.ctx.draft = "draft";
+      if (reason === "input") f.emit("input", { source: "interactive", streamingBehavior: "steer" });
+      if (reason === "dialog") f.emit("ui_prompt_start");
+      if (reason === "compaction") f.emit("session_before_compact");
+      if (reason === "disconnect") f.remote.reply(id, "grant", false);
+      if (reason === "expire") t.mock.timers.setTime(f.grant.until);
+      if (reason === "stale") t.mock.timers.setTime(Date.now() + commandLifetime);
+      if (reason === "replace") f.remote.bind("share", { ...f.grant, id: "other" });
+      if (reason === "unshare") f.remote.bind();
+      if (reason === "new run") { f.settle(); f.start(); }
+      if (reason === "tree") f.emit("session_tree");
+      if (reason === "escape") f.ctx.abort();
+      f.remote.reply(id, "grant", true);
+      assert.equal(await delivery, command === steer ? undefined : id, reason);
+      assert.equal(f.ctx.signal.aborted, reason === "escape", reason);
+      assert.equal(f.ctx.pending, queued ? "queued" : undefined);
+      assert.equal(f.ctx.ui.getEditorText(), draft ? "draft" : "");
+      assert.equal(f.receipts.length, 1);
+      assert(["rejected", "uncertain"].includes(f.receipts[0].status), reason);
+      assert.equal(f.emit("turn_end", turn), undefined);
+    }
+  });
 }
 
 test("only the matching live confirmation releases text once", async () => {

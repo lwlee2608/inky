@@ -89,8 +89,8 @@ export function serve(open: OpenStore) {
             const receipt = message.receipt as Receipt;
             if (!control.pending || receipt.id !== control.pending.id) return;
             clearTimeout(control.pending.timer);
+            control.receipt = { ...receipt, action: control.pending.action };
             control.pending = undefined;
-            control.receipt = receipt;
           }
         } else {
           const { id, name, busy, conversation } = message;
@@ -101,7 +101,7 @@ export function serve(open: OpenStore) {
           if (!current && (shares.size >= 16 || [...shares.values()].some(s => s.id.startsWith(id.slice(0, 8))))) return client.destroy();
           if (conversation !== undefined && Buffer.byteLength(JSON.stringify(conversation)) > 12800) return client.destroy();
           const share: Share = current ?? { id, name, busy, send: reply };
-          Object.assign(share, { name, busy, conversation, run: message.run });
+          Object.assign(share, { name, busy, conversation, run: message.run, active: message.active === true });
           const approval = message.approval as Grant | undefined;
           if ("approval" in message && share.control?.grant.id !== approval?.id) {
             revoke(share);

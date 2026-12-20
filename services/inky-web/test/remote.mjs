@@ -676,10 +676,99 @@ async function prompt(browser) {
   console.log("prompt: forgetting withdrew approval; relinking the same phone restored read access only");
 }
 
+async function run(browser) {
+  const { fixture, login, pair } = pairing(browser);
+  await fixture("rename");
+  const desk = terminal(origin, "run");
+  const phone = await login("after-rename");
+  await pair(phone, desk, 1);
+  await desk.type("/name Redirect");
+  await desk.type("/inky share");
+  await desk.wait(/Share recent chat/);
+  desk.send("Down", "Enter");
+  await desk.wait(/run commands and change files/);
+  desk.send("Enter");
+  const button = name => phone.getByRole("button", { name });
+  const chat = phone.getByRole("region", { name: "Conversation" });
+  const text = value => chat.getByText(value, { exact: true });
+  await button(/Redirect/).click();
+  await button("Send prompt").waitFor();
+  assert.equal(await button("Stop").count(), 0);
+  await desk.type("Hold run one");
+  await text("Holding turn").waitFor();
+  const editor = phone.getByRole("textbox", { name: /Steer Pi/ });
+  await editor.fill("Change direction");
+  await button("Steer").click();
+  await phone.getByText("Waiting for the next turn…").waitFor();
+  assert.equal(await text("Change direction").count(), 0);
+  assert(await button("Stop").isDisabled());
+  desk.send("-l", "~");
+  await phone.getByText("Steer accepted.").waitFor();
+  await text("New direction taken").waitFor();
+  const screen = await desk.wait(/Settled 1 · Model requests 2/);
+  assert(screen.includes("Change direction"));
+  await phone.reload();
+  await button(/Redirect.*Idle/).click();
+  await text("New direction taken").waitFor();
+  assert.equal(await text("Change direction").count(), 1);
+  console.log("run: one steer reached the next model turn, stayed in the same run and returned in chat after reload");
+
+  await desk.type("Hold run for preparation");
+  await button("Stop").waitFor();
+  await desk.type("Preparing desk steer");
+  await desk.wait(/Preparing after Inky/);
+  await button("Stop").click();
+  await phone.getByText(/Stop rejected/).waitFor();
+  desk.send("-l", "^");
+  await desk.wait(/Steering: Preparing desk steer/);
+  desk.send("-l", "~");
+  await text("Preparing desk steer").waitFor();
+  await desk.wait(/Settled 2 · Model requests 4/);
+  await button(/Redirect.*Idle/).waitFor();
+  assert.equal(await text("Preparing desk steer").count(), 1);
+  console.log("run: Stop refused during a later input hook and Pi took the desk steer once");
+
+  await phone.getByRole("textbox", { name: "Prompt Pi" }).fill("Hold run two");
+  await button("Send prompt").click();
+  await phone.getByText("Prompt started.").waitFor();
+  await text("Holding turn").waitFor();
+  await editor.fill("Keep phone draft");
+  await button("Stop").click();
+  await desk.wait(/Holding Stop cleanup/);
+  await desk.type("During Stop");
+  await desk.wait(/Desk submission during Stop/);
+  desk.send("-l", "~");
+  await desk.wait(/Settled 3 · Model requests 5 · Aborted/);
+  await desk.wait(/Resumed safely: During Stop/);
+  await phone.getByText("Run stopped.").waitFor();
+  await desk.wait(/Settled 4 · Model requests 6/);
+  await text("During Stop").waitFor();
+  assert.equal(await text("During Stop").count(), 1);
+  await button(/Redirect.*Idle/).waitFor();
+  assert.equal(await phone.getByRole("textbox", { name: "Prompt Pi" }).inputValue(), "Keep phone draft");
+  console.log("run: desk input during Stop ran once after settlement; the phone draft survived");
+
+  await desk.type("Hold run three");
+  await button("Stop").waitFor();
+  await desk.type("Queued at desk");
+  await desk.wait(/Steering: Queued at desk/);
+  desk.send("-l", "Separate desk draft");
+  await desk.wait(/Separate desk draft/);
+  await button("Stop").click();
+  await phone.getByText(/Stop rejected/).waitFor();
+  assert((await desk.wait(/Steering: Queued at desk/)).includes("Separate desk draft"));
+  assert.equal(await text("Separate desk draft").count(), 0);
+  desk.send("-l", "~");
+  await text("Queued at desk").waitFor();
+  assert((await desk.wait(/Settled 5 · Model requests 8/)).includes("Separate desk draft"));
+  assert.equal(await text("Queued at desk").count(), 1);
+  console.log("run: Stop refused with desk input, Pi consumed the queue once and kept the separate draft");
+}
+
 let browser;
 try {
   await ready;
-  const checks = Object.entries({ list, chat, prompt }).filter(([name]) => !process.env.CASE || process.env.CASE === name);
+  const checks = Object.entries({ list, chat, prompt, run }).filter(([name]) => !process.env.CASE || process.env.CASE === name);
   assert(checks.length, "No remote check selected");
   browser = await chromium.launch({ channel: "chrome", args: ["--use-fake-device-for-media-stream"] });
   for (const [, check] of checks) await check(browser);

@@ -1,7 +1,7 @@
 import { Aes128Gcm, CipherSuite, DhkemP256HkdfSha256, HkdfSha256, type RecipientContext } from "@hpke/core";
 import { decode, encode, remoteProof, type Link } from "./devices";
 import type { Session } from "./scan";
-import { promptResult, type Outcome, type Receipt } from "./prompt-result";
+import { promptResult, type Action, type Outcome, type Receipt } from "./prompt-result";
 
 export type Conversation = {
   messages: { role: "user" | "assistant"; text: string }[];
@@ -10,9 +10,10 @@ export type Conversation = {
   truncated: boolean;
 };
 export type Control = { id: string; until: number; run: string; issued: number; pending?: string; challenge?: string;
-  receipt?: Receipt };
+  active?: boolean; pendingAction?: Action; receipt?: Receipt };
 export type Share = { id: string; name: string; busy: boolean; conversation?: Conversation; control?: Control };
-export type Submit = (grant: Control, text: string) => Promise<string | undefined>;
+type Command = { action: "prompt" | "steer"; text: string } | { action: "stop" };
+export type Submit = (grant: Control, command: Command) => Promise<string | undefined>;
 export function validText(value: string) {
   // oxlint-disable-next-line no-control-regex -- never send terminal control characters
   return !!value.trim() && !/[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(value) && new TextEncoder().encode(JSON.stringify(value)).length <= 1000;
@@ -85,9 +86,9 @@ async function handshake({ account, view }: Session, link: Link, data: string, s
   };
 }
 
-export function follow(session: Session, link: Link, show: (list?: Share[], submit?: Submit, result?: Outcome) => void, selected?: string) {
+export function follow(session: Session, link: Link, show: (list?: Share[], submit?: Submit, result?: Outcome, action?: Action) => void, selected?: string) {
   let result: ReturnType<typeof promptResult> | undefined;
-  let unsent = false;
+  let unsent: Action | undefined;
   let delay = 1000;
   let retry: number | undefined;
   let close: () => void;
@@ -97,7 +98,7 @@ export function follow(session: Session, link: Link, show: (list?: Share[], subm
     let channel: Awaited<ReturnType<typeof handshake>> | undefined;
     let ended = false;
     let pending = 0;
-    let request: { id: string; grant: string; confirmed?: boolean; timeout: number } | undefined;
+    let request: { id: string; grant: string; action: Action; confirmed?: boolean; timeout: number } | undefined;
     let current: Control | undefined;
     let list: Share[] | undefined;
     let queue = Promise.resolve();
@@ -137,13 +138,14 @@ export function follow(session: Session, link: Link, show: (list?: Share[], subm
       end();
       return false;
     }
-    async function submit(control: Control, text: string) {
-      if (ended || request || !result || !validText(text)) return;
+    async function submit(control: Control, command: Command) {
+      const { action } = command;
+      if (ended || request || !result || (action !== "stop" && !validText(command.text))) return;
       const id = crypto.randomUUID();
-      request = { id, grant: control.id, timeout: window.setTimeout(end, 12000) };
-      show(list, submit, "sending");
-      const sent = await transmit({ id, grant: control.id, run: control.run, share: selected, issued: control.issued, text }, control, id);
-      unsent = !sent;
+      request = { id, grant: control.id, action, timeout: window.setTimeout(end, action === "steer" ? 27000 : 12000) };
+      show(list, submit, "sending", action);
+      const sent = await transmit({ id, grant: control.id, run: control.run, share: selected, issued: control.issued, ...command }, control, id);
+      unsent = sent ? undefined : action;
       if (sent) return id;
     }
     function display(next: Share[]) {
@@ -157,7 +159,7 @@ export function follow(session: Session, link: Link, show: (list?: Share[], subm
       const { id, pending, challenge, receipt } = current;
       if (result?.grant !== id) {
         result = promptResult(session.view, link.invitation, selected, id);
-        unsent = false;
+        unsent = undefined;
       }
       if (challenge && request && !request.confirmed && request.id === pending) {
         request.confirmed = true;
@@ -165,7 +167,9 @@ export function follow(session: Session, link: Link, show: (list?: Share[], subm
       }
       // Only a live request on this socket can answer a challenge. The
       // persisted ID is for display only, never for confirmation or replay.
-      show(next, submit, request ? "sending" : unsent ? "unsent" : result.read(pending, receipt));
+      const outcome = request ? "sending" : unsent ? "unsent" : result.read(pending, receipt);
+      const action = request?.action ?? unsent ?? (pending ? current.pendingAction : receipt?.action);
+      show(next, submit, outcome, action);
     }
     close = end;
     socket.onclose = end;

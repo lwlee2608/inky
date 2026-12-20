@@ -1,0 +1,90 @@
+package auth
+
+import (
+	"errors"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/lwlee2608/inky/internal/db"
+)
+
+func TestPairCommitAndRevocation(t *testing.T) {
+	ctx := t.Context()
+	pool, err := db.InitDB(ctx, db.Config{Path: filepath.Join(t.TempDir(), "devices.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err = db.RunMigrations(pool); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pool.Exec(`INSERT INTO users(github_id,username) VALUES(42,'A'),(43,'B')`); err != nil {
+		t.Fatal(err)
+	}
+	s := New(GitHub{}, pool, time.Now, nil)
+	login := func(id string, account int64) SignIn {
+		s.browsers[id] = &browser{key: id, viewID: id, githubID: account,
+			expires: time.Now().Add(SessionTTL), sessionWallEnd: time.Now().Add(SessionTTL)}
+		return SignIn{Browser: id, Key: id, View: id, Account: account, Origin: "https://inky.test"}
+	}
+	a, b, spare := login("one", 42), login("two", 43), login("three", 42)
+	link := Link{Computer: "computer", Phone: "phone", Invitation: "first"}
+	live := func() bool { return true }
+	if err := s.Link(ctx, a, link, "", func() bool { return false }); !errors.Is(err, ErrDevice) {
+		t.Fatal("expired during commit")
+	}
+	if got, err := s.Devices(ctx, a, "", ""); err != nil || len(got.Devices) != 0 {
+		t.Fatal("expired request left partial devices")
+	}
+	if err := s.Link(ctx, a, link, "", live); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Link(ctx, b, Link{Computer: link.Computer, Phone: "other", Invitation: "second"}, "", live); !errors.Is(err, ErrDevice) {
+		t.Fatal("cross-account relink")
+	}
+	v, err := s.Version(ctx, link.Computer, link.Phone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Computer(ctx, a.Origin, "other", link.Invitation); err == nil {
+		t.Fatal("unrelated computer forgot link")
+	}
+	if _, err = s.Computer(ctx, a.Origin, link.Computer, link.Invitation); err != nil {
+		t.Fatal(err)
+	}
+	link.Invitation = "retry"
+	if err := s.Link(ctx, a, link, v, live); !errors.Is(err, ErrDevice) {
+		t.Fatal("in-flight approval restored forgotten link")
+	}
+	v, err = s.Version(ctx, link.Computer, link.Phone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Link(ctx, a, link, v, live); err != nil {
+		t.Fatal(err)
+	}
+	another := login("four", 42)
+	if _, err = s.Devices(ctx, another, link.Phone, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Devices(ctx, spare, "", link.Phone); err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range []SignIn{a, another} {
+		if s.View(l.Browser, l.Key, l.Account) != "" {
+			t.Fatal("revoked phone kept a session")
+		}
+	}
+	if s.View(spare.Browser, spare.Key, spare.Account) == "" {
+		t.Fatal("unrelated browser signed out")
+	}
+	v, err = s.Version(ctx, link.Computer, link.Phone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link.Invitation = "fresh"
+	if err := s.Link(ctx, spare, link, v, live); !errors.Is(err, ErrDevice) {
+		t.Fatal("revoked credential returned")
+	}
+}

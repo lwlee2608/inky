@@ -1,0 +1,76 @@
+import { openDB } from "idb";
+import type { Session } from "./scan";
+
+const text = new TextEncoder();
+export const encode = (b: ArrayBuffer) => btoa(String.fromCharCode(...new Uint8Array(b)));
+export const decode = (s: string) => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+const algorithm = { name: "ECDSA", namedCurve: "P-256" };
+const signing = { name: "ECDSA", hash: "SHA-256" };
+const bytes = (fields: string[]) => text.encode(JSON.stringify(fields));
+const storage = () => openDB("inky", 1, { upgrade(db) { db.createObjectStore("devices"); } });
+
+type Identity = { phone: string; key: CryptoKey };
+type Device = { kind: "phone" | "computer"; public: string };
+type Link = { phone: string; computer: string; invitation: string; signature: string };
+type Inventory = { devices: Device[]; links: Link[]; revoked: boolean };
+
+export async function identity(account: string): Promise<Identity> {
+  const db = await storage();
+  try {
+    const saved = await db.get("devices", account);
+    if (saved) return saved;
+    const keys = await crypto.subtle.generateKey(algorithm, false, ["sign", "verify"]);
+    const phone = encode(await crypto.subtle.exportKey("raw", keys.publicKey));
+    // Two tabs may have generated a key. Pick one in a single transaction.
+    const tx = db.transaction("devices", "readwrite");
+    if (!await tx.store.get(account)) await tx.store.add({ phone, key: keys.privateKey }, account);
+    await tx.done;
+    return await db.get("devices", account);
+  } finally { db.close(); }
+}
+
+async function sign(key: CryptoKey, fields: string[]) {
+  return encode(await crypto.subtle.sign(signing, key, bytes(fields)));
+}
+
+export async function approve(device: Identity, fields: string[]) {
+  const signature = await sign(device.key, fields);
+  const db = await storage();
+  try {
+    // A saved approval alone grants nothing. Recovery also requires a live
+    // server record and the computer's countersignature for this invitation.
+    await db.put("devices", [...fields, signature], fields[2]);
+    return signature;
+  } finally { db.close(); }
+}
+
+export async function inventory(session: Session, signal: AbortSignal, remove = "") {
+  const { account, view } = session;
+  const { phone, key } = await identity(account);
+  const signature = await sign(key, ["inky/devices", location.origin, account, view, remove]);
+  const response = await fetch("/api/v1/pair/devices", {
+    method: "POST", signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify({ view, phone, signature, remove }),
+  });
+  if (response.status === 401) location.replace("/login");
+  if (!response.ok) throw new Error();
+  const result: Inventory = await response.json();
+  const db = await storage();
+  const linked = new Set<string>();
+  try {
+    if (result.revoked || remove === phone) {
+      const tx = db.transaction("devices", "readwrite");
+      if ((await tx.store.get(account))?.phone === phone) await tx.store.delete(account);
+      await tx.done;
+      if (remove === phone) location.replace("/login");
+    }
+    for (const link of result.links) {
+      if (link.phone !== phone) continue;
+      const pin = await db.get("devices", link.invitation);
+      if (!pin || pin[3] !== account || pin[5] !== link.computer || pin[6] !== phone) continue;
+      const peer = await crypto.subtle.importKey("raw", decode(link.computer), algorithm, false, ["verify"]);
+      if (await crypto.subtle.verify(signing, peer, decode(link.signature), bytes(pin))) linked.add(link.computer);
+    }
+  } finally { db.close(); }
+  return { devices: result.devices, linked, phone };
+}

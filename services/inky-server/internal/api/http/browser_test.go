@@ -67,6 +67,8 @@ func browserCheck(t *testing.T, script string) {
 	}
 	githubID, username := 42, "before-rename"
 	var challenge string
+	var app http.Handler
+	var serving sync.RWMutex
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -101,7 +103,7 @@ func browserCheck(t *testing.T, script string) {
 			now = first.Add(24*time.Hour - time.Second)
 			w.WriteHeader(204)
 		case "/session-end":
-			now = first.Add(24*time.Hour)
+			now = first.Add(24 * time.Hour)
 			w.WriteHeader(204)
 		case "/late":
 			now = now.Add(118 * time.Second)
@@ -115,6 +117,11 @@ func browserCheck(t *testing.T, script string) {
 				t.Error("expected exactly one active day after Monday visits")
 			}
 			now = first.Add(12 * time.Hour)
+			w.WriteHeader(204)
+		case "/restart":
+			serving.Lock()
+			app = fixtureRouter(pool, origin, "http://"+r.Host, clock, true, 99)
+			serving.Unlock()
 			w.WriteHeader(204)
 		case "/admin":
 			githubID, username = 99, "operator"
@@ -139,7 +146,13 @@ func browserCheck(t *testing.T, script string) {
 		}
 	}))
 	defer provider.Close()
-	backend := httptest.NewServer(fixtureRouter(pool, origin, provider.URL, clock, script == "scan", 99))
+	app = fixtureRouter(pool, origin, provider.URL, clock, script == "scan", 99)
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		serving.RLock()
+		current := app
+		serving.RUnlock()
+		current.ServeHTTP(w, r)
+	}))
 	defer backend.Close()
 	_, backendPort, _ := net.SplitHostPort(backend.Listener.Addr().String())
 

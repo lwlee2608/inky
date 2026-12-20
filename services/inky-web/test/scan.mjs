@@ -174,7 +174,7 @@ try {
   await page.getByText(/^\d{8}$/).waitFor();
   const logout = await page.context().request.post(`${origin}/api/v1/auth/logout`, { headers: { Origin: origin } });
   assert(logout.ok());
-  await failed.waitFor();
+  await page.waitForURL("**/login");
   await pi.wait(/Scan ended/);
   await pi.cancel();
   console.log("A competing account saw no comparison; signing out closed both previews");
@@ -206,11 +206,153 @@ try {
   await camera(await pi.invite(), stale);
   await stale.getByText(/^\d{8}$/).waitFor();
   assert((await fetch(`${provider}/session-end`, { method: "POST", signal: AbortSignal.timeout(3000) })).ok);
-  await stale.getByText(/Scan ended or could not be verified/).waitFor();
+  await stale.waitForURL("**/login");
   await pi.wait(/Scan ended/);
   const denied = await stale.context().request.get(`${origin}/api/v1/pair/phone`, { headers: { Origin: origin } });
   assert.equal(denied.status(), 401);
   console.log("Session expiry closed a live comparison and denied new scans with retained cookies");
+  await pi.cancel();
+
+  async function fixture(path) {
+    assert((await fetch(`${provider}/${path}`, { method: "POST", signal: AbortSignal.timeout(3000) })).ok);
+  }
+  async function signIn(phone) {
+    await phone.goto(`${origin}/login`);
+    await phone.getByRole("link", { name: "Sign in with GitHub" }).click();
+    await phone.getByText("Account devices").waitFor();
+  }
+  const b = await login("operator");
+  await fixture("rename");
+  const a = await login("after-rename");
+  const second = await login("after-rename");
+  const laptop = terminal(origin, "second");
+  const linked = phone => phone.getByText("Linked to this browser");
+  async function compare(phone, computer) {
+    await camera(await computer.invite(), phone);
+    const digits = await phone.getByText(/^\d{8}$/).innerText();
+    const screen = await computer.wait(/Code: \d{8}/);
+    assert(screen.includes(`Code: ${digits}`));
+    assert(screen.includes("@after-rename (#42)"));
+    assert(!screen.includes("Enter to link"));
+  }
+  async function approve(phone, computer) {
+    await compare(phone, computer);
+    await phone.getByRole("button", { name: "Link this computer" }).click();
+    await computer.wait(/Enter to link/);
+  }
+  async function pair(phone, computer, count) {
+    await approve(phone, computer);
+    computer.send("Enter");
+    await computer.wait(/Phone linked/);
+    await linked(phone).nth(count - 1).waitFor();
+    assert.equal(await linked(phone).count(), count);
+    await computer.cancel();
+  }
+  await compare(a, pi);
+  pi.send("Enter");
+  await pi.cancel();
+  await a.getByText("No devices yet.").waitFor();
+  await approve(a, pi);
+  await pi.cancel();
+  await a.getByText("No devices yet.").waitFor();
+  await approve(a, pi);
+  assert((await a.context().request.post(`${origin}/api/v1/auth/logout`, { headers: { Origin: origin } })).ok());
+  pi.send("Enter");
+  await pi.wait(/Scan ended/);
+  await pi.cancel();
+  await signIn(a);
+  await a.getByText("No devices yet.").waitFor();
+  await approve(a, pi);
+  const original = await a.context().cookies();
+  await a.context().clearCookies();
+  await a.context().addCookies(await b.context().cookies());
+  pi.send("Enter");
+  await pi.wait(/Scan ended/);
+  await pi.cancel();
+  await a.context().clearCookies();
+  await a.context().addCookies(original);
+  await a.goto(`${origin}/app`);
+  await a.getByText("No devices yet.").waitFor();
+  console.log("Neither approval alone, logout nor an account switch with the original login still valid created a link");
+
+  // Lose the completion frame after commit. Recover from both local pins and the receipt.
+  await a.evaluate(() => {
+    const Native = WebSocket;
+    window.WebSocket = class extends Native {
+      constructor(...args) {
+        super(...args);
+        if (this.url.endsWith("/pair/phone")) {
+          window.WebSocket = Native;
+          this.addEventListener("message", event => {
+            if (typeof JSON.parse(event.data) === "string") {
+              window.interrupted = true;
+              event.stopImmediatePropagation();
+              this.close();
+            }
+          });
+        }
+      }
+    };
+  });
+  await pair(a, pi, 1);
+  assert(await a.evaluate(() => window.interrupted));
+  await pair(a, pi, 1);
+  await pair(a, laptop, 2);
+  await pair(second, pi, 1);
+  await pair(second, laptop, 2);
+  const lost = await a.getByText("This browser", { exact: true }).locator("..").locator("p").first().innerText();
+  const list = async phone => phone.evaluate(async () => {
+    const { pairing } = await (await fetch("/api/v1/auth/session")).json();
+    return (await fetch("/api/v1/pair/devices", { method: "POST", body: JSON.stringify({ view: pairing.view }) })).json();
+  });
+  const all = await list(a);
+  assert.equal(all.links.length, 4);
+  assert.equal(all.devices.length, 4);
+  assert.equal((await list(b)).devices.length, 0);
+  const view = (await (await b.context().request.get(`${origin}/api/v1/auth/session`)).json()).pairing.view;
+  const remove = await b.context().request.post(`${origin}/api/v1/pair/devices`, { headers: { Origin: origin }, data: { view, remove: all.devices[0].public } });
+  assert.equal(remove.status(), 403);
+  console.log("Lost receipt recovered, retry stayed unique, two phones linked to two computers; B saw and removed nothing");
+
+  pi.restart();
+  await fixture("restart");
+  await signIn(a);
+  await signIn(second);
+  assert.equal(await linked(a).count(), 2);
+  assert.equal(await linked(second).count(), 2);
+  await pi.command(" forget");
+  const choice = await pi.wait(/Forget a phone/);
+  if (!choice.includes(lost)) { pi.send("Down"); await pi.wait(new RegExp(lost.replaceAll("+", "\\+"))); }
+  pi.send("Enter");
+  assert((await pi.wait(/Enter to forget/)).includes(lost));
+  pi.send("Enter");
+  await pi.wait(/Phone forgotten/);
+  await pi.cancel();
+  await a.reload();
+  await linked(a).first().waitFor();
+  assert.equal(await linked(a).count(), 1);
+  assert.equal((await list(a)).links.length, 3);
+  await approve(a, pi);
+  async function revoke(name) {
+    await second.getByRole("button", { name: `Remove ${name}`, exact: true }).click();
+    await second.getByRole("button", { name: "Remove device" }).click();
+    await second.getByText(name, { exact: true }).waitFor({ state: "hidden" });
+  }
+  await revoke(lost);
+  pi.send("Enter");
+  await pi.wait(/Scan ended/);
+  await pi.cancel();
+  assert.equal((await a.context().request.get(`${origin}/api/v1/auth/session`)).status(), 401);
+  assert.equal((await list(second)).links.length, 2);
+  assert.equal(await linked(second).count(), 2);
+  await revoke(await second.getByText(/^Computer /).first().innerText());
+  await fixture("restart");
+  await signIn(second);
+  await signIn(a);
+  assert.equal(await linked(second).count(), 1);
+  assert.equal(await linked(a).count(), 0);
+  assert.equal((await list(second)).links.length, 1);
+  console.log("Pi and server restart preserved pins; forget removed one pair. Revocation blocked stale approval, signed out the phone and survived restart");
 } finally {
   await browser?.close();
   await stop();

@@ -23,7 +23,7 @@ help:
 	@echo "  run         Run the application from source"
 	@echo "  test        Run unit tests"
 	@echo "  test-browser  Run local sign-in and console checks with Chrome and installed web dependencies"
-	@echo "  test-scan   Run local pairing preview with tmux, Chrome and installed Pi and web dependencies"
+	@echo "  test-scan   Run local pairing checks with tmux, Chrome and installed Pi and web dependencies"
 	@echo "  generate    Regenerate sqlc code from SQL queries"
 	@echo "  docker      Build Docker image tagged with version and latest"
 

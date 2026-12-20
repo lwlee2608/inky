@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import Devices from "./devices";
 import { ScanLine } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ErrorAlert } from "@/components/error-alert";
@@ -72,7 +73,8 @@ export default function Scanner({ session }: { session?: Session }) {
       if (signal.aborted) return;
       setStatus("checking");
       compare(qr, attempt.session, signal, result => {
-        if (result) setStatus(result);
+        if (result === "refresh") cancel();
+        else if (result) setStatus(result);
         else cancel("Scan ended or could not be verified. Run /inky for a new QR code.");
       });
     }).catch(() => { if (!signal.aborted) cancel("Camera unavailable. Please try again."); });
@@ -122,6 +124,7 @@ export default function Scanner({ session }: { session?: Session }) {
         <p className="text-sm text-muted-foreground">On iPhone, Safari and the home-screen app need separate pairings.</p>
         {error && <ErrorAlert message={error} />}
         <Button size="lg" className="w-full" onClick={start}><ScanLine aria-hidden /> Scan QR code</Button>
+        <Devices key={session.view} session={session} />
       </>}
       <video muted playsInline ref={video} hidden={status !== "camera"} className="w-full rounded-md" />
       {status === "checking" && <p role="status">Checking the computer…</p>}
@@ -130,7 +133,10 @@ export default function Scanner({ session }: { session?: Session }) {
         <p>@{session.username} (#{session.account})</p>
         <p>Computer {status.computer} • Phone {status.phone}</p>
         <p className="font-mono text-3xl tracking-widest text-primary">{status.digits}</p>
-        <p>Preview only. No devices linked.</p>
+        {status.approve ? <>
+          <p>Link only if the account, devices and digits match.</p>
+          <Button size="lg" className="w-full" onClick={status.approve}>Link this computer</Button>
+        </> : <p>Confirm in Pi to finish linking.</p>}
       </div>}
       {status !== "ready" && <Button size="lg" className="w-full" onClick={() => cancel()}>Cancel</Button>}
     </section>

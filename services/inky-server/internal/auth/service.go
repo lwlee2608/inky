@@ -25,6 +25,7 @@ type browser struct {
 	mu              sync.Mutex
 	state, verifier string
 	key             string
+	phone           string
 	viewID          string // Non-secret marker to reset admin controls on session changes.
 	githubID        int64
 	expires         time.Time
@@ -37,6 +38,7 @@ type Service struct {
 	now      func() time.Time
 	adminIDs []int64
 
+	deviceMu  sync.Mutex // Serialize phone binding and revocation across sessions.
 	mu        sync.Mutex
 	browsers  map[string]*browser
 	nextSweep time.Time
@@ -132,7 +134,7 @@ func (s *Service) Finish(ctx context.Context, id, state, code string) (string, e
 		return "", err
 	}
 	b.state = ""
-	b.key, b.githubID = key, user.ID
+	b.key, b.githubID, b.phone = key, user.ID, ""
 	b.viewID = rand.Text()
 	b.expires = s.now().Add(SessionTTL)
 	// UTC drops Go's monotonic reading, which can pause during system sleep.

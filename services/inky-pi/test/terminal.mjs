@@ -14,7 +14,7 @@ export function terminal(origin, name = "first", profile = name) {
   });
   const start = () => tmux("new-session", "-s", name, "-e", `HOME=${home}`, "-d", "-x", "120", "-y", "50", resolve("../inky-pi/node_modules/.bin/pi"),
     "--offline", "--no-approve", "--no-session", "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-themes",
-    "--no-context-files", "--no-tools", "-e", resolve("../inky-pi/test/extension.ts"), "--model", "offline/fixture");
+    "--no-context-files", "--no-builtin-tools", "-e", resolve("../inky-pi/test/extension.ts"), "--model", "offline/fixture");
   start();
   const send = (...keys) => tmux("send-keys", "-t", name, ...keys);
   async function wait(pattern) {

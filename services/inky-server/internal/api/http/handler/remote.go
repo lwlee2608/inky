@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"net/http"
 	"sync"
 	"time"
@@ -29,6 +30,16 @@ type packet struct {
 	Signature string `json:"signature,omitempty"`
 	Enc       string `json:"enc,omitempty"`
 	CT        string `json:"ct,omitempty"`
+}
+
+// Bound the encoded fields before forwarding them over the shared helper socket.
+func (p packet) validProofSize() bool {
+	field := func(s string, size int) bool {
+		b, err := base64.StdEncoding.DecodeString(s)
+		return err == nil && len(b) == size && len(s) == base64.StdEncoding.EncodedLen(size)
+	}
+	return field(p.Exchange, 65) && field(p.Signature, 64) &&
+		((p.Enc == "" && p.CT == "") || (field(p.Enc, 65) && field(p.CT, 36+16)))
 }
 
 type route struct {
@@ -128,11 +139,13 @@ func (s *Invites) Remote(c *gin.Context) {
 		return
 	}
 	var proof packet
-	if wsjson.Read(start, conn, &proof) != nil || len(proof.Exchange) != 88 || !verifies(link.Phone, proof.Signature,
+	if wsjson.Read(start, conn, &proof) != nil || !proof.validProofSize() || !verifies(link.Phone, proof.Signature,
 		"inky/remote/phone", s.WebOrigin, login.AccountID(), login.View, link.Computer, link.Phone, link.Invitation, reader.Remote, id, hello.Exchange, proof.Exchange) || !s.Auth.Live(reader) {
 		return
 	}
-	if h.send(packet{ID: id, Exchange: proof.Exchange, Signature: proof.Signature}) != nil {
+	// Forward the optional encrypted selection only during the handshake.
+	proof.ID = id
+	if h.send(proof) != nil {
 		return
 	}
 	// After key confirmation this is a read-only stream. Reject any input.

@@ -102,10 +102,68 @@ async function list(browser) {
   console.log("list: matching desk and phone IDs distinguished two unnamed shares, then two with the same name");
 }
 
+async function chat(browser) {
+  const { fixture, login, pair } = pairing(browser);
+  await fixture("rename");
+  const alpha = terminal(origin, "alpha");
+  const beta = terminal(origin, "beta", "alpha");
+  const phone = await login("after-rename");
+  await pair(phone, alpha, 1);
+  await alpha.type("Earlier prompt");
+  await alpha.wait(/Done/);
+  await alpha.type("Private abandoned branch");
+  await alpha.type("/fixture-branch");
+  await alpha.wait(/Fixture branch ready/);
+  await alpha.type("/name Alpha");
+  await alpha.command(" share");
+  await beta.type("Long history");
+  await beta.wait(/History ends/);
+  await beta.type("/name Beta");
+  await beta.command(" share");
+  const select = name => phone.getByRole("button", { name }).click();
+  const view = phone.getByRole("region", { name: "Conversation" });
+  const text = value => view.getByText(value, { exact: true });
+  const privateText = phone.getByText(/Private|abandoned branch/i);
+  await select(/Alpha/);
+  await text("Earlier prompt").waitFor();
+  await text("Done").waitFor();
+  assert.equal(await privateText.count(), 0);
+  await alpha.type("Check Alpha");
+  await text("First fragment").waitFor();
+  await select(/Beta/);
+  await view.getByText(/History ends$/).waitFor();
+  await view.getByText(/Some history was cut/).waitFor();
+  assert.equal(await text("First fragment").count(), 0);
+  await select(/Alpha/);
+  await text("First fragment").waitFor();
+  assert.equal(await view.getByText(/History ends$/).count(), 0);
+  await text("First fragment and second fragment").waitFor();
+  await text("Pi needs input at the desk.").waitFor();
+  await view.getByText(/local_check · Running/).waitFor();
+  assert.equal(await privateText.count(), 0);
+  console.log("chat: switched during streaming; active branch, partial reply, truncation, running tool and desk input verified");
+  await phone.context().setOffline(true);
+  await view.waitFor({ state: "hidden", timeout: 12000 });
+  await alpha.wait(/Private desk question/);
+  alpha.send("Enter");
+  await alpha.wait(/Alpha complete/);
+  await phone.context().setOffline(false);
+  await text("Alpha complete").waitFor({ timeout: 15000 });
+  assert.equal(await text("Alpha complete").count(), 1);
+  assert.equal(await view.getByText(/First fragment/).count(), 1);
+  await view.getByText(/local_check · Done/).waitFor();
+  assert.equal(await text("Pi needs input at the desk.").count(), 0);
+  assert.equal(await privateText.count(), 0);
+  await alpha.command(" unshare");
+  await view.waitFor({ state: "hidden" });
+  await phone.getByRole("button", { name: /Beta/ }).waitFor();
+  console.log("chat: reconnected to the same share, one final reply and completed tool, no private text; unshare cleared the chat");
+}
+
 let browser;
 try {
   await ready;
-  const checks = Object.entries({ list }).filter(([name]) => !process.env.CASE || process.env.CASE === name);
+  const checks = Object.entries({ list, chat }).filter(([name]) => !process.env.CASE || process.env.CASE === name);
   assert(checks.length, "No remote check selected");
   browser = await chromium.launch({ channel: "chrome", args: ["--use-fake-device-for-media-stream"] });
   for (const [, check] of checks) await check(browser);

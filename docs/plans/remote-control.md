@@ -24,7 +24,7 @@
 
 ## Progress
 
-Active: 2 · 4/13 tasks
+Active: 2 · 6/13 tasks
 
 ### Slice 1 — See which terminals are shared
 
@@ -47,8 +47,8 @@ Switch between shared terminals and see recent chat, live replies, tool status a
 
 **Blocked by:** 1
 
-- [ ] Port Pi Remote’s bounded conversation snapshots and tests. Omit skill expansions, reasoning, tool arguments and outputs. Keep slow readers off Pi’s execution path (services/inky-pi).
-- [ ] Show the selected terminal’s chat, activity and truncation. Refresh from Pi after a disconnect (services/inky-web).
+- [x] Port Pi Remote’s bounded conversation snapshots and tests. Omit skill expansions, reasoning, tool arguments and outputs. Keep slow readers off Pi’s execution path (services/inky-pi).
+- [x] Show the selected terminal’s chat, activity and truncation. Refresh from Pi after a disconnect (services/inky-web).
 
 **Verify:** `make -C services/inky-server test-remote CASE=chat` — Switch between two shares during a streamed response. Check the recent branch, partial reply and tool status. After reconnect the final reply appears once, without private fixture text.
 

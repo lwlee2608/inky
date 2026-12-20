@@ -2,11 +2,26 @@ import { Aes128Gcm, CipherSuite, DhkemP256HkdfSha256, HkdfSha256, type Recipient
 import { decode, encode, remoteProof, type Link } from "./devices";
 import type { Session } from "./scan";
 
-export type Share = { id: string; name: string; busy: boolean };
+export type Conversation = {
+  messages: { role: "user" | "assistant"; text: string }[];
+  tools: { name: string; status: "Running" | "Done" | "Failed" }[];
+  waiting: boolean;
+  truncated: boolean;
+};
+export type Share = { id: string; name: string; busy: boolean; conversation?: Conversation };
+
+function valid(chat: Conversation) {
+  return typeof chat.waiting === "boolean" && typeof chat.truncated === "boolean" &&
+    Array.isArray(chat.messages) && chat.messages.length <= 24 && chat.messages.every(m =>
+      (m.role === "user" || m.role === "assistant") && typeof m.text === "string") &&
+    Array.isArray(chat.tools) && chat.tools.length <= 8 && chat.tools.every(t =>
+      typeof t.name === "string" && t.name.length <= 40 && ["Running", "Done", "Failed"].includes(t.status));
+}
+
 const suite = new CipherSuite({ kem: new DhkemP256HkdfSha256(), kdf: new HkdfSha256(), aead: new Aes128Gcm() });
 const token = (s: string) => typeof s === "string" && /^[A-Z2-7]{26}$/.test(s);
 
-async function handshake({ account, view }: Session, link: Link, data: string) {
+async function handshake({ account, view }: Session, link: Link, data: string, selected?: string) {
   const { computer, phone, invitation } = link;
   const { remote, id, exchange, signature } = JSON.parse(data);
   if (!token(remote) || !token(id) || typeof exchange !== "string" || exchange.length !== 88) throw new Error();
@@ -15,11 +30,15 @@ async function handshake({ account, view }: Session, link: Link, data: string) {
   const ours = encode(await suite.kem.serializePublicKey(recipientKey.publicKey));
   const proof = await remoteProof(account, link, fields, signature, ours);
   const senderPublicKey = await suite.kem.deserializePublicKey(decode(exchange));
-  const info = new TextEncoder().encode(JSON.stringify(["inky/remote/list", ...fields, ours]));
+  const text = new TextEncoder();
+  const info = text.encode(JSON.stringify(["inky/remote/list", ...fields, ours]));
+  // Switch by opening a fresh read-only stream. Bind the choice to this exchange.
+  const choice = selected ? await suite.seal({ senderKey: recipientKey, recipientPublicKey: senderPublicKey,
+    info: text.encode(JSON.stringify(["inky/remote/select", ...fields, ours])) }, text.encode(selected)) : undefined;
   let stream: RecipientContext | undefined;
   let initial: string;
   return {
-    proof: JSON.stringify({ exchange: ours, signature: proof }),
+    proof: JSON.stringify({ exchange: ours, signature: proof, ...(choice && { enc: encode(choice.enc), ct: encode(choice.ct) }) }),
     async open(data: string): Promise<Share[]> {
       const frame = JSON.parse(data);
       if (frame.id !== id) throw new Error();
@@ -32,13 +51,15 @@ async function handshake({ account, view }: Session, link: Link, data: string) {
       const raw = await stream.open(decode(frame.ct));
       const list = JSON.parse(new TextDecoder().decode(raw));
       if (!Array.isArray(list) || list.length > 16 || !list.every(item => typeof item.id === "string" &&
-          typeof item.name === "string" && item.name.length <= 128 && typeof item.busy === "boolean")) throw new Error();
+          /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(item.id) && typeof item.name === "string" &&
+          item.name.length <= 128 && typeof item.busy === "boolean" &&
+          (item.conversation === undefined || (item.id === selected && valid(item.conversation))))) throw new Error();
       return list;
     },
   };
 }
 
-export function follow(session: Session, link: Link, show: (list?: Share[]) => void) {
+export function follow(session: Session, link: Link, show: (list?: Share[]) => void, selected?: string) {
   let delay = 1000;
   let retry: number | undefined;
   let close: () => void;
@@ -75,7 +96,7 @@ export function follow(session: Session, link: Link, show: (list?: Share[]) => v
       queue = queue.then(async () => {
         if (ended || stale()) return end();
         if (!channel) {
-          channel = await handshake(session, link, data);
+          channel = await handshake(session, link, data, selected);
           if (!ended) socket.send(channel.proof);
         } else {
           const list = await channel.open(data);

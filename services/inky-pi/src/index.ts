@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { createConnection } from "node:net";
 import { fileURLToPath } from "node:url";
 import { local, messages } from "./local.ts";
+import { conversation } from "./conversation.ts";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import QRCode from "qrcode";
@@ -88,27 +89,40 @@ export default function inky(pi: ExtensionAPI) {
 export function registerInky(pi: ExtensionAPI, helper: URL, connect = attach) {
   let cancel: (() => void) | undefined;
   let session: ReturnType<typeof attach> | undefined;
-  let shared: { id: string; ctx: ExtensionContext; timer: NodeJS.Timeout; name?: string; busy?: boolean } | undefined;
+  let shared: { id: string; ctx: ExtensionContext; timer: NodeJS.Timeout; flush?: NodeJS.Timeout; busy?: boolean; leaf?: string | null } | undefined;
+  // One pending flush per terminal. No history reads, IPC or token queue on Pi's streaming path.
+  const snapshot = conversation(pi, () => {
+    if (!shared || shared.flush) return;
+    shared.flush = setTimeout(update, 200).unref();
+  });
   function end(lost = false) {
     if (!shared) return;
-    const { ctx, timer } = shared;
+    const { ctx, timer, flush } = shared;
     shared = undefined;
     clearInterval(timer);
+    clearTimeout(flush);
     ctx.ui.setWidget("inky", undefined);
     if (lost) ctx.ui.notify("Sharing stopped. Check the Inky helper.", "warning");
   }
-  function update() {
+  function update(poll = false) {
     if (!shared) return;
-    const name = (pi.getSessionName() || "Untitled").slice(0, 128);
-    const busy = !shared.ctx.isIdle();
-    if (shared.name === name && shared.busy === busy) return;
-    shared.name = name;
-    shared.busy = busy;
-    if (!session?.send({ id: shared.id, name, busy })) end(true);
+    try {
+      const { id, ctx } = shared;
+      const busy = !ctx.isIdle();
+      const leaf = ctx.sessionManager.getLeafId();
+      // Finalization may persist after message_end (including other async hooks).
+      if (poll && shared.busy === busy && shared.leaf === leaf) return;
+      clearTimeout(shared.flush);
+      shared.flush = undefined;
+      shared.busy = busy;
+      shared.leaf = leaf;
+      const name = (pi.getSessionName() || "Untitled").slice(0, 128);
+      if (!session?.send({ id, name, busy, conversation: snapshot(ctx) })) end(true);
+    } catch {
+      session?.send({ unshare: true });
+      end(true);
+    }
   }
-  pi.on("session_info_changed", update);
-  pi.on("agent_start", update);
-  pi.on("agent_settled", update);
   pi.on("session_start", () => {
     if (!session && process.env.INKY_ORIGIN) session = connect(process.env.INKY_ORIGIN, helper, () => end(true));
   });
@@ -145,7 +159,7 @@ export function registerInky(pi: ExtensionAPI, helper: URL, connect = attach) {
         if (!active.ready) return ctx.ui.notify("Helper unavailable. Retry /inky share.", "warning");
         const id = randomUUID();
         // Manual compaction and branch summaries can change isIdle without agent events.
-        shared = { id, ctx, timer: setInterval(update, 500).unref() };
+        shared = { id, ctx, timer: setInterval(() => update(true), 500).unref() };
         ctx.ui.setWidget("inky", [`● Shared with linked phones · Read-only · #${id.slice(0, 8)} · /inky unshare`]);
         update();
         return;

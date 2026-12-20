@@ -1,16 +1,30 @@
 import { Aes128Gcm, CipherSuite, DhkemP256HkdfSha256, HkdfSha256, type SenderContext } from "@hpke/core";
+import type { Conversation } from "./conversation.ts";
 import { approved, type profile } from "./profile.ts";
 
-export type Share = { id: string; name: string; busy: boolean };
+export type Share = { id: string; name: string; busy: boolean; conversation?: Conversation };
 type Device = Awaited<ReturnType<typeof profile>>;
-type Frame = { id: string; phone: string; invitation: string; view: string; exchange: string; signature: string; close?: boolean };
+type Frame = { id: string; phone: string; invitation: string; view: string; exchange: string; signature: string; enc?: string; ct?: string; close?: boolean };
 type Reader = {
   phone: string; invitation: string; fields: string[]; keys?: CryptoKeyPair; sender?: SenderContext;
-  sending?: boolean;
+  selected?: string; sending?: boolean;
 };
 const suite = new CipherSuite({ kem: new DhkemP256HkdfSha256(), kdf: new HkdfSha256(), aead: new Aes128Gcm() });
 const encode = (data: ArrayBuffer) => Buffer.from(data).toString("base64");
 const token = (s: string) => typeof s === "string" && /^[A-Z2-7]{26}$/.test(s);
+
+// Fit sixteen summaries and one chat in a 24 KiB frame after HPKE and base64.
+// Only shorten names if the combined frame would overflow.
+function payload(shares: Share[], selected?: string) {
+  const rows = shares.map(({ id, name, busy, conversation }) => ({ id, name, busy,
+    conversation: id === selected ? conversation : undefined }));
+  const bytes = Buffer.from(JSON.stringify(rows));
+  if (bytes.length <= 18000) return bytes;
+  for (const row of rows) {
+    while (Buffer.byteLength(JSON.stringify(row.name)) > 240) row.name = row.name.slice(0, -1);
+  }
+  return Buffer.from(JSON.stringify(rows));
+}
 
 // The helper challenges each reader with a fresh signed exchange key. Neither
 // a login nor replaying a signed phone response can open another stream.
@@ -32,13 +46,19 @@ export function remote(origin: string, account: string, device: Device, nonce: s
     reader.keys = keys;
     send({ id, exchange, signature });
   }
-  async function authorize({ id, exchange, signature }: Frame, reader: Reader) {
+  async function authorize({ id, exchange, signature, enc, ct }: Frame, reader: Reader) {
     const senderKey = reader.keys;
     reader.keys = undefined;
     const fields = [...reader.fields, exchange];
     if (!senderKey || typeof exchange !== "string" || exchange.length !== 88 ||
         !await approved(reader.phone, ["inky/remote/phone", ...fields], signature)) throw new Error();
     const recipientPublicKey = await suite.kem.deserializePublicKey(Buffer.from(exchange, "base64"));
+    if (enc !== undefined || ct !== undefined) {
+      if (enc?.length !== 88 || ct?.length !== 72) throw new Error();
+      const selection = await suite.open({ recipientKey: senderKey, senderPublicKey: recipientPublicKey,
+        info: Buffer.from(JSON.stringify(["inky/remote/select", ...fields])), enc: Buffer.from(enc, "base64") }, Buffer.from(ct, "base64"));
+      reader.selected = Buffer.from(selection).toString();
+    }
     const info = Buffer.from(JSON.stringify(["inky/remote/list", ...fields]));
     reader.sender = await suite.createSenderContext({ senderKey, recipientPublicKey, info });
     if (readers.get(id) === reader) await snapshot(id, reader);
@@ -50,7 +70,7 @@ export function remote(origin: string, account: string, device: Device, nonce: s
     reader.sending = true;
     try {
       const shares = list();
-      const ct = await reader.sender.seal(Buffer.from(JSON.stringify(shares)));
+      const ct = await reader.sender.seal(payload(shares, reader.selected));
       if (readers.get(id) !== reader) return;
       // Don't publish a share removed while sealing. A skipped sequence
       // requires a fresh context, so force this reader to reconnect.

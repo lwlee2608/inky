@@ -1,5 +1,5 @@
 export type Receipt = { id: string; status: "started" | "rejected" | "uncertain" };
-export type Outcome = Receipt["status"] | "sending" | "other" | "previous";
+export type Outcome = Receipt["status"] | "unsent" | "sending" | "other" | "previous";
 
 // The helper has one replaceable receipt per grant, not a command history.
 // Only the submitting tab can attribute that receipt to its own prompt.

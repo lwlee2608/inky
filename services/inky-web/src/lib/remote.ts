@@ -87,6 +87,7 @@ async function handshake({ account, view }: Session, link: Link, data: string, s
 
 export function follow(session: Session, link: Link, show: (list?: Share[], submit?: Submit, result?: Outcome) => void, selected?: string) {
   let result: ReturnType<typeof promptResult> | undefined;
+  let unsent = false;
   let delay = 1000;
   let retry: number | undefined;
   let close: () => void;
@@ -142,6 +143,7 @@ export function follow(session: Session, link: Link, show: (list?: Share[], subm
       request = { id, grant: control.id, timeout: window.setTimeout(end, 12000) };
       show(list, submit, "sending");
       const sent = await transmit({ id, grant: control.id, run: control.run, share: selected, issued: control.issued, text }, control, id);
+      unsent = !sent;
       if (sent) return id;
     }
     function display(next: Share[]) {
@@ -155,6 +157,7 @@ export function follow(session: Session, link: Link, show: (list?: Share[], subm
       const { id, pending, challenge, receipt } = current;
       if (result?.grant !== id) {
         result = promptResult(session.view, link.invitation, selected, id);
+        unsent = false;
       }
       if (challenge && request && !request.confirmed && request.id === pending) {
         request.confirmed = true;
@@ -162,7 +165,7 @@ export function follow(session: Session, link: Link, show: (list?: Share[], subm
       }
       // Only a live request on this socket can answer a challenge. The
       // persisted ID is for display only, never for confirmation or replay.
-      show(next, submit, request ? "sending" : result.read(pending, receipt));
+      show(next, submit, request ? "sending" : unsent ? "unsent" : result.read(pending, receipt));
     }
     close = end;
     socket.onclose = end;

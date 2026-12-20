@@ -69,9 +69,12 @@ Approve one phone at the desk before departure. Only that phone can send prompts
 
 **Pi compatibility:** Phone prompts require Pi 1.10.0. Its idle flag omits desk input preparation. Inky checks Pi’s navigation guard with a missing entry ID before admission. The check never changes the branch. Other versions keep read-only sharing until the guard is verified.
 
-**Prompt cancellation:** A desk draft or queue blocks a phone prompt. If desk input arrives after Pi starts preparing the prompt, Inky aborts only that startup. An explicit desk submission continues through Pi’s normal input hooks once the cancelled startup settles. Inky does not replay it or clear a separate unsent draft. Pi never sends the rejected phone text to the model.
+**Prompt cancellation:** Inky rejects phone prompts if Pi reports a desk draft or queued input. If desk input interrupts phone startup, Inky cancels the phone prompt. It does not replay desk input or clear a separate draft.
 
-**Run boundary:** Pi reports idle before all `agent_settled` hooks finish. Inky calls `waitForIdle()` while Pi is busy. That wait controls the phone’s busy status, admission of the next phone prompt and release of desk input after cancellation. If Pi accepts the phone prompt, its normal desk input rules apply immediately.
+**Known issues (Pi 1.10.0):** Use one device at a time when you start a run.
+
+- **Desk commands:** Pi can hold a desk prompt in a queue that Inky cannot see while an extension command runs. A phone prompt can start first. Pi may then skip the desk prompt. Check chat and recall the text from editor history if necessary.
+- **Manual compaction:** The `/compact` command can release Pi’s idle wait before other extensions finish cleanup. Desk or phone input can resume too soon. Wait for cleanup to finish before you use `/compact`.
 
 **Receipt ownership:** The helper keeps only the latest result. The tab records the outstanding request ID before dispatch, scoped to the sign-in, link, share and approval. A reload can match that ID but cannot confirm or replay a prompt. An absent or different receipt leaves the outcome uncertain. If the tab cannot save the ID, Inky does not send the prompt.
 

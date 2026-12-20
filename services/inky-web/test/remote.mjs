@@ -334,8 +334,17 @@ async function prompt(browser) {
       send.call(this, data);
     };
   });
-  await submit("Lost before helper admission");
+  await editor(a).fill("Lost before helper admission");
+  await editor(a).evaluate(field => {
+    field.form.requestSubmit();
+    // Edit the next draft while the retry awaits encryption.
+    field.focus();
+    field.select();
+    document.execCommand("insertText", false, "New draft");
+  });
   await a.waitForFunction(() => window.dropped);
+  await a.getByText(/outcome uncertain/).waitFor();
+  assert.equal(await editor(a).inputValue(), "New draft");
   await a.reload();
   await select(a);
   await editor(a).waitFor();

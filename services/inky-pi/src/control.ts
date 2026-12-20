@@ -1,3 +1,4 @@
+/// <reference lib="es2024.promise" />
 import { randomUUID } from "node:crypto";
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
@@ -17,7 +18,13 @@ export function validPrompt(p: Prompt, share: string, run: string, grant: Grant)
 }
 
 export const promptType = "inky-prompt";
-type Submission = { ticket: string; phase: "sent" | "prepared" | "starting" | "message" | "done"; signal?: AbortSignal };
+const next = { sent: "prepared", prepared: "starting", starting: "message", message: "done" } as const;
+type Submission = { ticket: string; phase: keyof typeof next | "done"; signal?: AbortSignal };
+function advance(source: Submission | undefined, phase: keyof typeof next) {
+  if (source?.phase !== phase) return;
+  source.phase = next[phase];
+  return source;
+}
 const cancelled = "[Remote prompt cancelled]";
 
 // Adapted from Pi Remote: start with an opaque ticket. Release the phone
@@ -44,10 +51,8 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
   function valid(prompt: Prompt, ctx: ExtensionContext) {
     return !input?.competing && !!share && !!grant && validPrompt(prompt, share, run, grant) && safe(ctx);
   }
-  // Pi 1.10.0: _startRun claims the session before _prepareRun awaits.
-  // _emitAgentSettled clears the busy flag BEFORE the first handler. Only a
-  // wait registered while busy covers later handlers, deferred actions and
-  // preparation failure (which emits no agent events). Both gates use it.
+  // Pi 1.10.0 clears busy before settlement hooks. Register the idle wait
+  // while busy to cover those hooks, deferred work and failed preparation.
   let command: ExtensionCommandContext | undefined;
   type Cycle = { idle: Promise<void>; release: () => void; startup?: Submission };
   let cycle: Cycle | undefined;
@@ -60,10 +65,8 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
   function trackRun(ctx = command, startup?: Submission) {
     if (cycle || !ctx || ctx.isIdle()) return;
     const done = ctx.waitForIdle();
-    let release!: () => void;
-    const idle = new Promise<void>(resolve => { release = resolve; });
-    const current = { idle, release, startup };
-    cycle = current;
+    const { promise: idle, resolve: release } = Promise.withResolvers<void>();
+    const current = cycle = { idle, release, startup };
     void done.then(() => complete(current));
   }
   function available(ctx: ExtensionCommandContext) { return ctx.isIdle() && !cycle; }
@@ -86,8 +89,7 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
       const ready = await deskReady();
       if (input?.source !== source) return;
       if (!ready || !available(ctx) || !valid(prompt, ctx) || Date.now() >= input.deadline) return finish("rejected");
-      // Unlike sendUserMessage, triggerTurn claims the idle run synchronously
-      // before any hooks. A later desk submission always has a queue mode.
+      // triggerTurn normally claims the idle run before input hooks can race it.
       pi.sendMessage({
         customType: promptType, display: false, content: "[Remote prompt]", details: source.ticket,
       }, { triggerTurn: true });
@@ -101,8 +103,7 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
   let omit: (() => void) | undefined;
   pi.on("input", event => {
     if (input) input.competing = true;
-    // Hold the original submission before later input hooks can yield into
-    // the cancelled run. Never wait on extension input from Pi's own hooks.
+    // Hold desk submissions, not extension input that Pi may be awaiting.
     if (event.source !== "interactive" || !event.streamingBehavior || !cycle?.startup) return;
     const { idle } = cycle;
     finish("rejected"); // unblock confirmation before waiting for settlement
@@ -123,8 +124,7 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
         if (ok && live && Date.now() < input.deadline && valid(input.prompt, ctx)) return input;
         finish("rejected");
       }
-      // Only our own startup can be aborted. Pre-existing input failed
-      // admission; Pi restores racing queued text ahead of the current draft.
+      // Limit abort to the same startup. Pi can restore queued text into the editor.
       if (owner) {
         cancelledRun = owner;
         if (live || ctx.hasPendingMessages()) ctx.abort();
@@ -136,14 +136,12 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
     // The first before_agent_start hook can run synchronously inside
     // sendMessage. Bind the exact ticket, then the actual agent signal.
     const source = cycle?.startup ?? input?.source;
-    if (source?.phase !== "sent" || source.ticket !== event.message.details) return ctx.abort();
-    source.phase = "prepared";
+    if (source?.ticket !== event.message.details || !advance(source, "sent")) ctx.abort();
   });
   pi.on("agent_start", (_, ctx) => {
     trackRun();
-    const source = cycle?.startup;
-    if (source?.phase === "prepared") {
-      source.phase = "starting";
+    const source = advance(cycle?.startup, "prepared");
+    if (source) {
       source.signal = ctx.signal;
       startup(source, ctx);
     } else {
@@ -153,38 +151,31 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
   });
   pi.on("message_start", ({ message }, ctx) => {
     if (message.role !== "custom" || message.customType !== promptType) return;
-    const source = cycle?.startup;
-    if (source?.phase !== "starting") {
+    const source = advance(cycle?.startup, "starting");
+    if (!source) {
       // A reload between preparation and agent_start left an orphan ticket.
       if (uuid(message.details) && !ctx.signal?.aborted) ctx.abort();
       message.content = cancelled;
       return;
     }
-    source.phase = "message";
     if (!startup(source, ctx, message.details === source.ticket)) message.content = cancelled;
   });
   pi.on("message_end", async ({ message }, ctx) => {
     if (message.role !== "custom" || message.customType !== promptType) return;
-    const source = cycle?.startup;
-    const ticket = source?.phase === "message" ? source.ticket : message.details;
+    const source = advance(cycle?.startup, "message");
+    const ticket = source?.ticket ?? message.details;
     const owner = ctx.signal;
-    const request = source?.phase === "message" && startup(source, ctx, message.details === source.ticket && message.content === "[Remote prompt]");
-    if (source?.phase === "message") source.phase = "done";
-    if (request && source) {
-      // Require a fresh encrypted reply on the *same* phone connection after
-      // Pi's async startup. Logout, loss of either socket or timeout fails closed.
-      const signal = source.signal!;
-      const cancel = () => {
-        cancelledRun = signal;
-        request.confirm?.(false);
-      };
-      const ok = await new Promise<boolean>(resolve => {
-        request.confirm = resolve;
-        signal.addEventListener("abort", cancel, { once: true });
-        if (signal.aborted || !send({ check: request.prompt.id, grant: request.prompt.grant })) resolve(false);
-      });
-      signal.removeEventListener("abort", cancel);
-      if (startup(source, ctx, ok)) {
+    const request = source && startup(source, ctx, message.details === ticket && message.content === "[Remote prompt]");
+    if (request && owner) {
+      // Reconfirm on the original phone connection after Pi's async startup.
+      const { promise, resolve } = Promise.withResolvers<boolean>();
+      const cancel = () => { cancelledRun = owner; resolve(false); };
+      request.confirm = resolve;
+      owner.addEventListener("abort", cancel, { once: true });
+      if (owner.aborted || !send({ check: request.prompt.id, grant: request.prompt.grant })) resolve(false);
+      const ok = await promise;
+      owner.removeEventListener("abort", cancel);
+      if (startup(request.source, ctx, ok)) {
         run = randomUUID();
         const text = request.prompt.text;
         try { ctx.ui.notify(`Phone: ${text}`, "info"); }

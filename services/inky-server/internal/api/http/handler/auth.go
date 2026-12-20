@@ -1,8 +1,10 @@
 package handler
 
 import (
+	"crypto/rand"
 	"errors"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -12,6 +14,7 @@ import (
 )
 
 const (
+	deviceCookie  = "__Host-inky-device"
 	loginCookie   = "__Host-inky-login"
 	sessionCookie = "__Host-inky-session"
 )
@@ -19,6 +22,7 @@ const (
 type AuthHandler struct {
 	Auth      *auth.Service
 	WebOrigin string
+	Pairing   bool
 }
 
 func setCookie(c *gin.Context, name, value string, ttl time.Duration) {
@@ -48,13 +52,24 @@ func (h *AuthHandler) Callback(c *gin.Context) {
 	if !query.Has("error") && len(query["code"]) == 1 {
 		code = query.Get("code")
 	}
-	key, err := h.Auth.Finish(c.Request.Context(), browser, state, code)
+	var marker string
+	if h.Pairing {
+		marker, _ = c.Cookie(deviceCookie)
+		if len(marker) != 26 {
+			marker = rand.Text()
+		}
+	}
+	key, err := h.Auth.Finish(c.Request.Context(), browser, state, code, h.WebOrigin, marker)
 	if err != nil {
 		c.Redirect(http.StatusSeeOther, "/login?error=failed")
 		return
 	}
 	// A delayed callback must not clear a newer attempt's browser binding.
 	setCookie(c, sessionCookie, key, auth.SessionTTL)
+	if h.Pairing {
+		// Revocation handle only. Not a login credential or proof of a link.
+		setCookie(c, deviceCookie, marker, 365*24*time.Hour)
+	}
 	c.Redirect(http.StatusSeeOther, "/app")
 }
 
@@ -96,7 +111,17 @@ func (h *AuthHandler) account(c *gin.Context, user sqlc.User, err error) {
 		sessionError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"username": user.Username, "createdAt": user.CreatedAt, "admin": h.Auth.IsAdmin(user.GithubID)})
+	data := gin.H{"username": user.Username, "createdAt": user.CreatedAt, "admin": h.Auth.IsAdmin(user.GithubID)}
+	if h.Pairing {
+		browser, key := sessionCookies(c)
+		view := h.Auth.View(browser, key, user.GithubID)
+		if view == "" {
+			c.Status(http.StatusUnauthorized)
+			return
+		}
+		data["pairing"] = gin.H{"view": view, "account": strconv.FormatInt(user.GithubID, 10)}
+	}
+	c.JSON(http.StatusOK, data)
 }
 
 func (h *AuthHandler) Users(c *gin.Context) {
@@ -127,9 +152,15 @@ func (h *AuthHandler) Logout(c *gin.Context) {
 		c.Status(http.StatusForbidden)
 		return
 	}
-	browser, _ := c.Cookie(loginCookie)
-	h.Auth.SignOut(browser)
-	setCookie(c, sessionCookie, "", -time.Second)
-	setCookie(c, loginCookie, "", -time.Second)
+	browser, key := sessionCookies(c)
+	view := c.GetHeader("X-Inky-View")
+	if !h.Auth.SignOut(browser, key, view) {
+		c.Status(http.StatusUnauthorized)
+		return
+	}
+	if view == "" {
+		setCookie(c, sessionCookie, "", -time.Second)
+		setCookie(c, loginCookie, "", -time.Second)
+	}
 	c.Status(http.StatusNoContent)
 }

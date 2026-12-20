@@ -53,6 +53,7 @@ func TestAuthConfig(t *testing.T) {
 	}
 	defer slog.SetDefault(slog.Default())
 	t.Setenv("LOG_LEVEL", "debug")
+	t.Setenv("HTTP_PAIRING", "")
 	t.Setenv("AUTH_WEBORIGIN", "http://localhost:3000")
 	t.Setenv("AUTH_CLIENTID", "")
 	t.Setenv("AUTH_CLIENTSECRET", "")
@@ -67,17 +68,21 @@ func TestAuthConfig(t *testing.T) {
 		t.Fatal("incorrect auth defaults")
 	}
 
-	t.Logf("default auth.adminIDs: %q", config.Auth.AdminIDs)
-	withAdmins := bytes.Replace(defaults, []byte(`adminIDs: ""`), []byte(`adminIDs: "42,99"`), 1)
-	if err := os.WriteFile("application.yml", withAdmins, 0600); err != nil {
+	if config.Http.Pairing {
+		t.Fatal("pairing must default to off")
+	}
+	overrides := bytes.Replace(defaults, []byte("pairing: false"), []byte("pairing: true"), 1)
+	overrides = bytes.Replace(overrides, []byte(`adminIDs: ""`), []byte(`adminIDs: "42,99"`), 1)
+	if err := os.WriteFile("application.yml", overrides, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := InitConfig(); err != nil || config.Auth.AdminIDs != "42,99" {
-		t.Fatal("incorrect auth.adminIDs YAML binding")
+	if err := InitConfig(); err != nil || !config.Http.Pairing || config.Auth.AdminIDs != "42,99" {
+		t.Fatal("incorrect pairing or admin YAML bindings")
 	}
+	t.Setenv("HTTP_PAIRING", "false")
 	t.Setenv("AUTH_ADMINIDS", "")
-	if err := InitConfig(); err != nil || config.Auth.AdminIDs != "" {
-		t.Fatal("explicitly empty environment must revoke YAML admins")
+	if err := InitConfig(); err != nil || config.Http.Pairing || config.Auth.AdminIDs != "" {
+		t.Fatal("environment must disable pairing and revoke YAML admins")
 	}
 	want := auth.Config{WebOrigin: "https://web.test", ClientID: "test-id", ClientSecret: "test-secret", AdminIDs: "42, 12345678901"}
 	t.Setenv("AUTH_WEBORIGIN", want.WebOrigin)

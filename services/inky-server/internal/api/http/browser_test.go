@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,7 +22,32 @@ import (
 )
 
 // Keep the simulated provider and clock out of the application binary.
-func TestSignInBrowser(t *testing.T) {
+func TestSignInBrowser(t *testing.T) { browserCheck(t, "sign-in") }
+func TestScanBrowser(t *testing.T)   { browserCheck(t, "scan") }
+
+// Own the detached server outside Node: CommandContext can kill the runner
+// without running its finally block. Keep the Unix socket path short on macOS.
+func piHome(t *testing.T) string {
+	home, err := os.MkdirTemp("/tmp", "inky-scan-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "tmux", "-f", "/dev/null", "-S", filepath.Join(home, "tmux"), "kill-server")
+		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home}
+		if err := cmd.Run(); err != nil {
+			t.Errorf("stop fixture tmux: %v", err)
+		}
+		if err := os.RemoveAll(home); err != nil {
+			t.Error(err)
+		}
+	})
+	return home
+}
+
+func browserCheck(t *testing.T, script string) {
 	pool := testDB(t)
 	listener, err := net.Listen("tcp", "localhost:0")
 	if err != nil {
@@ -42,6 +68,12 @@ func TestSignInBrowser(t *testing.T) {
 	}
 	githubID, username := 42, "before-rename"
 	var challenge string
+	var app http.Handler
+	var serving sync.RWMutex
+	connections, disconnect := context.WithCancel(t.Context())
+	defer func() { disconnect() }()
+	var offline bool
+	var attempts, active atomic.Int32
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -72,6 +104,18 @@ func TestSignInBrowser(t *testing.T) {
 				return
 			}
 			json.NewEncoder(w).Encode(map[string]any{"id": githubID, "login": username})
+		case "/last-second":
+			now = first.Add(24*time.Hour - time.Second)
+			w.WriteHeader(204)
+		case "/session-end":
+			now = first.Add(24 * time.Hour)
+			w.WriteHeader(204)
+		case "/late":
+			now = now.Add(118 * time.Second)
+			w.WriteHeader(204)
+		case "/expire":
+			now = now.Add(2 * time.Minute)
+			w.WriteHeader(204)
 		case "/tuesday":
 			u, err := sqlc.New(pool).GetUser(r.Context(), 42)
 			if err != nil || u.ActiveDays != 1 || !u.LastVisitMs.Valid || u.LastVisitMs.Int64 != first.UnixMilli() {
@@ -79,6 +123,18 @@ func TestSignInBrowser(t *testing.T) {
 			}
 			now = first.Add(12 * time.Hour)
 			w.WriteHeader(204)
+		case "/restart", "/interrupt", "/restore":
+			serving.Lock()
+			disconnect()
+			connections, disconnect = context.WithCancel(t.Context())
+			offline = r.URL.Path == "/interrupt"
+			if r.URL.Path == "/restart" {
+				app = fixtureRouter(pool, origin, "http://"+r.Host, clock, true, 99)
+			}
+			serving.Unlock()
+			w.WriteHeader(204)
+		case "/connections":
+			json.NewEncoder(w).Encode(map[string]int32{"attempts": attempts.Load(), "active": active.Load()})
 		case "/admin":
 			githubID, username = 99, "operator"
 			w.WriteHeader(204)
@@ -102,21 +158,50 @@ func TestSignInBrowser(t *testing.T) {
 		}
 	}))
 	defer provider.Close()
-	backend := httptest.NewServer(testRouter(pool, origin, provider.URL, clock, 99))
+	app = fixtureRouter(pool, origin, provider.URL, clock, script == "scan", 99)
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		serving.RLock()
+		current, live, blocked := app, connections, offline
+		serving.RUnlock()
+		if r.URL.Path == "/api/v1/pair/presence" && r.Method == "GET" {
+			attempts.Add(1)
+			if blocked {
+				w.WriteHeader(503)
+				return
+			}
+			active.Add(1)
+			defer active.Add(-1)
+			ctx, cancel := context.WithCancel(r.Context())
+			defer cancel()
+			defer context.AfterFunc(live, cancel)()
+			r = r.WithContext(ctx)
+		}
+		current.ServeHTTP(w, r)
+	}))
 	defer backend.Close()
 	_, backendPort, _ := net.SplitHostPort(backend.Listener.Addr().String())
 
-	ctx, cancel := context.WithTimeout(t.Context(), 70*time.Second)
+	limit := 70 * time.Second
+	if script == "scan" {
+		limit = 115 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), limit)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "node", "test/sign-in.mjs", port, backendPort, provider.URL)
+	cmd := exec.CommandContext(ctx, "node", "test/"+script+".mjs", port, backendPort, provider.URL)
 	cmd.Dir = "../../../../inky-web"
 	if matches, err := filepath.Glob(filepath.Join(cmd.Dir, ".env*")); err != nil || len(matches) != 0 {
 		t.Fatal("run this check in a clean web checkout without .env files")
 	}
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "NEXT_TELEMETRY_DISABLED=1"}
+	if script == "scan" {
+		cmd.Env = append(cmd.Env, "INKY_TEST_HOME="+piHome(t))
+	}
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
 		t.Fatal(err)
+	}
+	if script == "scan" {
+		return
 	}
 	var count int
 	if err := pool.QueryRow("SELECT count(*) FROM users").Scan(&count); err != nil || count != 2 {

@@ -2,6 +2,7 @@ log:
   level: debug
 http:
   port: 8080
+  pairing: false
 db:
   path: data/inky.db
 auth:

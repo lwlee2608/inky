@@ -1,31 +1,6 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { once } from "node:events";
 import { chromium } from "playwright-core";
-
-const [port, backendPort, provider] = process.argv.slice(2);
-const origin = `http://localhost:${port}`;
-const dev = spawn(process.execPath, ["dev.mjs"], {
-  env: { ...process.env, PORT: port, BACKEND_PORT: backendPort },
-  timeout: 60000,
-  killSignal: "SIGKILL",
-});
-let logs = "";
-const ready = new Promise((resolve, reject) => {
-  const timeout = setTimeout(() => reject(new Error("Web startup timed out")), 20000);
-  dev.stdout.on("data", (chunk) => {
-    logs += chunk;
-    if (logs.includes(`Ready on ${origin}`)) {
-      clearTimeout(timeout);
-      resolve();
-    }
-  });
-  dev.stderr.on("data", (chunk) => { logs += chunk; });
-  dev.on("exit", () => {
-    clearTimeout(timeout);
-    reject(new Error("Web server stopped"));
-  });
-});
+import { origin, provider, ready, logs, stop } from "./local.mjs";
 
 let browser;
 try {
@@ -83,6 +58,7 @@ try {
   await page.getByRole("link", { name: "Open the app" }).click();
   await login.click();
   await account("before-rename");
+  assert.equal(await page.getByRole("button", { name: "Scan QR code" }).count(), 0);
   await page.reload();
   await account("before-rename");
   const session = (await page.context().cookies(origin)).find(
@@ -227,8 +203,5 @@ try {
   }
 } finally {
   await browser?.close();
-  if (dev.exitCode === null && dev.signalCode === null) {
-    dev.kill("SIGKILL");
-    await once(dev, "exit");
-  }
+  await stop();
 }

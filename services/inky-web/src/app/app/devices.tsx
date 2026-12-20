@@ -1,0 +1,115 @@
+import { useEffect, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { ErrorAlert } from "@/components/error-alert";
+import { inventory, resetIdentity } from "@/lib/devices";
+import type { Session } from "@/lib/scan";
+
+function usePresence({ account, view }: Session, enabled: boolean) {
+  const [online, setOnline] = useState<Set<string>>();
+  useEffect(() => {
+    if (!enabled) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let timer: number;
+    async function refresh() {
+      try {
+        const response = await fetch("/api/v1/pair/presence", {
+          method: "POST", headers: { "X-Inky-View": view, "X-Inky-Account": account },
+          signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+        });
+        if (signal.aborted) return;
+        if (response.status === 401) return location.replace("/login");
+        if (!response.ok) throw new Error();
+        const keys: string[] = await response.json();
+        if (!signal.aborted) setOnline(new Set(keys));
+      } catch {
+        if (!signal.aborted) setOnline(undefined);
+      }
+      if (!signal.aborted) timer = window.setTimeout(refresh, 1500);
+    }
+    void refresh();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [account, view, enabled]);
+  return online;
+}
+
+export default function Devices({ session }: { session: Session }) {
+  const [list, setList] = useState<Awaited<ReturnType<typeof inventory>>>();
+  const [remove, setRemove] = useState("");
+  const [error, setError] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const online = usePresence(session, !busy && !error && !!list?.devices.some(d => d.kind === "computer"));
+  // Online keys alone cannot distinguish disconnection from revocation or
+  // forgetting a phone. Recheck receipts less often, even while Pi is offline.
+  const loaded = !!list;
+  useEffect(() => {
+    if (busy) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let timer: number;
+    async function refresh() {
+      try {
+        const next = await inventory(session, signal);
+        if (signal.aborted) return;
+        setList(next);
+        setError(false);
+      } catch {
+        if (!signal.aborted) setError(true);
+      }
+      if (!signal.aborted) timer = window.setTimeout(refresh, 5000);
+    }
+    if (loaded) timer = window.setTimeout(refresh, 5000);
+    else void refresh();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [session, busy, loaded]);
+
+  async function reset() {
+    setBusy(true);
+    try { await resetIdentity(session); }
+    catch { setError(true); setBusy(false); }
+  }
+
+  async function confirm() {
+    setBusy(true);
+    try {
+      setList(await inventory(session, new AbortController().signal, remove));
+      setRemove("");
+    } catch { setError(true); }
+    finally { setBusy(false); }
+  }
+
+  if (error) return <ErrorAlert message="Could not check devices. Reload to try again." retry="/app" />;
+  if (!list) return <p role="status">Checking devices…</p>;
+  return <section className="space-y-2 text-left" aria-label="Account devices">
+    <h2 className="text-xl">Account devices</h2>
+    {list.canReset ? <>
+      <p className="text-sm">This browser’s key is invalid. Reset it to sign in and pair again. Other devices won’t change.</p>
+      <Button variant="outline" disabled={busy} onClick={reset}>Reset browser key and sign out</Button>
+    </> : !list.phone && <p className="text-sm">Browser links unavailable. You can still remove devices.</p>}
+    {!list.devices.length && <p>No devices yet.</p>}
+    {list.devices.map(device => {
+      const id = device.public;
+      const name = `${device.kind === "computer" ? "Computer" : "Phone"} ${id.slice(2, 10)}`;
+      return <div key={id} className="space-y-2 border-t pt-2">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <p>{name}</p>
+            {device.kind === "computer" && <p className="text-sm" role="status">
+              {!online ? "Status unavailable" : online.has(id) ? "Online" : "Offline"}
+            </p>}
+            {id === list.phone && <p className="text-sm text-primary">This browser</p>}
+            {list.linked.has(id) && <p className="text-sm text-primary">Linked to this browser</p>}
+          </div>
+          {remove !== id && <Button variant="outline" disabled={busy} aria-label={`Remove ${name}`} onClick={() => setRemove(id)}>Remove</Button>}
+        </div>
+        {remove === id && <>
+          <p>Remove all links for this device? {device.kind === "phone" && "This signs it out of Inky."}</p>
+          <div className="flex gap-2">
+            <Button disabled={busy} onClick={confirm}>Remove device</Button>
+            <Button variant="outline" disabled={busy} onClick={() => setRemove("")}>Keep device</Button>
+          </div>
+        </>}
+      </div>;
+    })}
+  </section>;
+}

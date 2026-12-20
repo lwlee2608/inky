@@ -5,7 +5,8 @@ import next from "next";
 // before Next sees the callback, and never pass session cookies to Next.
 const hostname = "localhost";
 const port = Number(process.env.PORT || 3000);
-const app = next({ dev: true, hostname, port });
+const nextSockets = createServer();
+const app = next({ dev: true, hostname, port, httpServer: nextSockets });
 await app.prepare();
 const handle = app.getRequestHandler();
 
@@ -30,4 +31,28 @@ createServer((req, res) => {
   }
   delete req.headers.cookie;
   return handle(req, res);
+}).on("upgrade", (req, socket, head) => {
+  if (!/^\/api\/v1\/pair\/(computer|phone|presence)$/.test(req.url)) {
+    delete req.headers.cookie;
+    if (!nextSockets.emit("upgrade", req, socket, head)) socket.destroy();
+    return;
+  }
+  const upstream = request({
+    hostname: "127.0.0.1", port: Number(process.env.BACKEND_PORT || 8080),
+    path: req.url, headers: req.headers,
+  });
+  socket.on("error", () => socket.destroy());
+  socket.on("close", () => upstream.destroy());
+  upstream.on("error", () => socket.destroy());
+  upstream.on("response", res => { res.resume(); socket.destroy(); });
+  upstream.on("upgrade", (res, peer, data) => {
+    peer.on("error", () => socket.destroy());
+    peer.on("close", () => socket.destroy());
+    socket.on("close", () => peer.destroy());
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${res.headers["sec-websocket-accept"]}\r\n\r\n`);
+    socket.write(data);
+    peer.write(head);
+    socket.pipe(peer).pipe(socket);
+  });
+  upstream.end();
 }).listen(port, hostname, () => console.log(`Ready on http://${hostname}:${port}`));

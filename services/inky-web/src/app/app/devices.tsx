@@ -35,9 +35,10 @@ function usePresence({ account, view }: Session, enabled: boolean) {
   return online;
 }
 
-export default function Devices({ session }: { session: Session }) {
-  // Keep only the choice, never the conversation, through a presence outage.
-  const [choice, setChoice] = useState<{ invitation: string; id: string }>();
+export type Choice = { account: string; view: string; invitation: string; id: string };
+type Props = { session: Session; choice?: Choice; setChoice: (choice?: Choice) => void };
+
+export default function Devices({ session, choice, setChoice }: Props) {
   const [list, setList] = useState<Awaited<ReturnType<typeof inventory>>>();
   const [remove, setRemove] = useState("");
   const [error, setError] = useState(false);
@@ -95,7 +96,8 @@ export default function Devices({ session }: { session: Session }) {
       const id = device.public;
       const name = `${device.kind === "computer" ? "Computer" : "Phone"} ${id.slice(2, 10)}`;
       const link = list.linked.get(id);
-      const selected = link && choice?.invitation === link.invitation ? choice.id : undefined;
+      const selected = link && choice?.account === session.account && choice.view === session.view &&
+        choice.invitation === link.invitation ? choice.id : undefined;
       const Icon = device.kind === "computer" ? Monitor : Smartphone;
       return <div key={id} className="space-y-2 border-t pt-3">
         <div className="flex items-start gap-2">
@@ -112,7 +114,9 @@ export default function Devices({ session }: { session: Session }) {
           {remove !== id && <Button variant="ghost" className="h-11 px-2 text-muted-foreground" disabled={busy} aria-label={`Remove ${name}`} onClick={() => setRemove(id)}>Remove</Button>}
         </div>
         {!busy && link && online?.has(id) && <Terminals key={`${link.invitation}:${selected}`} session={session} link={link}
-          selected={selected} select={id => setChoice(id ? { invitation: link.invitation, id } : undefined)} />}
+          selected={selected} select={id => setChoice(id ? {
+            account: session.account, view: session.view, invitation: link.invitation, id,
+          } : undefined)} />}
         {remove === id && <>
           <p>Remove all links for this device? {device.kind === "phone" && "This signs it out of Inky."}</p>
           <div className="flex gap-2">

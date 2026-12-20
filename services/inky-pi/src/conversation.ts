@@ -10,6 +10,7 @@ export interface Conversation {
 type Message = MessageUpdateEvent["message"];
 type Tool = Conversation["tools"][number];
 type LiveTool = { id: string; nested: boolean; before: string | null; tool: Tool };
+type PendingResult = { record: WeakRef<object>; execution: LiveTool };
 
 // Restoring a queue joins expanded skills, plain prompts and the editor draft.
 // Scan before truncation and hide the whole message if boundaries are unclear.
@@ -36,12 +37,12 @@ function redactSkills(text: string) {
 
 // Walk back from the leaf, never through sibling branches. Budget escaped UTF-8,
 // not characters: even one pasted message can exceed the entire relay frame.
-function recent(ctx: ExtensionContext, live: LiveTool[], partial?: Message) {
+function recent(ctx: ExtensionContext, live: LiveTool[], pending: PendingResult[], partial?: Message) {
   const messages: Conversation["messages"] = [];
   const tools = live.map(item => item.tool);
   // A call ID can recur. Match each execution once, only against results
   // appended after it started. A parent can persist before its child ends.
-  let overlap = live.slice();
+  let overlap = live.filter(execution => !pending.some(item => item.execution === execution));
   function persisted(id: string, nested: boolean, name: string, status: Tool["status"]) {
     if (typeof name !== "string") return;
     const label = name.slice(0, 40);
@@ -113,7 +114,14 @@ function recent(ctx: ExtensionContext, live: LiveTool[], partial?: Message) {
         const calls = message.nestedCalls?.calls ?? [];
         for (let j = calls.length - 1; j >= 0 && j >= calls.length - 256 && tools.length < 8; j--) {
           const call = calls[j];
-          persisted(call.id, true, call.name, call.status === "ok" ? "Done" : call.status === "error" ? "Failed" : "Unfinished");
+          const execution = call.status === "unfinished" && pending.find(item => item.record.deref() === call)?.execution;
+          if (!execution) {
+            persisted(call.id, true, call.name, call.status === "ok" ? "Done" : call.status === "error" ? "Failed" : "Unfinished");
+          } else if (!live.includes(execution)) {
+            // The same execution may already be visible as a live row.
+            const { name, status } = execution.tool;
+            tools.push({ name, status: status === "Running" ? "Unfinished" : status });
+          }
         }
       } else if (message.role === "user" || message.role === "assistant") {
         if (remaining > 40 && messages.length < 24) add(message);
@@ -135,6 +143,19 @@ export function conversation(pi: ExtensionAPI, changed: () => void) {
   // Children can outlive settlement or the eight visible rows. Keep bounded
   // start markers (not arguments or results) until completion or a branch switch.
   const children: LiveTool[] = [];
+  // Pi freezes nested statuses at message_start and appends those records
+  // unchanged. Bind before persistence, even if nobody is watching yet.
+  const pendingResults: PendingResult[] = [];
+  pi.on("message_start", ({ message }) => {
+    if (message.role !== "toolResult") return;
+    for (const call of message.nestedCalls?.calls ?? []) {
+      if (call.status !== "unfinished") continue;
+      const execution = children.findLast(child => child.id === call.id && child.tool.name === call.name.slice(0, 40));
+      if (!execution) continue;
+      pendingResults.push({ record: new WeakRef(call), execution });
+      if (pendingResults.length > 8) pendingResults.shift();
+    }
+  });
   function clear() {
     tools = [];
     partial = undefined;
@@ -143,7 +164,7 @@ export function conversation(pi: ExtensionAPI, changed: () => void) {
   function tool(event: { toolCallId: string; toolName: string; parentToolCallId?: string }, status: Tool["status"], ctx: ExtensionContext) {
     const id = event.toolCallId, nested = event.parentToolCallId !== undefined;
     const name = event.toolName.slice(0, 40);
-    const item = { id, nested, before: ctx.sessionManager.getLeafId(), tool: { name, status } };
+    let item = { id, nested, before: ctx.sessionManager.getLeafId(), tool: { name, status } };
     if (status === "Running") {
       if (nested) {
         children.push(item);
@@ -156,7 +177,8 @@ export function conversation(pi: ExtensionAPI, changed: () => void) {
       if (nested && running < 0) return;
       if (running >= 0) {
         const [start] = pending.splice(running, 1);
-        item.before = start.before;
+        item = start;
+        item.tool = { name, status };
         if (nested) tools = tools.filter(call => call !== start);
       }
     }
@@ -165,7 +187,7 @@ export function conversation(pi: ExtensionAPI, changed: () => void) {
     changed();
   }
   pi.on("agent_start", clear);
-  pi.on("session_tree", () => { children.length = 0; clear(); });
+  pi.on("session_tree", () => { children.length = 0; pendingResults.length = 0; clear(); });
   pi.on("agent_settled", () => {
     partial = undefined;
     tools = tools.filter(item => item.tool.status !== "Running");
@@ -189,5 +211,5 @@ export function conversation(pi: ExtensionAPI, changed: () => void) {
   pi.on("ui_prompt_start", () => { waiting = true; changed(); });
   pi.on("ui_prompt_end", () => { waiting = false; changed(); });
   pi.on("session_info_changed", changed);
-  return (ctx: ExtensionContext): Conversation => ({ ...recent(ctx, tools, partial), waiting });
+  return (ctx: ExtensionContext): Conversation => ({ ...recent(ctx, tools, pendingResults, partial), waiting });
 }

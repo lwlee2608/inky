@@ -176,7 +176,9 @@ test("a late child replaces its unfinished record even across settlement, but no
     f.emit("tool_execution_start", parent);
     f.emit("tool_execution_start", child);
     f.emit("tool_execution_end", parent);
-    f.add(result);
+    const current = structuredClone(result);
+    f.emit("message_start", { message: current });
+    f.add(current);
     const statuses = () => f.read().tools.filter(t => t.name === "read").map(t => t.status);
     assert.deepEqual(statuses(), ["Unfinished", "Running"]);
     if (timing !== "live") {
@@ -186,9 +188,35 @@ test("a late child replaces its unfinished record even across settlement, but no
     if (timing === "next run") f.emit("agent_start");
     f.add({ role: "assistant", content: [{ type: "text", text: "Reply" }] });
     f.emit("tool_execution_end", { ...child, isError: timing === "live", result: "private" });
-    assert.deepEqual(statuses(), ["Unfinished", timing === "live" ? "Failed" : "Done"]);
+    const final = timing === "live" ? "Failed" : "Done";
+    if (timing !== "settled") assert.deepEqual(statuses(), ["Unfinished", final]);
+    f.emit("agent_start");
+    f.add(structuredClone(result));
+    assert.deepEqual(statuses(), ["Unfinished", final, "Unfinished"]);
+    f.emit("agent_start");
+    assert.deepEqual(statuses(), ["Unfinished", final, "Unfinished"]);
     assert(!JSON.stringify(f.read()).includes("private"));
+    f.emit("session_tree");
+    assert.deepEqual(statuses(), ["Unfinished", "Unfinished", "Unfinished"]);
   }
+});
+
+test("corrections bind at result start, survive a run without a flush, and leave with the latest eight statuses", () => {
+  const f = fixture();
+  for (let i = 0; i < 12; i++) {
+    const child = { toolName: "read", toolCallId: "1/1", parentToolCallId: "1" };
+    const message = { role: "toolResult", toolName: "script", toolCallId: "1", nestedCalls: { calls: [
+      { id: child.toolCallId, name: child.toolName, status: "unfinished" },
+    ] } };
+    f.emit("tool_execution_start", child);
+    f.emit("message_start", { message });
+    f.emit("tool_execution_end", { ...child, isError: i % 2 === 1 });
+    f.add(message);
+    f.emit("agent_start");
+  }
+  assert.deepEqual(f.read().tools.map(t => t.status), ["Done", "Done", "Failed", "Done", "Done", "Done", "Failed", "Done"]);
+  for (let i = 0; i < 8; i++) f.add({ role: "toolResult", toolName: "other", toolCallId: "1" });
+  assert(f.read().tools.every(t => t.name === "other"));
 });
 
 test("a child completing after navigation cannot appear on another branch", () => {

@@ -47,9 +47,20 @@ test("a fresh signed exchange and exact local approval protect a single ordered 
     senderPublicKey: await suite.kem.deserializePublicKey(decode(hello.exchange)),
     info: Buffer.from(JSON.stringify(["inky/remote/list", ...fields, exchange])),
   });
-  assert.deepEqual(JSON.parse(Buffer.from(await reader.open(decode(packet.ct))).toString()), [
-    { id: list[0].id, name: list[0].name, busy: false },
-  ]);
+  const openList = async frame => JSON.parse(Buffer.from(await reader.open(decode(frame.ct))).toString());
+  const summary = { id: list[0].id, name: list[0].name, busy: false };
+  assert.deepEqual(await openList(packet), [summary]);
+  // A chat-only change must not consume a sequence number. The following
+  // rename must be the very next packet, before the scheduled heartbeat.
+  list[0].conversation.messages.push("live reply");
+  stream.publish();
+  t.mock.timers.tick(300);
+  list[0].name = summary.name = "Renamed";
+  assert.deepEqual(await openList(await update()), [summary]);
+  // Exercise a heartbeat arriving while an unchanged publish is pending.
+  t.mock.timers.tick(3200);
+  stream.publish();
+  assert.deepEqual(await openList(await update()), [summary]);
   await assert.rejects(reader.open(decode(packet.ct)));
   desk.state.pins = [];
   stream.publish();
@@ -92,7 +103,8 @@ test("a fresh signed exchange and exact local approval protect a single ordered 
   assert(alive.ct.length < 40);
   assert.equal(await open(alive), null);
   list[0].conversation = { messages: ["another terminal changed"] };
-  assert.equal(await open(await update()), null);
+  stream.publish();
+  t.mock.timers.tick(300);
   list[0].busy = true;
   list[15].conversation = structuredClone(conversation);
   const summaries = await open(await update());
@@ -102,7 +114,7 @@ test("a fresh signed exchange and exact local approval protect a single ordered 
   list[15].conversation.waiting = true;
   const changed = await open(await update());
   assert.deepEqual(changed[15].conversation, list[15].conversation);
-  assert.equal(await open(await update()), null);
+  assert.equal(await open(await update(true)), null);
   list.pop();
   assert.equal((await open(await update())).length, 15);
   await stream.receive({ id, close: true });

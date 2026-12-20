@@ -103,7 +103,7 @@ async function list(browser) {
 }
 
 async function chat(browser) {
-  const { fixture, login, pair } = pairing(browser);
+  const { fixture, login, pair, signIn } = pairing(browser);
   await fixture("rename");
   const alpha = terminal(origin, "alpha");
   const beta = terminal(origin, "beta", "alpha");
@@ -131,6 +131,33 @@ async function chat(browser) {
   await beta.type("/name Beta live");
   await phone.getByRole("button", { name: /Beta live/ }).waitFor();
   await text("Earlier prompt").waitFor();
+  const background = async () => {
+    await phone.evaluate(() => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    assert.equal(await view.count(), 0);
+    assert.equal(await phone.getByText("Earlier prompt").count(), 0);
+  };
+  const foreground = () => phone.evaluate(() => {
+    delete document.visibilityState;
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await background();
+  await alpha.type("While hidden");
+  await foreground();
+  await text("While hidden").waitFor();
+  await background();
+  const tab = await phone.context().newPage();
+  assert((await tab.request.post(`${origin}/api/v1/auth/logout`, { headers: { Origin: origin } })).ok());
+  await signIn(tab);
+  await tab.close();
+  await foreground();
+  await phone.getByRole("button", { name: /Alpha/, pressed: false }).waitFor();
+  assert.equal(await view.count(), 0);
+  await select(/Alpha/);
+  await text("While hidden").waitFor();
+  console.log("chat: foreground rechecked access, refreshed the choice without retaining chat, and reset it on a new login");
   await alpha.type("Check Alpha");
   await text("First fragment").waitFor();
   await select(/Beta/);
@@ -157,6 +184,23 @@ async function chat(browser) {
   await view.getByText(/local_check · Done/).waitFor();
   assert.equal(await text("Pi needs input at the desk.").count(), 0);
   assert.equal(await privateText.count(), 0);
+  await background();
+  await alpha.command(" forget");
+  await alpha.wait(/Forget a phone/);
+  alpha.send("Enter");
+  await alpha.wait(/Enter to forget/);
+  alpha.send("Enter");
+  await alpha.wait(/Phone forgotten/);
+  await alpha.cancel();
+  await foreground();
+  await phone.getByText("Account devices").waitFor();
+  assert.equal(await view.count(), 0);
+  await pair(phone, alpha, 1);
+  await phone.getByRole("button", { name: /Alpha/, pressed: false }).waitFor();
+  assert.equal(await view.count(), 0);
+  await select(/Alpha/);
+  await text("Alpha complete").waitFor();
+  console.log("chat: a new link did not inherit the old selection");
   await alpha.command(" unshare");
   await view.waitFor({ state: "hidden" });
   await phone.getByRole("button", { name: /Beta/ }).waitFor();

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import Devices from "./devices";
+import Devices, { type Choice } from "./devices";
 import { ScanLine } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ErrorAlert } from "@/components/error-alert";
@@ -34,6 +34,10 @@ async function scan(video: HTMLVideoElement, stream: MediaStream, signal: AbortS
 type Attempt = { session: Session; controller: AbortController; stream?: MediaStream };
 
 export default function Scanner({ session }: { session?: Session }) {
+  // During foreground checks Devices unmounts with all private content. Keep
+  // only the selection; a new sign-in must never resume the previous view.
+  const [choice, setChoice] = useState<Choice>();
+  if (session && choice && (choice.account !== session.account || choice.view !== session.view)) setChoice(undefined);
   const video = useRef<HTMLVideoElement>(null);
   const [attempt, setAttempt] = useState<Attempt>();
   const [status, setStatus] = useState<"ready" | "camera" | "checking" | Comparison>("ready");
@@ -128,7 +132,7 @@ export default function Scanner({ session }: { session?: Session }) {
         {error && <ErrorAlert message={error} />}
         <Button size="lg" className="w-full" onClick={start}><ScanLine aria-hidden /> Scan QR code</Button>
         <p className="text-left text-sm text-muted-foreground">On iPhone, Safari and the home-screen app need separate pairings.</p>
-        <Devices key={session.view} session={session} />
+        <Devices key={session.view} session={session} choice={choice} setChoice={setChoice} />
       </>}
       {status === "camera" && <p role="status" className="text-sm">
         {attempt?.stream ? "Fit the QR code inside the square." : "Waiting for camera access…"}

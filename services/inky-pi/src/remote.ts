@@ -16,7 +16,7 @@ const token = (s: string) => typeof s === "string" && /^[A-Z2-7]{26}$/.test(s);
 
 // Fit sixteen summaries and one chat in a 24 KiB frame after HPKE and base64.
 // Only shorten names if the combined frame would overflow.
-function payload(shares: Share[], reader: Reader) {
+function payload(shares: Share[], reader: Reader, heartbeat: boolean) {
   const rows = shares.map(({ id, name, busy }) => ({ id, name, busy }));
   const conversation = shares.find(s => s.id === reader.selected)?.conversation;
   // Keep fingerprints, not an extra copy of each phone's previous chat.
@@ -25,7 +25,10 @@ function payload(shares: Share[], reader: Reader) {
   const same = reader.sent?.chat === sent.chat;
   // List-only clients always expect an array. A selected stream can acknowledge
   // liveness with encrypted null, or send just the summaries on a list change.
-  if (reader.selected && same && reader.sent?.list === sent.list) return { bytes: Buffer.from("null"), sent };
+  if (same && reader.sent?.list === sent.list) {
+    if (!heartbeat) return;
+    if (reader.selected) return { bytes: Buffer.from("null"), sent };
+  }
   const selected = rows.find(row => row.id === reader.selected);
   if (selected && conversation) Object.assign(selected, same ? { unchanged: true } : { conversation });
   const bytes = Buffer.from(JSON.stringify(rows));
@@ -75,34 +78,37 @@ export function remote(origin: string, account: string, device: Device, nonce: s
   }
   // HPKE contexts use implicit sequence numbers. Never seal concurrently,
   // skip a frame or reuse the context on reconnect.
-  async function snapshot(id: string, reader: Reader) {
+  async function snapshot(id: string, reader: Reader, heartbeat = false) {
     if (!reader.sender || reader.sending) return;
     reader.sending = true;
     try {
       const shares = list();
-      const { bytes, sent } = payload(shares, reader);
-      const ct = await reader.sender.seal(bytes);
+      const update = payload(shares, reader, heartbeat);
+      if (!update) return;
+      const ct = await reader.sender.seal(update.bytes);
       if (readers.get(id) !== reader) return;
       // Don't publish a share removed while sealing. A skipped sequence
       // requires a fresh context, so force this reader to reconnect.
       const current = list();
       if (!pinned(reader) || shares.some(s => !current.some(c => c.id === s.id))) return drop(id);
       send({ id, enc: encode(reader.sender.enc), ct: encode(ct) });
-      reader.sent = sent;
+      reader.sent = update.sent;
     } catch { if (readers.get(id) === reader) drop(id); }
     finally { reader.sending = false; }
   }
   // Coalesce simultaneous terminal changes into one list for each reader.
   let scheduled: NodeJS.Timeout | undefined;
+  let heartbeatDue = false;
   function publish() {
     for (const [id, reader] of readers) if (!pinned(reader)) drop(id);
     if (scheduled || !readers.size) return;
     scheduled = setTimeout(() => {
       scheduled = undefined;
-      for (const [id, reader] of readers) void snapshot(id, reader);
+      for (const [id, reader] of readers) void snapshot(id, reader, heartbeatDue);
+      heartbeatDue = false;
     }, 300);
   }
-  const heartbeat = setInterval(publish, 4000);
+  const heartbeat = setInterval(() => { heartbeatDue = !!readers.size; publish(); }, 4000);
   return {
     publish,
     close() { clearTimeout(scheduled); clearInterval(heartbeat); readers.clear(); },

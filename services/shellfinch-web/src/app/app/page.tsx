@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import { Bird } from "lucide-react";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import Account from "./account";
 
 export const metadata: Metadata = {
@@ -9,8 +11,14 @@ export const metadata: Metadata = {
 export default function AppPage() {
   return (
     <main>
-      <h1>Shellfinch</h1>
-      <Account />
+      <Card>
+        <CardHeader>
+          <h1 className="flex items-center gap-2"><Bird className="text-primary" aria-hidden /> Shellfinch</h1>
+        </CardHeader>
+        <CardContent className="space-y-5">
+          <Account />
+        </CardContent>
+      </Card>
     </main>
   );
 }

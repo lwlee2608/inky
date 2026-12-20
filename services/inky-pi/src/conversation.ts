@@ -57,7 +57,8 @@ function recent(ctx: ExtensionContext, live: LiveTool[], pending: PendingResult[
   let truncated = false;
   function add(message: Message) {
     const { role } = message;
-    if (role !== "user" && role !== "assistant") return;
+    // Raw legacy entries can lack content before Pi normalizes the transcript.
+    if ((role !== "user" && role !== "assistant") || message.content == null) return;
     let text = "";
     if (role === "user") {
       const content = message.content;
@@ -200,7 +201,7 @@ export function conversation(pi: ExtensionAPI, changed: () => void) {
   });
   pi.on("message_end", ({ message }) => {
     if (message.role === "assistant") {
-      if (!partial && !message.content.some(block => block.type === "text")) return;
+      if (!partial && !message.content?.some(block => block.type === "text")) return;
       partial = undefined;
     } else if (message.role !== "user") return;
     // Pi persists the finalized message after this hook; read it on the next flush.

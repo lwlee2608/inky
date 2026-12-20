@@ -52,6 +52,19 @@ test("active path and streamed text exclude non-chat content and keep distinct i
   assert.deepEqual(f.read(), live);
 });
 
+test("legacy user and assistant entries with absent or null content do not interrupt chat", () => {
+  const f = fixture();
+  f.add({ role: "user", content: "Before" });
+  for (const role of ["user", "assistant"]) {
+    for (const message of [{ role }, { role, content: null }]) {
+      f.add(message);
+      if (role === "assistant") f.emit("message_end", { message });
+    }
+  }
+  f.add({ role: "assistant", content: [{ type: "text", text: "After" }] });
+  assert.deepEqual(f.read().messages, [{ role: "user", text: "Before" }, { role: "assistant", text: "After" }]);
+});
+
 test("skill history shows only invocations, even when the expanded body exceeds the chat budget", () => {
   const f = fixture();
   const skill = `<skill name="demo" location="/private/demo/SKILL.md">\n${"private".repeat(5000)}\n</skill>`;

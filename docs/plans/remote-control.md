@@ -52,6 +52,8 @@ Switch between shared terminals and see recent chat, live replies, tool status a
 
 **Verify:** `make -C services/inky-server test-remote CASE=chat` — Switch between two shares during a streamed response. Check the recent branch, partial reply and tool status. After reconnect the final reply appears once, without private fixture text.
 
+**Known limitation (slice 2 review, round 4):** If nested calls from different runs overlap, reuse the same ID and name, and finish out of order, the phone can show an incorrect or duplicate tool status.
+
 ### Slice 3 — Start a run from the phone
 
 Approve one phone at the desk before departure. Only that phone can send prompts to this idle terminal.

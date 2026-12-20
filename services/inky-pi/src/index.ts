@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { local, messages } from "./local.ts";
 import { conversation } from "./conversation.ts";
 import { control, controlLifetime, type Grant, type Phone, type Prompt } from "./control.ts";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { VERSION, type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import QRCode from "qrcode";
 
@@ -88,10 +88,24 @@ export default function inky(pi: ExtensionAPI) {
   registerInky(pi, new URL("./helper.ts", import.meta.url));
 }
 
+const supportsAdmission = VERSION === "1.10.0";
+
+// Pi 1.10.0 reports idle during input hooks and auth. Only navigateTree
+// checks its preflight count. An absent ID fails synchronously after that
+// guard, before any tree event or mutation. Fail closed on any API change.
+export async function deskReady(ctx: ExtensionCommandContext) {
+  if (!supportsAdmission || ctx.mode !== "tui") return false;
+  const missing = `inky-check:${randomUUID()}`;
+  if (ctx.sessionManager.getEntry(missing)) return false;
+  try { await ctx.navigateTree(missing, { summarize: false }); }
+  catch (error) { return error instanceof Error && error.message === `Entry ${missing} not found`; }
+  return false;
+}
+
 export function registerInky(pi: ExtensionAPI, helper: URL, connect = attach) {
   let cancel: (() => void) | undefined;
   let session: ReturnType<typeof attach> | undefined;
-  let shared: { id: string; ctx: ExtensionContext; timer: NodeJS.Timeout; flush?: NodeJS.Timeout; busy?: boolean; leaf?: string | null;
+  let shared: { id: string; ctx: ExtensionCommandContext; timer: NodeJS.Timeout; flush?: NodeJS.Timeout; busy?: boolean; leaf?: string | null;
     approval?: Grant; expires?: NodeJS.Timeout } | undefined;
   let phones: Phone[] = [];
   let epoch = 0;
@@ -110,7 +124,12 @@ export function registerInky(pi: ExtensionAPI, helper: URL, connect = attach) {
     if (Array.isArray(frame.phones)) phones = frame.phones;
     if (!shared?.approval) return;
     if (frame.revoked === shared.approval.id) return approve();
-    if (frame.prompt) prompts.execute(frame.prompt as Prompt, shared.ctx);
+    if (frame.prompt) {
+      const { ctx } = shared;
+      void prompts.execute(frame.prompt as Prompt, ctx, () => deskReady(ctx)).catch(() => {
+        if (shared?.ctx === ctx) { session?.send({ unshare: true }); end(true); }
+      });
+    }
     if (frame.cancel || frame.confirmed) prompts.reply(frame.cancel ?? frame.confirmed, frame.grant, !frame.cancel && !!session?.ready);
   }
   // One pending flush per terminal. No history reads, IPC or token queue on Pi's streaming path.
@@ -186,7 +205,7 @@ export function registerInky(pi: ExtensionAPI, helper: URL, connect = attach) {
       if (action === "share") {
         if (!active.ready) return ctx.ui.notify("Helper unavailable. Retry /inky share.", "warning");
         const attempt = ++epoch;
-        const options = phones.map(p => `Approve Phone ${p.phone.slice(2, 10)} for 12 hours`);
+        const options = supportsAdmission ? phones.map(p => `Approve Phone ${p.phone.slice(2, 10)} for 12 hours`) : [];
         const choices = [shared?.approval ? "Read-only (withdraw control)" : "Read-only", ...options];
         const available = phones;
         const choice = await ctx.ui.select("Share recent chat with all linked phones", choices);

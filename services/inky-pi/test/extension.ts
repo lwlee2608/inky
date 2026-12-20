@@ -2,7 +2,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { createAssistantMessageEventStream, type AssistantMessage, type ToolCall } from "@earendil-works/pi-ai";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Type } from "typebox";
-import { registerInky } from "../src/index.ts";
+import { deskReady, registerInky } from "../src/index.ts";
 
 export default function fixture(pi: ExtensionAPI) {
   pi.registerCommand("fixture-expire", {
@@ -98,6 +98,29 @@ export default function fixture(pi: ExtensionAPI) {
       return stream;
     },
   });
+  let navigations = 0;
+  pi.on("session_before_tree", () => { navigations++; });
+  pi.registerCommand("fixture-admission", {
+    description: "Check that the preflight guard does not navigate or edit Pi",
+    async handler(_, ctx) {
+      const state = () => JSON.stringify([navigations, ctx.sessionManager.getLeafId(), ctx.sessionManager.getEntries(), ctx.ui.getEditorText()]);
+      const before = state();
+      if (await deskReady(ctx) && before === state()) ctx.ui.notify("Admission left Pi unchanged");
+    },
+  });
+  // Register before Inky: an earlier input handler can be awaiting work
+  // while the terminal is apparently idle and the core editor is empty.
+  pi.on("input", async (event, ctx) => {
+    if (event.source !== "interactive" || event.text !== "Prepare at desk") return;
+    ctx.ui.notify("Preparing desk input");
+    await sleep(2500);
+  });
   registerInky(pi, new URL("./helper.mjs", import.meta.url));
+  pi.on("input", (event, ctx) => {
+    if (event.source === "interactive" && event.text === "Handle locally") {
+      ctx.ui.notify("Desk input handled without run");
+      return { action: "handled" };
+    }
+  });
   pi.on("session_start", (_, ctx) => ctx.ui.setStatus("fixture", "Fixture ready"));
 }

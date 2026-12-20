@@ -23,6 +23,7 @@ type relay struct {
 	ctx    context.Context
 	routes sync.Map // random connection ID -> *route
 	writer chan struct{}
+	stop   context.CancelFunc
 }
 
 type packet struct {
@@ -64,6 +65,15 @@ func (h *relay) read() {
 				r.stop()
 			}
 		}
+	}
+}
+
+// A lost close leaves an authenticated reader and possibly a pending input
+// at the helper. Reset the presence lease if we cannot deliver the close.
+func (h *relay) closeRoute(id string) {
+	h.routes.Delete(id)
+	if h.send(gin.H{"id": id, "close": true}) != nil {
+		h.stop()
 	}
 }
 
@@ -159,9 +169,8 @@ func (s *Invites) Remote(c *gin.Context) {
 	h.routes.Store(id, r)
 	defer func() {
 		stop()
-		h.send(gin.H{"id": id, "close": true})
+		h.closeRoute(id)
 	}()
-	defer h.routes.Delete(id)
 	defer context.AfterFunc(reader.Context(), stop)()
 	authorized := func() bool { return s.Auth.Live(reader) }
 	send := func(frame any) error { return h.dispatch(reader.Context(), authorized, frame) }

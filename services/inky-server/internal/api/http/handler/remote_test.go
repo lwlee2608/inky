@@ -14,6 +14,26 @@ import (
 	"github.com/coder/websocket/wsjson"
 )
 
+func TestCongestedCloseResetsHelper(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		h := relay{ctx: ctx, writer: make(chan struct{}, 1), stop: cancel}
+		h.routes.Store("reader", &route{})
+		h.writer <- struct{}{}
+		go h.closeRoute("reader")
+		synctest.Wait()
+		if _, found := h.routes.Load("reader"); found || ctx.Err() != nil {
+			t.Fatal("expected route removed and close waiting for writer")
+		}
+		time.Sleep(3 * time.Second)
+		synctest.Wait()
+		if ctx.Err() != context.Canceled {
+			t.Fatal("lost route close did not end the helper connection")
+		}
+	})
+}
+
 func TestBlockedHelperDispatch(t *testing.T) {
 	for _, event := range []string{"logout", "unlink", "expiry", "phone disconnected", "helper disconnected"} {
 		t.Run(event, func(t *testing.T) {

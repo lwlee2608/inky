@@ -45,9 +45,9 @@ function fixture(defer = false) {
   const remote = control(pi, send);
   const grant = { id: "grant", until: Date.now() + controlLifetime };
   remote.bind("share", grant);
-  const execute = (change = {}) => {
+  const execute = async (change = {}, ready = async () => true) => {
     const id = crypto.randomUUID();
-    remote.execute({ id, share: "share", run: remote.run, text: "private request", grant: grant.id, issued: Date.now(), ...change }, ctx);
+    await remote.execute({ id, share: "share", run: remote.run, text: "private request", grant: grant.id, issued: Date.now(), ...change }, ctx, ready);
     return id;
   };
   return { execute, start, settle, emit, user, tickets, receipts, checks, remote, grant, ctx,
@@ -61,7 +61,7 @@ function fixture(defer = false) {
 
 test("only the matching live confirmation releases text once", async () => {
   const f = fixture();
-  const id = f.execute();
+  const id = await f.execute();
   assert.match(f.tickets[0], /^\[inky-prompt:[\w-]{36}\]$/);
   const delivery = f.release();
   assert.deepEqual(f.checks, [id]);
@@ -72,23 +72,43 @@ test("only the matching live confirmation releases text once", async () => {
   assert.equal(await delivery, "private request");
   assert.deepEqual(f.receipts, [{ id, status: "started" }]);
   f.settle();
-  f.execute({ id });
+  await f.execute({ id });
   assert.equal(f.receipts.at(-1).status, "rejected");
   assert.equal(f.tickets.length, 1);
 });
 
-test("refuse stale, malformed, busy, queued, blocked and draft inputs before submission", () => {
+test("cancellation or desk activity during admission cannot release a delayed probe", async () => {
+  for (const reason of ["disconnect", "desk", "draft", "busy", "replace", "failure"]) {
+    const f = fixture();
+    const probe = Promise.withResolvers();
+    const id = crypto.randomUUID();
+    const pending = f.execute({ id }, () => probe.promise);
+    if (reason === "disconnect") f.remote.reply(id, "grant", false);
+    if (reason === "desk") f.emit("input", { source: "interactive", text: "desk" });
+    if (reason === "draft") f.ctx.draft = "local";
+    if (reason === "busy") f.start();
+    if (reason === "replace") f.remote.bind("share", { ...f.grant, id: "new" });
+    if (reason === "failure") probe.reject(new Error("unavailable"));
+    else probe.resolve(true);
+    await pending;
+    assert.deepEqual(f.tickets, [], reason);
+    assert.equal(f.receipts.length, 1);
+    assert(!f.ctx.signal?.aborted);
+  }
+});
+
+test("refuse stale, malformed, busy, queued, blocked and draft inputs before submission", async () => {
   const f = fixture();
   for (const change of [{ run: "old" }, { grant: "other" }, { share: "other" }, { issued: Date.now() - commandLifetime },
-    { issued: Date.now() + 30000 }, { text: "\n" }, { text: "\x1b[2J" }, { text: "é".repeat(500) }]) f.execute(change);
-  f.emit("session_before_compact"); f.execute(); f.emit("session_compact");
-  f.emit("ui_prompt_start"); f.execute(); f.emit("ui_prompt_end");
-  f.ctx.pending = "queued"; f.ctx.draft = "draft"; f.execute();
+    { issued: Date.now() + 30000 }, { text: "\n" }, { text: "\x1b[2J" }, { text: "é".repeat(500) }]) await f.execute(change);
+  f.emit("session_before_compact"); await f.execute(); f.emit("session_compact");
+  f.emit("ui_prompt_start"); await f.execute(); f.emit("ui_prompt_end");
+  f.ctx.pending = "queued"; f.ctx.draft = "draft"; await f.execute();
   assert.equal(f.ctx.pending, "queued");
   assert.equal(f.ctx.draft, "draft");
   f.ctx.pending = undefined;
-  f.ctx.draft = " "; f.execute(); f.ctx.draft = "";
-  f.start(); f.execute();
+  f.ctx.draft = " "; await f.execute(); f.ctx.draft = "";
+  f.start(); await f.execute();
   assert.equal(f.receipts.length, 13);
   assert(f.receipts.every(r => r.status === "rejected"));
   assert.deepEqual(f.tickets, []);
@@ -96,12 +116,12 @@ test("refuse stale, malformed, busy, queued, blocked and draft inputs before sub
 
 test("deferred input outside the submission and reload without Inky can only resume opaque tickets", async () => {
   const deferred = fixture(true);
-  deferred.execute();
+  await deferred.execute();
   assert.equal(deferred.deferred().action, "handled");
   assert.equal(deferred.deferred().action, "handled");
   assert.equal(deferred.receipts.length, 1);
   const f = fixture();
-  f.execute();
+  await f.execute();
   f.reload(false);
   assert.match(await f.release(), /^\[inky-prompt:[\w-]{36}\]$/);
   assert(!f.receipts.some(r => r.status === "started"));
@@ -112,7 +132,7 @@ for (const stage of ["before startup", "during final delivery"]) {
     t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 100000 });
     for (const reason of ["disconnect", "grant", "stale", "timeout", "sleep", "replacement", "desk", "queue", "draft", "both", "reload", "tree", "dialog", "compaction", "unshare"]) {
       const f = fixture();
-      const id = f.execute();
+      const id = await f.execute();
       const delivery = stage === "during final delivery" && f.release();
       if (reason === "disconnect") f.remote.reply(id, "grant", false);
       if (reason === "grant") t.mock.timers.setTime(f.grant.until);

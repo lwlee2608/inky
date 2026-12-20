@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import inky, { helperOptions, registerInky } from "../src/index.ts";
+import inky, { deskReady, helperOptions, registerInky } from "../src/index.ts";
 
 const origin = "https://inky.test";
 const { env, execArgv } = process;
@@ -17,6 +17,21 @@ test("refuse invitations before opening the UI or spawning a helper if Pi record
     let warning;
     await command("", { mode: "tui", ui: { notify(message) { warning = message; } } });
     assert.match(warning, /restart Pi before scanning/);
+  }
+});
+
+test("only an absent entry after Pi's preflight guard proves desk readiness", async () => {
+  let calls = 0;
+  const ctx = { mode: "tui", sessionManager: { getEntry: () => undefined }, async navigateTree(id) {
+    calls++;
+    throw new Error(`Entry ${id} not found`);
+  } };
+  assert(await deskReady(ctx));
+  assert(!await deskReady({ ...ctx, sessionManager: { getEntry: () => ({}) } }));
+  assert.equal(calls, 1);
+  assert(!await deskReady({ ...ctx, navigateTree: async () => ({ cancelled: true }) }));
+  for (const error of ["Wait for the current response", "Entry other not found", "unexpected failure"]) {
+    assert(!await deskReady({ ...ctx, navigateTree: async () => { throw new Error(error); } }));
   }
 });
 

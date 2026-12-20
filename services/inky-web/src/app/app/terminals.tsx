@@ -37,7 +37,7 @@ const outcomes = {
   rejected: "Prompt rejected. Check for desk input or a change of run.",
   uncertain: "Prompt outcome uncertain. Check chat before sending again.",
 };
-type Draft = { grant: string; text: string; unsent?: boolean };
+export type Draft = { grant: string; text: string; unsent?: boolean };
 function Prompt({ share, submit, result, value, change }: {
   share: Share; submit: Submit; result?: keyof typeof outcomes; value?: Draft;
   change: React.Dispatch<React.SetStateAction<Draft | undefined>>;
@@ -65,20 +65,22 @@ function Prompt({ share, submit, result, value, change }: {
   </form>;
 }
 
-type Props = { session: Session; link: Link; selected?: string; select: (id?: string) => void };
+type Props = { session: Session; link: Link; selected?: string; select: (id?: string) => void;
+  draft?: Draft; setDraft: React.Dispatch<React.SetStateAction<Draft | undefined>> };
 
-export default function Terminals({ session, link, selected, select }: Props) {
+export default function Terminals({ session, link, selected, select, draft, setDraft }: Props) {
   const [{ shares, submit, result }, setState] = useState<{ shares?: Share[]; submit?: Submit; result?: keyof typeof outcomes }>({});
-  // A socket refresh hides the form. Restore an unsent draft only after the
-  // same controller grant is verified; never carry it across access changes.
-  const [draft, setDraft] = useState<Draft>();
   const { account, view, username } = session;
   const { computer, phone, invitation, signature } = link;
   useEffect(() => follow({ account, view, username }, { computer, phone, invitation, signature },
-    (shares, submit, result) => setState({ shares, submit, result }), selected),
-    [account, view, username, computer, phone, invitation, signature, selected]);
+    (shares, submit, result) => {
+      if (selected && shares) {
+        const grant = shares.find(s => s.id === selected)?.control?.id;
+        setDraft(previous => previous?.grant === grant ? previous : undefined);
+      }
+      setState({ shares, submit, result });
+    }, selected), [account, view, username, computer, phone, invitation, signature, selected, setDraft]);
   const current = shares?.find(s => s.id === selected);
-  if (shares && draft && current?.control?.id !== draft.grant) setDraft(undefined);
   return <section aria-label="Shared terminals" className="ml-6 space-y-1 text-sm">
     {!shares ? <p role="status">Checking shared terminals…</p> : !shares.length ? <p>No shared terminals.</p> : <>
       <h3 className="font-medium">Shared terminals{current && !current.control && " · Read-only"}</h3>

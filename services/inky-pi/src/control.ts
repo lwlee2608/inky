@@ -49,7 +49,7 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
   function valid(prompt: Prompt, ctx: ExtensionContext) {
     return !!share && !!grant && validPrompt(prompt, share, run, grant) && safe(ctx);
   }
-  function execute(prompt: Prompt, ctx: ExtensionContext) {
+  async function execute(prompt: Prompt, ctx: ExtensionContext, deskReady: () => Promise<boolean>) {
     if (input || !valid(prompt, ctx) || !ctx.isIdle() || seen.has(prompt.id) || seen.size >= 4096) {
       send({ receipt: { id: prompt.id, status: "rejected" }, grant: prompt.grant });
       return;
@@ -57,8 +57,14 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
     seen.add(prompt.id);
     const source: Submission = { ticket: `${prefix}${randomUUID()}]`, phase: "sent" };
     input = { prompt, source, deadline: Date.now() + 10000, timer: setTimeout(() => finish("uncertain"), 10000).unref() };
-    try { submission.run(source, () => pi.sendUserMessage(source.ticket)); }
-    catch { finish("uncertain"); }
+    // Reserve first so a cancellation during admission cannot be lost. No
+    // await between the last check and entering Pi's own prompt preflight.
+    try {
+      const ready = await deskReady();
+      if (input?.source !== source) return;
+      if (!ready || !valid(prompt, ctx) || !ctx.isIdle() || Date.now() >= input.deadline) return finish("rejected");
+      submission.run(source, () => pi.sendUserMessage(source.ticket));
+    } catch { if (input?.source === source) finish("uncertain"); }
   }
   pi.on("input", (event, ctx) => {
     const source = submission.getStore();

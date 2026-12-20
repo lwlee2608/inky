@@ -3,7 +3,7 @@ import { Monitor, Smartphone } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ErrorAlert } from "@/components/error-alert";
 import { inventory, resetIdentity } from "@/lib/devices";
-import Terminals from "./terminals";
+import Terminals, { type Draft } from "./terminals";
 import type { Session } from "@/lib/scan";
 
 function usePresence({ account, view }: Session, enabled: boolean) {
@@ -40,6 +40,9 @@ type Props = { session: Session; choice?: Choice; setChoice: (choice?: Choice) =
 
 export default function Devices({ session, choice, setChoice }: Props) {
   const [list, setList] = useState<Awaited<ReturnType<typeof inventory>>>();
+  // Devices is keyed by sign-in. Retain only the active selection's unsent
+  // draft across poll failures; Terminals also verifies its grant on reconnect.
+  const [draft, setDraft] = useState<Draft>();
   const [remove, setRemove] = useState("");
   const [error, setError] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -83,6 +86,8 @@ export default function Devices({ session, choice, setChoice }: Props) {
     finally { setBusy(false); }
   }
 
+  if (draft && (!choice || choice.view !== session.view || choice.account !== session.account ||
+      !list || !Array.from(list.linked.values()).some(link => link.invitation === choice.invitation))) setDraft(undefined);
   if (error) return <ErrorAlert message="Could not check devices. Reload to try again." retry="/app" />;
   if (!list) return <p role="status">Checking devices…</p>;
   return <section className="space-y-2 text-left" aria-label="Account devices">
@@ -114,9 +119,10 @@ export default function Devices({ session, choice, setChoice }: Props) {
           {remove !== id && <Button variant="ghost" className="h-11 px-2 text-muted-foreground" disabled={busy} aria-label={`Remove ${name}`} onClick={() => setRemove(id)}>Remove</Button>}
         </div>
         {!busy && link && online?.has(id) && <Terminals key={`${link.invitation}:${selected}`} session={session} link={link}
-          selected={selected} select={id => setChoice(id ? {
-            account: session.account, view: session.view, invitation: link.invitation, id,
-          } : undefined)} />}
+          draft={selected ? draft : undefined} setDraft={setDraft} selected={selected} select={id => {
+            setDraft(undefined);
+            setChoice(id ? { account: session.account, view: session.view, invitation: link.invitation, id } : undefined);
+          }} />}
         {remove === id && <>
           <p>Remove all links for this device? {device.kind === "phone" && "This signs it out of Inky."}</p>
           <div className="flex gap-2">

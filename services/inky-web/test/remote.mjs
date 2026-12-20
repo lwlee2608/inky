@@ -363,8 +363,37 @@ async function prompt(browser) {
   assert.equal(await a.getByText("Lost at final delivery").count(), 0);
   assert.equal(await deadline(), original);
   console.log("prompt: loss of the phone at final confirmation left an uncertain result and no replay");
+  await desk.type("/fixture-admission");
+  await desk.wait(/Admission left Pi unchanged/);
+  await desk.type("Prepare at desk");
+  await desk.wait(/Preparing desk input/);
+  await submit("Cannot displace the desk");
+  await a.getByText(/Prompt rejected/).waitFor({ timeout: 2000 });
+  await desk.wait(/Settled 7 · Model requests 3/);
+  await a.getByText("Prepare at desk", { exact: true }).waitFor();
+  assert.equal(await a.getByText("Cannot displace the desk").count(), 0);
+  await desk.type("Handle locally");
+  await desk.wait(/Desk input handled without run/);
+  await submit("After handled desk input");
+  await a.getByText("Prompt started.").waitFor();
+  await desk.wait(/Settled 8 · Model requests 4/);
+  console.log("prompt: async desk preparation won admission without navigation; handled input released admission without a run");
+  const poll = "**/api/v1/pair/presence";
+  async function losePresence(draft) {
+    await editor(a).fill(draft);
+    await a.route(poll, route => route.abort());
+    await a.getByText("Status unavailable", { exact: true }).first().waitFor();
+    await editor(a).waitFor({ state: "hidden" });
+  }
+  await losePresence("Keep on the same approval");
+  await a.unroute(poll);
+  await editor(a).waitFor();
+  assert.equal(await editor(a).inputValue(), "Keep on the same approval");
+  assert.equal(await deadline(), original);
+  await losePresence("Discard on a different approval");
   await desk.type("/fixture-expire");
   await desk.wait(/Fixture clock restored/);
+  await a.unroute(poll);
   await readOnly(a);
   console.log("prompt: logout during Pi startup cancelled delivery, fresh login restored control only until the original simulated deadline");
   await select(b);
@@ -390,6 +419,8 @@ async function prompt(browser) {
   await b.waitForFunction(() => !!window.release);
   await approve();
   await editor(a).waitFor();
+  assert.equal(await editor(a).inputValue(), "");
+  console.log("prompt: a failed presence poll kept the draft only for the same verified approval");
   await readOnly(b);
   assert(await b.evaluate(() => window.release()));
   await readOnly(b);

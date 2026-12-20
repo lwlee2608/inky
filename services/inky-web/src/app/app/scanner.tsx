@@ -1,15 +1,13 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ScanLine } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ErrorAlert } from "@/components/error-alert";
 import { compare, type Comparison, type Session } from "@/lib/scan";
 
-async function scan(video: HTMLVideoElement, signal: AbortSignal) {
-  const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+async function scan(video: HTMLVideoElement, stream: MediaStream, signal: AbortSignal) {
   const stop = () => stream.getTracks().forEach(track => track.stop());
   try {
     signal.throwIfAborted();
-    signal.addEventListener("abort", stop, { once: true });
     video.srcObject = stream;
     await video.play();
     const { default: jsQR } = await import("jsqr");
@@ -28,44 +26,94 @@ async function scan(video: HTMLVideoElement, signal: AbortSignal) {
     throw new Error();
   } finally {
     stop();
-    signal.removeEventListener("abort", stop);
     if (video.srcObject === stream) video.srcObject = null;
   }
 }
 
-export default function Scanner({ session }: { session: Session }) {
+type Attempt = { session: Session; controller: AbortController; stream?: MediaStream };
+
+export default function Scanner({ session }: { session?: Session }) {
   const video = useRef<HTMLVideoElement>(null);
-  const active = useRef<AbortController | null>(null);
+  const [attempt, setAttempt] = useState<Attempt>();
   const [status, setStatus] = useState<"ready" | "camera" | "checking" | Comparison>("ready");
   const [error, setError] = useState("");
-  useEffect(() => () => active.current?.abort(), []);
 
   function cancel(message = "") {
-    active.current?.abort();
-    active.current = null;
+    setAttempt(undefined);
     setStatus("ready");
     setError(message);
   }
 
+  const controller = attempt?.controller;
+  useLayoutEffect(() => {
+    if (!controller) return;
+    const { signal } = controller;
+    const leave = () => { controller.abort(); cancel(); };
+    window.addEventListener("pagehide", leave, { signal });
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState !== "visible") leave();
+    }, { signal });
+    return () => controller.abort();
+  }, [controller]);
+
+  // A permission prompt can blur the window. Wait for the original sign-in to
+  // return before attaching the stream. An active scan never survives blur.
+  const same = session && session.view === attempt?.session.view && session.account === attempt.session.account;
+  useEffect(() => {
+    if (!attempt) return;
+    if (same === undefined && status === "camera") {
+      if (!attempt.stream) return;
+      const timer = setTimeout(cancel, 5000);
+      return () => clearTimeout(timer);
+    }
+    if (!same || !attempt.stream || status !== "camera" || !video.current) return;
+    const { signal } = attempt.controller;
+    scan(video.current, attempt.stream, signal).then(qr => {
+      if (signal.aborted) return;
+      setStatus("checking");
+      compare(qr, attempt.session, signal, result => {
+        if (result) setStatus(result);
+        else cancel("Scan ended or could not be verified. Run /inky for a new QR code.");
+      });
+    }).catch(() => { if (!signal.aborted) cancel("Camera unavailable. Please try again."); });
+    window.addEventListener("blur", () => { attempt.controller.abort(); cancel(); }, { signal });
+  }, [attempt, same, status]);
+
   async function start() {
-    cancel();
-    active.current = new AbortController();
-    const { signal } = active.current;
+    if (!session) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    setAttempt({ session, controller });
     setStatus("camera");
-    let qr;
+    setError("");
+    let stream;
     try {
-      qr = await scan(video.current!, signal);
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
     } catch {
       if (!signal.aborted) cancel("Camera unavailable. Allow camera access in site settings, then try again.");
       return;
     }
-    if (signal.aborted) return;
-    setStatus("checking");
-    compare(qr, session, signal, result => {
-      if (result) setStatus(result);
-      else cancel("Scan ended or could not be verified. Run /inky for a new QR code.");
-    });
+    try {
+      const stop = () => stream.getTracks().forEach(track => track.stop());
+      if (signal.aborted) return stop();
+      signal.addEventListener("abort", stop, { once: true });
+      // Cookies may have changed in another window without a focus event.
+      const response = await fetch("/api/v1/auth/session", { signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]) });
+      const current = response.ok && (await response.json()).pairing;
+      if (signal.aborted) return;
+      if (current?.view !== session.view || current.account !== session.account) {
+        controller.abort();
+        location.reload();
+        return;
+      }
+      setAttempt({ session, controller, stream });
+    } catch {
+      if (!signal.aborted) cancel("Could not check your session. Please try again.");
+    }
   }
+
+  if (attempt && !same && (session || status !== "camera")) cancel();
+  if (!session || (attempt && !same)) return null;
 
   return (
     <section className="space-y-3" aria-label="Scan a computer">

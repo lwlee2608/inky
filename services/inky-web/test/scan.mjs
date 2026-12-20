@@ -25,14 +25,18 @@ try {
   const scan = page.getByRole("button", { name: "Scan QR code" });
   const failed = page.getByText(/Scan ended or could not be verified/);
   await page.evaluate(() => {
-    navigator.mediaDevices.getUserMedia = async () => { throw new DOMException("Denied", "NotAllowedError"); };
+    navigator.mediaDevices.getUserMedia = async () => {
+      window.dispatchEvent(new FocusEvent("blur"));
+      window.dispatchEvent(new FocusEvent("focus"));
+      throw new DOMException("Denied", "NotAllowedError");
+    };
   });
   await scan.click();
   await page.getByText(/Allow camera access/).waitFor();
 
   // Feed actual terminal pixels into Chrome's media pipeline. No decoded QR shortcut.
-  async function camera(rows, phone = page) {
-    await phone.evaluate(lines => {
+  async function camera(rows, phone = page, prompt = false) {
+    await phone.evaluate(({ lines, prompt }) => {
       window.stream = null;
       const canvas = document.createElement("canvas");
       canvas.width = canvas.height = 480;
@@ -45,6 +49,10 @@ try {
         if ("▄█".includes(cell)) ctx.fillRect(50 + x * 10, 60 + y * 20, 10, 10);
       }));
       navigator.mediaDevices.getUserMedia = async () => {
+        if (prompt) {
+          window.dispatchEvent(new FocusEvent("blur"));
+          await new Promise(resolve => { window.grant = resolve; });
+        }
         const stream = canvas.captureStream(10);
         window.stream = stream;
         const timer = setInterval(() => {
@@ -53,9 +61,31 @@ try {
         }, 100);
         return stream;
       };
-    }, rows);
+    }, { lines: rows, prompt });
     await phone.getByRole("button", { name: "Scan QR code" }).click();
-    if (!rows.length) {
+    if (prompt) {
+      await phone.getByText(/Checking your session/).waitFor();
+      assert.equal(await phone.getByText(/Signed in as/).count(), 0);
+      if (prompt === "hide") await phone.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+      if (prompt === "background") {
+        await phone.evaluate(() => {
+          Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+          document.dispatchEvent(new Event("visibilitychange"));
+          delete document.visibilityState;
+          document.dispatchEvent(new Event("visibilitychange"));
+        });
+      }
+      if (prompt === "switch") {
+        await phone.context().clearCookies();
+        await phone.context().addCookies(await other.context().cookies());
+        await phone.evaluate(() => window.dispatchEvent(new FocusEvent("focus")));
+        await phone.getByRole("button", { name: "Scan QR code" }).waitFor();
+        await phone.evaluate(() => window.grant());
+      } else {
+        await phone.evaluate(() => window.grant());
+        await phone.evaluate(() => window.dispatchEvent(new FocusEvent("focus")));
+      }
+    } else if (!rows.length) {
       await phone.waitForFunction(() => window.stream?.active);
       await phone.getByRole("button", { name: "Cancel" }).click();
     }
@@ -63,7 +93,11 @@ try {
   }
   await camera([]);
   const first = await pi.invite();
-  await camera(first);
+  for (const event of ["hide", "background"]) {
+    await camera(first, page, event);
+    await scan.waitFor();
+  }
+  await camera(first, page, "grant");
   const code = await page.getByText(/^\d{8}$/).innerText();
   const screen = await pi.wait(/Code: \d{8}/);
   assert(screen.includes(`Code: ${code}`));
@@ -73,6 +107,13 @@ try {
   console.log("Real Pi and Chrome matched account #42, device names and eight digits after camera recovery");
   assert((await fetch(`${provider}/admin`, { method: "POST", signal: AbortSignal.timeout(3000) })).ok);
   const other = await login("operator");
+  const switched = await login("operator");
+  await switched.context().clearCookies();
+  await switched.context().addCookies(await page.context().cookies());
+  await switched.reload();
+  await switched.getByText("@before-rename", { exact: true }).waitFor();
+  await camera([], switched, "switch");
+  await switched.getByText("@operator", { exact: true }).waitFor();
   await camera(first, other);
   await other.getByText(/Scan ended or could not be verified/).waitFor();
   assert.equal(await other.getByText(/before-rename|^Computer /).count(), 0);
@@ -106,6 +147,10 @@ try {
   await pi.wait(/Scan ended/);
   await pi.cancel();
   console.log("A competing account saw no comparison; signing out closed both previews");
+  const stale = await login("operator");
+  await camera([], stale, "switch");
+  await stale.getByRole("button", { name: "Scan QR code" }).waitFor();
+  console.log("Late camera grants discarded on page exit and session replacement");
   let altered = false;
   await other.routeWebSocket("**/api/v1/pair/phone", socket => {
     const server = socket.connectToServer();

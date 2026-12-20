@@ -27,32 +27,34 @@ export default function Account() {
     }
   }
 
-  if (!user && !loadError) return <p role="status">Checking your session…</p>;
+  const checking = !user && !loadError;
 
   return (
     <>
-      {user ? (
-        <>
-          <div className="space-y-1">
-            <p>Signed in as <strong className="text-primary">@{user.username}</strong></p>
-            <p className="text-sm text-muted-foreground">
-              Joined <time dateTime={user.createdAt}>{user.createdAt.slice(0, 10)}</time> (UTC)
-            </p>
-          </div>
-          {user.pairing && !signingOut && <Scanner key={user.pairing.view} session={{ ...user.pairing, username: user.username }} />}
-          {user.admin && (
-            <Button size="lg" className="w-full" asChild>
-              <a href="/admin"><Users aria-hidden /> Admin console</a>
-            </Button>
-          )}
-        </>
-      ) : (
-        loadError && <ErrorAlert message={loadError} retry="/app" />
+      {checking && <p role="status">Checking your session…</p>}
+      {user && (
+        <div className="space-y-1">
+          <p>Signed in as <strong className="text-primary">@{user.username}</strong></p>
+          <p className="text-sm text-muted-foreground">
+            Joined <time dateTime={user.createdAt}>{user.createdAt.slice(0, 10)}</time> (UTC)
+          </p>
+        </div>
       )}
+      {!signingOut && (checking || user?.pairing) && (
+        <Scanner session={user?.pairing && { ...user.pairing, username: user.username }} />
+      )}
+      {user?.admin && (
+        <Button size="lg" className="w-full" asChild>
+          <a href="/admin"><Users aria-hidden /> Admin console</a>
+        </Button>
+      )}
+      {loadError && <ErrorAlert message={loadError} retry="/app" />}
       {error && <ErrorAlert message={error} />}
-      <Button variant="outline" size="lg" className="w-full" disabled={signingOut} onClick={signOut}>
-        <LogOut aria-hidden /> {signingOut ? "Signing out…" : "Sign out"}
-      </Button>
+      {!checking && (
+        <Button variant="outline" size="lg" className="w-full" disabled={signingOut} onClick={signOut}>
+          <LogOut aria-hidden /> {signingOut ? "Signing out…" : "Sign out"}
+        </Button>
+      )}
     </>
   );
 }

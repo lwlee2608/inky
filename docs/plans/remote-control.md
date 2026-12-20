@@ -7,6 +7,7 @@
 
 ## Decisions
 
+- **Build mode** — Orchestrator. Worker and reviewer: `velocirouter/gpt-6.3-astra`, high effort.
 - **Interview depth** — Key decisions only.
 - **Scope** — Full control with local approval, not just read-only access or a local extension prototype.
 - **Read access** — Each terminal starts private. All signed-in phones linked to this computer can read a shared terminal, including newly linked phones.

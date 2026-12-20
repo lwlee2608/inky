@@ -9,9 +9,10 @@ try {
   const pi = terminal(origin);
   browser = await chromium.launch({ channel: "chrome", args: ["--use-fake-device-for-media-stream"] });
   async function login(username) {
-    const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true });
-    phone.setDefaultTimeout(8000);
-    await phone.route("**/*", route => [origin, provider].includes(new URL(route.request().url()).origin) ? route.continue() : route.abort());
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true });
+    context.setDefaultTimeout(8000);
+    const phone = await context.newPage();
+    await context.route("**/*", route => [origin, provider].includes(new URL(route.request().url()).origin) ? route.continue() : route.abort());
     await phone.goto(`${origin}/login`);
     await phone.getByRole("link", { name: "Sign in with GitHub" }).click();
     await phone.getByText(`@${username}`, { exact: true }).waitFor();
@@ -76,8 +77,10 @@ try {
         });
       }
       if (prompt === "switch") {
-        await phone.context().clearCookies();
-        await phone.context().addCookies(await other.context().cookies());
+        const tab = await phone.context().newPage();
+        assert((await tab.request.post(`${origin}/api/v1/auth/logout`, { headers: { Origin: origin } })).ok());
+        await signIn(tab);
+        await tab.close();
         await phone.evaluate(() => window.dispatchEvent(new FocusEvent("focus")));
         await phone.getByRole("button", { name: "Scan QR code" }).waitFor();
         await phone.evaluate(() => window.grant());
@@ -105,13 +108,10 @@ try {
   await page.getByText("@before-rename (#42)").waitFor();
   assert(screen.includes(await page.getByText(/^Computer .* • Phone /).innerText()));
   console.log("Real Pi and Chrome matched account #42, device names and eight digits after camera recovery");
-  assert((await fetch(`${provider}/admin`, { method: "POST", signal: AbortSignal.timeout(3000) })).ok);
+  const switched = await login("before-rename");
+  await fixture("admin");
   const other = await login("operator");
-  const switched = await login("operator");
-  await switched.context().clearCookies();
-  await switched.context().addCookies(await page.context().cookies());
-  await switched.reload();
-  await switched.getByText("@before-rename", { exact: true }).waitFor();
+  const stale = await login("operator");
   await camera([], switched, "switch");
   await switched.getByText("@operator", { exact: true }).waitFor();
   await camera(first, other);
@@ -174,13 +174,12 @@ try {
   await page.getByText(/^\d{8}$/).waitFor();
   const logout = await page.context().request.post(`${origin}/api/v1/auth/logout`, { headers: { Origin: origin } });
   assert(logout.ok());
-  await failed.waitFor();
+  await page.waitForURL("**/login");
   await pi.wait(/Scan ended/);
   await pi.cancel();
   console.log("A competing account saw no comparison; signing out closed both previews");
-  const stale = await login("operator");
-  await camera([], stale, "switch");
-  await stale.getByRole("button", { name: "Scan QR code" }).waitFor();
+  await camera([], switched, "switch");
+  await switched.getByRole("button", { name: "Scan QR code" }).waitFor();
   console.log("Late camera grants discarded on page exit and session replacement");
   let altered = false;
   await other.routeWebSocket("**/api/v1/pair/phone", socket => {
@@ -206,11 +205,390 @@ try {
   await camera(await pi.invite(), stale);
   await stale.getByText(/^\d{8}$/).waitFor();
   assert((await fetch(`${provider}/session-end`, { method: "POST", signal: AbortSignal.timeout(3000) })).ok);
-  await stale.getByText(/Scan ended or could not be verified/).waitFor();
+  await stale.waitForURL("**/login");
   await pi.wait(/Scan ended/);
   const denied = await stale.context().request.get(`${origin}/api/v1/pair/phone`, { headers: { Origin: origin } });
   assert.equal(denied.status(), 401);
   console.log("Session expiry closed a live comparison and denied new scans with retained cookies");
+  await pi.cancel();
+
+  async function fixture(path) {
+    assert((await fetch(`${provider}/${path}`, { method: "POST", signal: AbortSignal.timeout(3000) })).ok);
+  }
+  async function signIn(phone) {
+    await phone.goto(`${origin}/login`);
+    await phone.getByRole("link", { name: "Sign in with GitHub" }).click();
+    await phone.getByText("Account devices").waitFor();
+  }
+  const b = await login("operator");
+  await fixture("rename");
+  const a = await login("after-rename");
+  const second = await login("after-rename");
+  const laptop = terminal(origin, "second");
+  const linked = phone => phone.getByText("Linked to this browser");
+  async function compare(phone, computer) {
+    await camera(await computer.invite(), phone);
+    const digits = await phone.getByText(/^\d{8}$/).innerText();
+    const screen = await computer.wait(/Code: \d{8}/);
+    assert(screen.includes(`Code: ${digits}`));
+    assert(screen.includes("@after-rename (#42)"));
+    assert(!screen.includes("Enter to link"));
+  }
+  async function approve(phone, computer) {
+    await compare(phone, computer);
+    await phone.getByRole("button", { name: "Link this computer" }).click();
+    await computer.wait(/Enter to link/);
+  }
+  async function pair(phone, computer, count) {
+    await approve(phone, computer);
+    computer.send("Enter");
+    await computer.wait(/Phone linked/);
+    await linked(phone).nth(count - 1).waitFor();
+    assert.equal(await linked(phone).count(), count);
+    await computer.cancel();
+  }
+  // Inspect only invitation IDs in the disposable profile. Seed legacy
+  // approvals in the same array format as pre-cleanup browser builds.
+  const approvals = (phone, seed = false) => phone.evaluate(async seed => {
+    const open = indexedDB.open("inky");
+    const db = await new Promise(resolve => { open.onsuccess = () => resolve(open.result); });
+    const tx = db.transaction("devices", "readwrite");
+    const store = tx.objectStore("devices");
+    const get = request => new Promise(resolve => { request.onsuccess = () => resolve(request.result); });
+    if (seed) {
+      const { phone } = await get(store.get("42"));
+      for (const [account, id] of [["42", "A".repeat(26)], ["99", "B".repeat(26)]]) {
+        store.put(["inky/link", location.origin, id, account, "view", "computer", phone, "proof"], id);
+      }
+    }
+    const ids = (await get(store.getAllKeys())).filter(key => key.length === 26);
+    db.close();
+    return ids;
+  }, seed);
+  await compare(a, pi);
+  pi.send("Enter");
+  await pi.cancel();
+  await a.getByText("No devices yet.").waitFor();
+  await approve(a, pi);
+  assert.equal((await approvals(a)).length, 1);
+  await pi.cancel();
+  await a.getByText("No devices yet.").waitFor();
+  assert.deepEqual(await approvals(a), []);
+  await approve(a, pi);
+  assert((await a.context().request.post(`${origin}/api/v1/auth/logout`, { headers: { Origin: origin } })).ok());
+  pi.send("Enter");
+  await pi.wait(/Scan ended/);
+  await pi.cancel();
+  await signIn(a);
+  await a.getByText("No devices yet.").waitFor();
+  await approve(a, pi);
+  const original = await a.context().cookies();
+  await a.context().clearCookies();
+  await a.context().addCookies(await b.context().cookies());
+  pi.send("Enter");
+  await pi.wait(/Scan ended/);
+  await pi.cancel();
+  await a.context().clearCookies();
+  await a.context().addCookies(original);
+  await a.goto(`${origin}/app`);
+  await a.getByText("No devices yet.").waitFor();
+  console.log("Neither approval alone, logout nor an account switch with the original login still valid created a link");
+
+  // Clear storage between comparison and approval, or remove just one
+  // durable record after the phone approves. Never send the final check.
+  let confirmations = 0;
+  const countChecks = request => { if (request.url().endsWith("/pair/confirm")) confirmations++; };
+  a.on("request", countChecks);
+  for (const loss of ["comparison", "approval", "identity", "privateKey"]) {
+    if (loss === "comparison") await compare(a, pi);
+    else await approve(a, pi);
+    await a.evaluate(async loss => {
+      const open = indexedDB.open("inky");
+      const db = await new Promise(resolve => { open.onsuccess = () => resolve(open.result); });
+      const replacement = loss === "privateKey" && await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
+      const tx = db.transaction("devices", "readwrite");
+      const store = tx.objectStore("devices");
+      if (loss === "comparison") store.clear();
+      if (loss === "identity") store.delete("42");
+      if (loss === "approval") {
+        const keys = store.getAllKeys();
+        keys.onsuccess = () => keys.result.filter(key => key !== "42").forEach(key => store.delete(key));
+      }
+      if (replacement) {
+        const device = store.get("42");
+        device.onsuccess = () => store.put({ ...device.result, key: replacement.privateKey }, "42");
+      }
+      await new Promise(resolve => { tx.oncomplete = resolve; });
+      db.close();
+    }, loss);
+    if (loss === "comparison") await a.getByRole("button", { name: "Link this computer" }).click();
+    else pi.send("Enter");
+    await pi.wait(/Scan ended/);
+    await pi.cancel();
+    if (loss === "comparison" || loss === "identity") {
+      await a.waitForURL("**/login?error=device");
+      await signIn(a);
+    }
+    if (loss === "privateKey") {
+      await a.getByRole("button", { name: "Reset browser key and sign out" }).click();
+      await a.waitForURL("**/login?error=device");
+      assert.equal((await a.request.get(`${origin}/api/v1/auth/session`)).status(), 401);
+      assert.deepEqual(await approvals(a), []);
+      await signIn(a);
+    }
+    await a.getByText("No devices yet.").waitFor();
+    assert.equal(confirmations, 0);
+  }
+  a.off("request", countChecks);
+  console.log("Missing phone identity, changed private key or missing approval stopped confirmation before commit");
+
+  // Lose the completion frame after commit. Recover from both local pins and the receipt.
+  await a.evaluate(() => {
+    const Native = WebSocket;
+    window.WebSocket = class extends Native {
+      constructor(...args) {
+        super(...args);
+        if (this.url.endsWith("/pair/phone")) {
+          window.WebSocket = Native;
+          this.addEventListener("message", event => {
+            if (typeof JSON.parse(event.data) === "string") {
+              window.interrupted = true;
+              event.stopImmediatePropagation();
+              this.close();
+            }
+          });
+        }
+      }
+    };
+  });
+  // Hold the confirmation after both approvals. An early restart must not
+  // mistake a missing receipt for a rejection and discard the local proof.
+  // A response whose snapshot predates the new approval cannot delete it.
+  const tab = await a.context().newPage();
+  const delayed = Promise.withResolvers();
+  await tab.route("**/api/v1/pair/devices", async route => {
+    const response = await route.fetch();
+    delayed.resolve(() => route.fulfill({ response }));
+  }, { times: 1 });
+  await tab.goto(`${origin}/app`);
+  const release = await delayed.promise;
+  const held = Promise.withResolvers();
+  await a.route("**/api/v1/pair/confirm", route => held.resolve(route), { times: 1 });
+  await approve(a, pi);
+  pi.send("Enter");
+  const confirmation = await held.promise;
+  const pending = await approvals(a);
+  assert.equal(pending.length, 1);
+  await release();
+  await tab.getByText("No devices yet.").waitFor();
+  assert.deepEqual(await approvals(tab), pending);
+  await tab.reload();
+  await tab.getByText("No devices yet.").waitFor();
+  assert.deepEqual(await approvals(tab), pending);
+  await tab.close();
+  const retry = pi.retry("early");
+  await retry.command(" forget");
+  await retry.wait(/Approval still pending/);
+  await confirmation.continue();
+  await pi.wait(/Phone linked/);
+  await linked(a).first().waitFor();
+  await pi.cancel();
+  await retry.cancel();
+  await retry.command(" forget");
+  await retry.wait(/Forget a phone/);
+  await retry.cancel();
+  console.log("Early retry kept the pending approval and recovered the late commit");
+  assert(await a.evaluate(() => window.interrupted));
+  await pair(a, pi, 1);
+  const refreshed = await approvals(a);
+  assert.equal(refreshed.length, 1);
+  assert.notDeepEqual(refreshed, pending);
+  await pair(a, laptop, 2);
+  await pair(second, pi, 1);
+  await pair(second, laptop, 2);
+  const lost = await a.getByText("This browser", { exact: true }).locator("..").locator("p").first().innerText();
+  const list = async phone => phone.evaluate(async () => {
+    const { pairing } = await (await fetch("/api/v1/auth/session")).json();
+    return (await fetch("/api/v1/pair/devices", { method: "POST", body: JSON.stringify({ view: pairing.view }) })).json();
+  });
+  const all = await list(a);
+  assert.equal(all.links.length, 4);
+  assert.equal(all.devices.length, 4);
+  assert.equal((await list(b)).devices.length, 0);
+  const view = (await (await b.context().request.get(`${origin}/api/v1/auth/session`)).json()).pairing.view;
+  const remove = await b.context().request.post(`${origin}/api/v1/pair/devices`, { headers: { Origin: origin }, data: { view, remove: all.devices[0].public } });
+  assert.equal(remove.status(), 403);
+  console.log("Lost receipt recovered, retry stayed unique, two phones linked to two computers; B saw and removed nothing");
+
+  pi.restart();
+  await fixture("restart");
+  await signIn(a);
+  await signIn(second);
+  assert.equal(await linked(a).count(), 2);
+  assert.equal(await linked(second).count(), 2);
+  await pi.command(" forget");
+  const choice = await pi.wait(/Forget a phone/);
+  if (!choice.includes(lost)) { pi.send("Down"); await pi.wait(new RegExp(lost.replaceAll("+", "\\+"))); }
+  pi.send("Enter");
+  assert((await pi.wait(/Enter to forget/)).includes(lost));
+  pi.send("Enter");
+  await pi.wait(/Phone forgotten/);
+  await pi.cancel();
+  await a.reload();
+  await linked(a).first().waitFor();
+  assert.equal(await linked(a).count(), 1);
+  assert.equal((await list(a)).links.length, 3);
+  assert.equal((await approvals(a)).length, 1);
+  // Re-login after sign-out, but close before the first inventory request
+  // can tell the server which phone is here. Revocation must still find it.
+  await a.getByRole("button", { name: "Sign out" }).click();
+  await a.waitForURL("**/login");
+  await a.route("**/api/v1/pair/devices", route => route.abort());
+  await a.getByRole("link", { name: "Sign in with GitHub" }).click();
+  await a.getByText(/Could not check devices/).waitFor();
+  await a.goto("about:blank");
+  await a.goto(`${origin}/app`);
+  await a.getByText(/Could not check devices/).waitFor();
+  await approve(a, pi);
+  async function revoke(name) {
+    await second.getByRole("button", { name: `Remove ${name}`, exact: true }).click();
+    await second.getByRole("button", { name: "Remove device" }).click();
+    await second.getByText(name, { exact: true }).waitFor({ state: "hidden" });
+  }
+  await revoke(lost);
+  pi.send("Enter");
+  await pi.wait(/Scan ended/);
+  await pi.cancel();
+  assert.equal((await a.context().request.get(`${origin}/api/v1/auth/session`)).status(), 401);
+  await a.unroute("**/api/v1/pair/devices");
+  await retry.command(" forget");
+  await retry.wait(/No linked phones/);
+  await retry.cancel();
+  console.log("Revocation found a re-login even though the browser closed before inventory");
+  assert.equal((await list(second)).links.length, 2);
+  assert.equal(await linked(second).count(), 2);
+  // Simulate an unreadable pin after a successful proof, then a blocked
+  // database before proof. Neither should hide account controls or show trust.
+  const before = await approvals(second, true);
+  assert.equal(before.length, 4);
+  await second.route("**/api/v1/pair/devices", route => route.abort(), { times: 1 });
+  await second.reload();
+  await second.getByText(/Could not check devices/).waitFor();
+  assert.deepEqual(await approvals(second), before);
+  await second.evaluate(() => sessionStorage.setItem("failPins", "1"));
+  await second.addInitScript(() => {
+    if (!sessionStorage.getItem("failPins")) return;
+    sessionStorage.removeItem("failPins");
+    const get = IDBObjectStore.prototype.get;
+    IDBObjectStore.prototype.get = function (key) {
+      if (this.name === "devices" && key !== "42") throw new Error("Unreadable pin");
+      return get.call(this, key);
+    };
+  });
+  await second.reload();
+  const unavailable = second.getByText(/Browser links unavailable/);
+  await unavailable.waitFor();
+  assert.equal(await second.getByRole("button", { name: /Reset browser key/ }).count(), 0);
+  assert.equal(await linked(second).count(), 0);
+  assert.equal(await second.getByText("This browser", { exact: true }).count(), 0);
+  await second.evaluate(() => {
+    crypto.subtle.sign = async () => { throw new DOMException("Temporary", "OperationError"); };
+  });
+  await camera([], second);
+  await unavailable.waitFor();
+  assert.equal(await second.getByRole("button", { name: /Reset browser key/ }).count(), 0);
+  assert.deepEqual(await approvals(second), before);
+  await second.reload();
+  await linked(second).nth(1).waitFor();
+  assert.deepEqual(await approvals(second), before.filter(id => id !== "A".repeat(26)));
+  console.log("Cleanup preserved pending, concurrent and other-account approvals; failed and account-only refreshes deleted nothing");
+  await second.evaluate(() => {
+    indexedDB.open = () => { throw new DOMException("Blocked", "SecurityError"); };
+  });
+  await camera(await pi.invite(), second);
+  await second.getByText(/Scan ended or could not be verified/).waitFor();
+  await pi.wait(/Scan ended/);
+  await pi.cancel();
+  await unavailable.waitFor();
+  assert.equal(await second.getByRole("button", { name: /Reset browser key/ }).count(), 0);
+  assert.equal(await linked(second).count(), 0);
+  assert.equal((await list(second)).links.length, 2);
+  const removal = second.waitForRequest(request => request.url().endsWith("/pair/devices") && !!request.postDataJSON().remove);
+  await revoke(await second.getByText(/^Computer /).first().innerText());
+  assert.deepEqual(Object.keys((await removal).postDataJSON()).sort(), ["remove", "view"]);
+  await unavailable.waitFor();
+  assert.equal((await list(second)).links.length, 1);
+  console.log("Unreadable pins hid local trust and blocked storage still allowed account-only removal");
+  await fixture("restart");
+  await signIn(second);
+  await signIn(a);
+  assert.equal(await linked(second).count(), 1);
+  assert.equal(await linked(a).count(), 0);
+  assert.deepEqual(await approvals(a), []);
+  assert.equal((await approvals(second)).length, 2);
+  assert.equal((await list(second)).links.length, 1);
+  console.log("Pi and server restart preserved pins; forget removed one pair. Revocation blocked stale approval, signed out the phone and survived restart");
+
+  const oldPhone = await second.getByText("This browser", { exact: true }).locator("..").locator("p").first().innerText();
+  await second.evaluate(() => new Promise((resolve, reject) => {
+    const request = indexedDB.deleteDatabase("inky");
+    request.onsuccess = () => resolve();
+    request.onerror = () => reject(request.error);
+  }));
+  await second.reload();
+  await second.getByText(/device key changed/).waitFor();
+  assert.equal((await second.request.get(`${origin}/api/v1/auth/session`)).status(), 401);
+  await signIn(second);
+  assert.equal(await linked(second).count(), 0);
+  await second.getByText(oldPhone, { exact: true }).waitFor();
+  await revoke(oldPhone);
+  await second.waitForURL("**/login");
+  await signIn(second);
+  await pair(second, pi, 1);
+  assert.equal((await list(second)).links.length, 1);
+  const currentPhone = await second.getByText("This browser", { exact: true }).locator("..").locator("p").first().innerText();
+  await revoke(currentPhone);
+  await second.waitForURL("**/login");
+  assert.deepEqual(await approvals(second), []);
+  assert.equal((await second.request.get(`${origin}/api/v1/auth/session`)).status(), 401);
+  console.log("Clearing IndexedDB transferred no links; removing the remembered or current phone immediately signed out this browser");
+
+  await signIn(second);
+  // The first inventory retires the revoked key. Start with a valid new one.
+  await second.reload();
+  await second.getByText("Account devices").waitFor();
+  for (const missingPadding of [true, false]) {
+    await second.evaluate(async missingPadding => {
+      const open = indexedDB.open("inky");
+      const db = await new Promise(resolve => { open.onsuccess = () => resolve(open.result); });
+      const tx = db.transaction("devices", "readwrite");
+      const store = tx.objectStore("devices");
+      const device = store.get("42");
+      device.onsuccess = () => {
+        const { phone, key } = device.result;
+        const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        const alias = missingPadding ? phone.slice(0, -1) : phone.slice(0, -2) + alphabet[alphabet.indexOf(phone.at(-2)) + 1] + "=";
+        if (atob(alias) !== atob(phone)) throw new Error("Expected identical decoded bytes");
+        store.put({ phone: alias, key }, "42");
+      };
+      await new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onabort = () => reject(tx.error); });
+      db.close();
+    }, missingPadding);
+    await second.reload();
+    const reset = second.getByRole("button", { name: "Reset browser key and sign out" });
+    await reset.waitFor();
+    assert.equal(await linked(second).count(), 0);
+    assert.equal(await second.getByText("This browser", { exact: true }).count(), 0);
+    if (!missingPadding) {
+      const request = second.waitForRequest(r => r.url().endsWith("/pair/devices") && !!r.postDataJSON().remove);
+      await revoke(await second.getByText(/^Computer /).first().innerText());
+      assert.deepEqual(Object.keys((await request).postDataJSON()).sort(), ["remove", "view"]);
+    }
+    await reset.click();
+    await second.waitForURL("**/login?error=device");
+    await signIn(second);
+  }
+  console.log("Noncanonical browser keys allowed account-only removal and explicit reset");
 } finally {
   await browser?.close();
   await stop();

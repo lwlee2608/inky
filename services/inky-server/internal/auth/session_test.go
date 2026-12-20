@@ -6,6 +6,19 @@ import (
 	"time"
 )
 
+func TestKeyResetOnlyEndsOriginalSignIn(t *testing.T) {
+	now := time.Now()
+	s := New(GitHub{}, nil, func() time.Time { return now }, nil)
+	s.browsers["browser"] = &browser{key: "key", viewID: "view", githubID: 42,
+		expires: now.Add(SessionTTL), sessionWallEnd: now.UTC().Add(SessionTTL)}
+	if s.SignOut("browser", "key", "old") || s.SignOut("browser", "old", "view") || s.View("browser", "key", 42) != "view" {
+		t.Fatal("stale reset signed out a newer session")
+	}
+	if !s.SignOut("browser", "key", "view") || s.View("browser", "key", 42) != "" {
+		t.Fatal("reset left session active")
+	}
+}
+
 func TestScanSessionDeadlines(t *testing.T) {
 	now := time.Now()
 	for _, clock := range []string{"sleep", "rollback"} {

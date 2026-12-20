@@ -24,7 +24,7 @@
 - **Runtime** — One private TypeScript helper per OS user on macOS and Linux. Use the Go server and web origin, including the local proxy. Leave pi-extensions unchanged. `agent`
 
 ## Progress
-Active: 2 · 3/8 tasks
+Active: 2 · 5/8 tasks
 
 ### Slice 1 — Scan and verify the computer
 This preview cannot grant trust.
@@ -39,10 +39,12 @@ This preview cannot grant trust.
 ### Slice 2 — Link devices and remove lost ones
 
 **Blocked by:** 1
-- [ ] Require both approvals for the exact pair. Save trust and reconcile interrupted completion without duplicate or partial access (services/inky-pi, services/inky-web, services/inky-server).
-- [ ] List devices by account and distinguish this browser’s links. Revoke a device across the account from Inky or forget one phone on this computer in Pi (services/inky-web, services/inky-server, services/inky-pi).
+- [x] Require both approvals for the exact pair. Save trust and reconcile interrupted completion without duplicate or partial access (services/inky-pi, services/inky-web, services/inky-server).
+- [x] List devices by account and distinguish this browser’s links. Revoke a device across the account from Inky or forget one phone on this computer in Pi (services/inky-web, services/inky-server, services/inky-pi).
 
 **Verify:** In separate local checks, omit either approval or switch accounts before Pi confirms. Expect no link. Interrupt a valid approval and retry: at most one complete link. Pair two phones to two computers as A. B cannot list or remove A’s devices. Forget one pair in Pi, then revoke a phone from another browser. Verify the phone loses its sessions and links, other pairs survive and stale approvals fail.
+
+**Deferred (review 5):** If Pi stops after writing a new keychain entry but before saving its ID, the unused entry can remain. Track pending IDs for cleanup later. This grants no trust.
 
 ### Slice 3 — See the computer online whenever Pi runs
 

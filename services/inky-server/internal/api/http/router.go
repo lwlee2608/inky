@@ -41,6 +41,8 @@ func SetupRoute(engine *gin.Engine, srvs *Services) {
 		invites := handler.NewInvites(h, srvs.Now)
 		api.GET("/pair/computer", invites.Computer)
 		api.GET("/pair/phone", invites.Phone)
+		api.POST("/pair/devices", invites.Devices)
+		api.POST("/pair/confirm", invites.Confirm)
 	}
 	api.GET("/admin/users", h.Users)
 	group := api.Group("/auth")

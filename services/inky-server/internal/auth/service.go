@@ -25,6 +25,8 @@ type browser struct {
 	mu              sync.Mutex
 	state, verifier string
 	key             string
+	phone, marker   string
+	remembered      string // Revocation only; browser storage may have lost the key.
 	viewID          string // Non-secret marker to reset admin controls on session changes.
 	githubID        int64
 	expires         time.Time
@@ -37,6 +39,7 @@ type Service struct {
 	now      func() time.Time
 	adminIDs []int64
 
+	deviceMu  sync.Mutex // Serialize phone binding and revocation across sessions.
 	mu        sync.Mutex
 	browsers  map[string]*browser
 	nextSweep time.Time
@@ -92,7 +95,7 @@ func (s *Service) Begin(id, key string) (binding, redirect string) {
 
 var ErrSignedOut = errors.New("signed out")
 
-func (s *Service) Finish(ctx context.Context, id, state, code string) (string, error) {
+func (s *Service) Finish(ctx context.Context, id, state, code, origin, marker string) (string, error) {
 	b := s.lookup(id)
 	if b == nil {
 		return "", ErrSignedOut
@@ -121,6 +124,16 @@ func (s *Service) Finish(ctx context.Context, id, state, code string) (string, e
 	if err != nil {
 		return "", err
 	}
+	// Resolve the last verified association in the login transaction. A lost
+	// phone may close the app before it makes another inventory request.
+	var phone string
+	if marker != "" {
+		err = tx.QueryRowContext(ctx, `SELECT phone FROM phone_browsers JOIN devices ON public=phone
+			WHERE marker=? AND devices.origin=? AND devices.github_id=? AND NOT revoked`, marker, origin, user.ID).Scan(&phone)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return "", err
+		}
+	}
 	key := rand.Text()
 	// Only this browser's logout/replacement must serialize with commit.
 	b.mu.Lock()
@@ -132,7 +145,8 @@ func (s *Service) Finish(ctx context.Context, id, state, code string) (string, e
 		return "", err
 	}
 	b.state = ""
-	b.key, b.githubID = key, user.ID
+	b.key, b.githubID, b.phone = key, user.ID, ""
+	b.remembered, b.marker = phone, marker
 	b.viewID = rand.Text()
 	b.expires = s.now().Add(SessionTTL)
 	// UTC drops Go's monotonic reading, which can pause during system sleep.
@@ -243,12 +257,17 @@ func (s *Service) ListUsers(ctx context.Context, id, key string) ([]sqlc.User, s
 	return users, b.viewID, nil
 }
 
-func (s *Service) SignOut(id string) {
+func (s *Service) SignOut(id, key, view string) bool {
 	if b := s.lookup(id); b != nil {
 		b.mu.Lock()
 		defer b.mu.Unlock()
+		if view != "" && (view != b.viewID || !b.authenticated(key, s.now())) {
+			return false
+		}
 		b.state, b.verifier, b.key = "", "", ""
 		b.githubID = 0
 		b.expires = time.Time{}
+		return true
 	}
+	return view == ""
 }

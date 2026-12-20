@@ -23,12 +23,13 @@ type Device struct {
 }
 
 type Devices struct {
-	Devices     []Device `json:"devices"`
-	Links       []Link   `json:"links"`
-	Revoked     bool     `json:"revoked"`
-	SignedOut   bool     `json:"signedOut,omitempty"`
-	Account     string   `json:"account,omitempty"`
-	FirstInvite string   `json:"firstInvite,omitempty"`
+	Devices     []Device  `json:"devices"`
+	Links       []Link    `json:"links"`
+	Revoked     bool      `json:"revoked"`
+	SignedOut   bool      `json:"signedOut,omitempty"`
+	Pending     *[]string `json:"pending,omitempty"`
+	Account     string    `json:"account,omitempty"`
+	FirstInvite string    `json:"firstInvite,omitempty"`
 }
 
 type SignIn struct {

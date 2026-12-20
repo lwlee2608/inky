@@ -47,13 +47,18 @@ type Invites struct {
 	mu                sync.Mutex
 	pending           map[string]*invitation
 	checks            map[string]check
-	approving         map[string]string // invitation -> computer until commit or rollback
+	approving         map[string]approval // claimed invitations until commit or rollback
 }
 
 func NewInvites(h AuthHandler, now func() time.Time) *Invites {
 	return &Invites{AuthHandler: h, now: now, requests: rate.NewLimiter(8, 32),
 		computers: make(chan struct{}, 32), phones: make(chan struct{}, 32), pending: make(map[string]*invitation), checks: make(map[string]check),
-		approving: make(map[string]string)}
+		approving: make(map[string]approval)}
+}
+
+type approval struct {
+	computer string
+	account  int64
 }
 
 type check struct {
@@ -218,6 +223,12 @@ func (s *Invites) Phone(c *gin.Context) {
 	if err != nil || len(request.Phone) != 88 || len(request.Exchange) != 88 {
 		return
 	}
+	// Register before either device can save a local approval. An inventory
+	// refresh in another tab must preserve it even before the signature arrives.
+	s.mu.Lock()
+	s.approving[claim.ID] = approval{inv.public, user.GithubID}
+	s.mu.Unlock()
+	defer func() { s.mu.Lock(); delete(s.approving, claim.ID); s.mu.Unlock() }()
 	if wsjson.Write(start, inv.computer, gin.H{"account": login.AccountID(), "username": user.Username, "view": claim.View,
 		"phone": request.Phone, "exchange": request.Exchange, "enc": request.Enc, "ct": request.CT}) != nil {
 		return
@@ -248,12 +259,6 @@ func (s *Invites) Phone(c *gin.Context) {
 	if wsjson.Read(inv.ctx, conn, &phoneApproval) != nil || !valid() || !verifies(request.Phone, phoneApproval, fields...) {
 		return
 	}
-	// A restarted helper must not drop its pin until this handler has a
-	// terminal outcome. Register before Pi can receive the phone approval.
-	s.mu.Lock()
-	s.approving[claim.ID] = inv.public
-	s.mu.Unlock()
-	defer func() { s.mu.Lock(); delete(s.approving, claim.ID); s.mu.Unlock() }()
 	phone := conn.CloseRead(inv.ctx)
 	if wsjson.Write(phone, inv.computer, phoneApproval) != nil {
 		return

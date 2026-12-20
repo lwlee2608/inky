@@ -247,13 +247,33 @@ try {
     assert.equal(await linked(phone).count(), count);
     await computer.cancel();
   }
+  // Inspect only invitation IDs in the disposable profile. Seed legacy
+  // approvals in the same array format as pre-cleanup browser builds.
+  const approvals = (phone, seed = false) => phone.evaluate(async seed => {
+    const open = indexedDB.open("inky");
+    const db = await new Promise(resolve => { open.onsuccess = () => resolve(open.result); });
+    const tx = db.transaction("devices", "readwrite");
+    const store = tx.objectStore("devices");
+    const get = request => new Promise(resolve => { request.onsuccess = () => resolve(request.result); });
+    if (seed) {
+      const { phone } = await get(store.get("42"));
+      for (const [account, id] of [["42", "A".repeat(26)], ["99", "B".repeat(26)]]) {
+        store.put(["inky/link", location.origin, id, account, "view", "computer", phone, "proof"], id);
+      }
+    }
+    const ids = (await get(store.getAllKeys())).filter(key => key.length === 26);
+    db.close();
+    return ids;
+  }, seed);
   await compare(a, pi);
   pi.send("Enter");
   await pi.cancel();
   await a.getByText("No devices yet.").waitFor();
   await approve(a, pi);
+  assert.equal((await approvals(a)).length, 1);
   await pi.cancel();
   await a.getByText("No devices yet.").waitFor();
+  assert.deepEqual(await approvals(a), []);
   await approve(a, pi);
   assert((await a.context().request.post(`${origin}/api/v1/auth/logout`, { headers: { Origin: origin } })).ok());
   pi.send("Enter");
@@ -313,6 +333,7 @@ try {
       await a.getByRole("button", { name: "Reset browser key and sign out" }).click();
       await a.waitForURL("**/login?error=device");
       assert.equal((await a.request.get(`${origin}/api/v1/auth/session`)).status(), 401);
+      assert.deepEqual(await approvals(a), []);
       await signIn(a);
     }
     await a.getByText("No devices yet.").waitFor();
@@ -342,11 +363,29 @@ try {
   });
   // Hold the confirmation after both approvals. An early restart must not
   // mistake a missing receipt for a rejection and discard the local proof.
+  // A response whose snapshot predates the new approval cannot delete it.
+  const tab = await a.context().newPage();
+  const delayed = Promise.withResolvers();
+  await tab.route("**/api/v1/pair/devices", async route => {
+    const response = await route.fetch();
+    delayed.resolve(() => route.fulfill({ response }));
+  }, { times: 1 });
+  await tab.goto(`${origin}/app`);
+  const release = await delayed.promise;
   const held = Promise.withResolvers();
   await a.route("**/api/v1/pair/confirm", route => held.resolve(route), { times: 1 });
   await approve(a, pi);
   pi.send("Enter");
   const confirmation = await held.promise;
+  const pending = await approvals(a);
+  assert.equal(pending.length, 1);
+  await release();
+  await tab.getByText("No devices yet.").waitFor();
+  assert.deepEqual(await approvals(tab), pending);
+  await tab.reload();
+  await tab.getByText("No devices yet.").waitFor();
+  assert.deepEqual(await approvals(tab), pending);
+  await tab.close();
   const retry = pi.retry("early");
   await retry.command(" forget");
   await retry.wait(/Approval still pending/);
@@ -361,6 +400,9 @@ try {
   console.log("Early retry kept the pending approval and recovered the late commit");
   assert(await a.evaluate(() => window.interrupted));
   await pair(a, pi, 1);
+  const refreshed = await approvals(a);
+  assert.equal(refreshed.length, 1);
+  assert.notDeepEqual(refreshed, pending);
   await pair(a, laptop, 2);
   await pair(second, pi, 1);
   await pair(second, laptop, 2);
@@ -396,6 +438,7 @@ try {
   await linked(a).first().waitFor();
   assert.equal(await linked(a).count(), 1);
   assert.equal((await list(a)).links.length, 3);
+  assert.equal((await approvals(a)).length, 1);
   // Re-login after sign-out, but close before the first inventory request
   // can tell the server which phone is here. Revocation must still find it.
   await a.getByRole("button", { name: "Sign out" }).click();
@@ -426,6 +469,12 @@ try {
   assert.equal(await linked(second).count(), 2);
   // Simulate an unreadable pin after a successful proof, then a blocked
   // database before proof. Neither should hide account controls or show trust.
+  const before = await approvals(second, true);
+  assert.equal(before.length, 4);
+  await second.route("**/api/v1/pair/devices", route => route.abort(), { times: 1 });
+  await second.reload();
+  await second.getByText(/Could not check devices/).waitFor();
+  assert.deepEqual(await approvals(second), before);
   await second.evaluate(() => sessionStorage.setItem("failPins", "1"));
   await second.addInitScript(() => {
     if (!sessionStorage.getItem("failPins")) return;
@@ -448,8 +497,11 @@ try {
   await camera([], second);
   await unavailable.waitFor();
   assert.equal(await second.getByRole("button", { name: /Reset browser key/ }).count(), 0);
+  assert.deepEqual(await approvals(second), before);
   await second.reload();
   await linked(second).nth(1).waitFor();
+  assert.deepEqual(await approvals(second), before.filter(id => id !== "A".repeat(26)));
+  console.log("Cleanup preserved pending, concurrent and other-account approvals; failed and account-only refreshes deleted nothing");
   await second.evaluate(() => {
     indexedDB.open = () => { throw new DOMException("Blocked", "SecurityError"); };
   });
@@ -472,6 +524,8 @@ try {
   await signIn(a);
   assert.equal(await linked(second).count(), 1);
   assert.equal(await linked(a).count(), 0);
+  assert.deepEqual(await approvals(a), []);
+  assert.equal((await approvals(second)).length, 2);
   assert.equal((await list(second)).links.length, 1);
   console.log("Pi and server restart preserved pins; forget removed one pair. Revocation blocked stale approval, signed out the phone and survived restart");
 
@@ -495,6 +549,7 @@ try {
   const currentPhone = await second.getByText("This browser", { exact: true }).locator("..").locator("p").first().innerText();
   await revoke(currentPhone);
   await second.waitForURL("**/login");
+  assert.deepEqual(await approvals(second), []);
   assert.equal((await second.request.get(`${origin}/api/v1/auth/session`)).status(), 401);
   console.log("Clearing IndexedDB transferred no links; removing the remembered or current phone immediately signed out this browser");
 

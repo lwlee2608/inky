@@ -65,6 +65,18 @@ func (s *Invites) Devices(c *gin.Context) {
 		c.Status(http.StatusForbidden)
 		return
 	}
+	// Snapshot pending IDs before SQLite: a racing commit must appear in at
+	// least one of the two sets. Only a verified browser gets cleanup data.
+	pending := []string{}
+	if request.Phone != "" {
+		s.mu.Lock()
+		for invitation, attempt := range s.approving {
+			if attempt.account == login.Account {
+				pending = append(pending, invitation)
+			}
+		}
+		s.mu.Unlock()
+	}
 	result, err := s.Auth.Devices(ctx, login, request.Phone, request.Remove)
 	if err == auth.ErrPhoneChanged {
 		c.Status(http.StatusConflict)
@@ -77,6 +89,9 @@ func (s *Invites) Devices(c *gin.Context) {
 	if err != nil {
 		sessionError(c, err)
 		return
+	}
+	if request.Phone != "" && !result.SignedOut {
+		result.Pending = &pending
 	}
 	c.JSON(http.StatusOK, result)
 }
@@ -93,7 +108,7 @@ func (s *Invites) manage(conn *websocket.Conn, computer string) {
 	// Check before the database snapshot: once this approval leaves the map,
 	// its receipt (if any) must already be visible to the next SQLite reader.
 	s.mu.Lock()
-	pending := s.approving[request.Latest] == computer
+	pending := s.approving[request.Latest].computer == computer
 	s.mu.Unlock()
 	if pending {
 		wsjson.Write(ctx, conn, gin.H{"pending": true})

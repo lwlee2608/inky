@@ -5,12 +5,12 @@ import { Button } from "@/components/ui/button";
 
 export default function LandingPage() {
   return (
-    <main className="max-w-xl space-y-6">
-      <p className="flex items-center gap-2 font-semibold">
-        <Image src="/inky.svg" alt="" width={24} height={24} /> Inky
+    <main className="max-w-[790px] space-y-6 pt-[clamp(32px,7vh,80px)] text-center max-md:pb-9">
+      <p className="flex items-center justify-center gap-[9px] font-display text-[30px] font-semibold tracking-[-0.035em]">
+        <Image src="/inky.svg" alt="" width={36} height={36} /> Inky
       </p>
-      <h1 className="text-4xl text-balance sm:text-5xl">Your Pi sessions, on your phone</h1>
-      <p className="leading-relaxed text-muted-foreground sm:text-lg">
+      <h1 className="mx-auto mb-[22px] max-w-[18ch] text-[clamp(38px,6vw,72px)] leading-[1.02] text-balance">Your Pi sessions, on your phone</h1>
+      <p className="mx-auto mb-7 max-w-[51ch] leading-[1.65] text-muted-foreground md:text-[17px]">
         Inky lets you pick up a live Pi session when you leave your desk.
         Follow replies, check tool activity, and answer questions from your
         phone. Pi stays on your computer.
@@ -18,6 +18,7 @@ export default function LandingPage() {
       <Button size="lg" asChild>
         <Link href="/app">Open the app <ArrowRight aria-hidden /></Link>
       </Button>
+      <div className="skyline mt-6 h-[clamp(128px,19vw,190px)]" aria-hidden />
     </main>
   );
 }

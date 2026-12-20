@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import "@fontsource-variable/inter";
+import "@fontsource-variable/pixelify-sans";
 import "./globals.css";
 
 const title = "Inky: your Pi sessions on your phone";

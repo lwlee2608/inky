@@ -34,14 +34,14 @@ export default function Users() {
 
   return (
     <>
-      <dl className="grid grid-cols-3 divide-x rounded-xl border bg-card py-6">
+      <dl className="arcade-panel grid grid-cols-3 divide-x py-6">
         {metrics.map(([label, count, hint]) => (
-          <div key={label} className="px-2 text-center even:[&>dd:first-of-type]:text-primary sm:px-6 sm:text-left">
-            <dt className="text-xs font-medium sm:text-sm">{label}</dt>
-            <dd className="my-1 text-[clamp(34px,4vw,48px)] leading-tight font-medium tracking-[-0.045em] tabular-nums">
+          <div key={label} className="activity-metric px-2 text-center sm:px-6 sm:text-left">
+            <dt className="text-[11px] font-semibold md:text-sm">{label}</dt>
+            <dd className="my-1 font-display text-[34px] leading-[1.05] font-semibold tracking-[-0.035em] md:text-5xl">
               {count}
             </dd>
-            <dd className="text-xs text-muted-foreground">{hint}</dd>
+            <dd className="text-[11px] text-muted-foreground md:text-xs">{hint}</dd>
           </div>
         ))}
       </dl>
@@ -84,7 +84,7 @@ function Directory({ users }: { users: User[] }) {
   return (
     <section className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
-        <h2 className="mr-auto w-full text-[22px] font-semibold tracking-[-0.035em] sm:w-auto">Registered users</h2>
+        <h2 className="mr-auto w-full text-[26px] sm:w-auto">Registered users</h2>
         <label className="relative min-w-0 flex-1 sm:max-w-64">
           <Search className="absolute top-3 left-3 size-4 text-muted-foreground" aria-hidden />
           <input type="search" aria-label="Search GitHub users" placeholder="Search users" value={query}
@@ -99,7 +99,7 @@ function Directory({ users }: { users: User[] }) {
           <option value="never">Never visited</option>
         </select>
       </div>
-      <div className="overflow-hidden rounded-xl border bg-card">
+      <div className="arcade-panel overflow-hidden">
         <div className="flex items-center gap-2 border-b px-4 text-sm md:hidden">
           <label htmlFor="sort" className="text-muted-foreground">Sort by</label>
           <select id="sort" className="h-11 min-w-0 flex-1" value={sort}
@@ -109,8 +109,8 @@ function Directory({ users }: { users: User[] }) {
           <Button size="icon-lg" variant="ghost" aria-label={desc ? "Sort ascending" : "Sort descending"}
             onClick={() => changeSort(sort)}>{desc ? <ArrowDown /> : <ArrowUp />}</Button>
         </div>
-        <Table aria-label="Registered users" className="tabular-nums max-md:block md:text-[15px] [&_th]:px-4 [&_td]:px-4">
-          <TableHeader className="max-md:sr-only">
+        <Table aria-label="Registered users" className="tabular-nums max-md:block [&_th]:px-4 [&_td]:px-4">
+          <TableHeader className="bg-muted max-md:sr-only">
             <TableRow>
               {columns.map(([key, label]) => {
                 const Icon = sort !== key ? ArrowUpDown : desc ? ArrowDown : ArrowUp;
@@ -126,12 +126,12 @@ function Directory({ users }: { users: User[] }) {
               })}
             </TableRow>
           </TableHeader>
-          <TableBody className="max-md:block max-md:[&_td]:flex max-md:[&_td]:justify-between max-md:[&_td]:text-xs max-md:[&_td]:before:text-muted-foreground max-md:[&_td]:before:content-[attr(data-label)]">
+          <TableBody className="max-md:block max-md:[&_td]:flex max-md:[&_td]:justify-between max-md:[&_td:not(:last-child)]:text-xs max-md:[&_td]:before:text-muted-foreground max-md:[&_td]:before:content-[attr(data-label)]">
             {rows.map((user, index) => (
               <TableRow key={index} className="max-md:grid max-md:gap-y-1 max-md:py-4.5 max-md:[&_td]:py-0">
-                <TableHead scope="row" className="h-15 font-semibold max-md:h-auto max-md:pb-2 max-md:whitespace-normal">
+                <TableHead scope="row" className="h-[54px] font-semibold max-md:h-auto max-md:pb-2 max-md:whitespace-normal">
                   <span data-initials={user.username.slice(0, 2).toUpperCase()} aria-hidden
-                    className="mr-3 inline-grid size-7 place-items-center rounded-full bg-muted text-xs text-primary before:content-[attr(data-initials)]" />
+                    className="mr-3 inline-grid size-7 place-items-center rounded-[2px] bg-muted font-display text-[15px] text-primary before:content-[attr(data-initials)]" />
                   @{user.username}
                 </TableHead>
                 <TableCell data-label="Signup (UTC)" className="text-muted-foreground">
@@ -142,7 +142,7 @@ function Directory({ users }: { users: User[] }) {
                     <time dateTime={user.lastVisit}>{user.lastVisit.slice(0, 19).replace("T", " ")}</time>
                   ) : "Never"}
                 </TableCell>
-                <TableCell data-label="Active days">{user.activeDays}</TableCell>
+                <TableCell data-label="Active days" className="font-display text-[15px] font-semibold before:font-sans before:text-xs before:font-normal md:text-xl">{user.activeDays}</TableCell>
               </TableRow>
             ))}
           </TableBody>

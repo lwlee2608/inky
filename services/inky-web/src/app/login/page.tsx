@@ -1,5 +1,4 @@
 import { LogIn } from "lucide-react";
-import Image from "next/image";
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { Button } from "@/components/ui/button";
@@ -13,12 +12,12 @@ export const metadata: Metadata = {
 
 export default function LoginPage() {
   return (
-    <main>
-      <Card>
-        <CardHeader>
-          <Image src="/inky.svg" alt="" width={32} height={32} className="mb-2" />
+    <main className="account-page">
+      <Card className="border-2 pt-0 pb-8 text-center shadow-[5px_5px_0_var(--muted)]">
+        <CardHeader className="flex flex-col items-center gap-2.5 px-0">
+          <div className="skyline mb-3 h-[95px] w-full md:h-[125px]" aria-hidden />
           <h1>Sign in to Inky</h1>
-          <CardDescription>Use your GitHub account. Inky requests no repository access.</CardDescription>
+          <CardDescription className="max-w-[32ch] px-2.5 leading-[1.6]">Use your GitHub account. Inky requests no repository access.</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
           <Suspense>

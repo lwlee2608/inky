@@ -3,9 +3,10 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
-  --font-sans: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
-  --radius-md: 10px;
-  --radius-xl: 18px;
+  --font-sans: "Inter Variable", sans-serif;
+  --font-display: "Pixelify Sans Variable", monospace;
+  --radius-md: 3px;
+  --radius-xl: 3px;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -28,14 +29,14 @@
 
 :root {
   color-scheme: dark;
-  --background: #121212;
+  --background: #080808;
   --foreground: #fafafa;
-  --card: #202020;
+  --card: #151515;
   --primary: #55e6f2;
-  --muted: #303030;
+  --muted: #252525;
   --muted-foreground: #bcbcbc;
   --destructive: #ff9595;
-  --border: #373737;
+  --border: #383838;
 }
 
 @layer base {
@@ -51,11 +52,66 @@
     @apply mx-auto w-full max-w-md px-5 py-16 wrap-anywhere sm:py-28;
   }
 
-  h1 {
-    @apply text-2xl font-semibold tracking-tight;
+  h1, h2 {
+    @apply font-display font-semibold tracking-[-0.035em];
   }
 
   button:enabled {
     cursor: pointer;
+  }
+}
+
+@utility arcade-panel {
+  @apply rounded-xl border-2 bg-card;
+  box-shadow: 5px 5px 0 var(--muted);
+}
+
+@layer components {
+  .skyline {
+    background: url("/rooftops.svg") center bottom / cover no-repeat;
+  }
+
+  .account-page {
+    @apply grid min-h-[94svh] max-w-[478px] content-center py-[42px];
+  }
+
+  .account-page h1 {
+    @apply text-[30px] leading-[1.1] md:text-[34px];
+  }
+
+  [data-slot="button"][data-size="lg"][data-variant="default"] {
+    box-shadow: 0 4px 0 color-mix(in srgb, var(--primary) 50%, black);
+  }
+
+  .activity-metric {
+    position: relative;
+  }
+
+  .activity-metric:nth-child(2) dd:first-of-type {
+    color: var(--primary);
+  }
+
+  @media (min-width: 851px) {
+    .activity-metric::after {
+      content: "";
+      position: absolute;
+      right: 10%;
+      top: calc(50% - 25px);
+      width: 50px;
+      height: 50px;
+      background: url("/inky.svg") center / contain no-repeat;
+    }
+
+    .activity-metric:not(:nth-child(2))::after {
+      filter: grayscale(1);
+      opacity: 0.35;
+    }
+  }
+
+  .activity-title::after {
+    content: "";
+    flex: 1;
+    height: 4px;
+    background: repeating-linear-gradient(to right, var(--border) 0 4px, transparent 4px 16px);
   }
 }

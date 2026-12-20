@@ -33,7 +33,7 @@ export default function Account() {
       {user ? (
         <>
           <div className="space-y-1">
-            <p>Signed in as <strong>@{user.username}</strong></p>
+            <p>Signed in as <strong className="text-primary">@{user.username}</strong></p>
             <p className="text-sm text-muted-foreground">
               Joined <time dateTime={user.createdAt}>{user.createdAt.slice(0, 10)}</time> (UTC)
             </p>

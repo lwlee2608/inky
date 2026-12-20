@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join } from "node:path";
+import type { MessageBus } from "@homebridge/dbus-native";
 
 type Pin = { phone: string; invitation: string; account: string };
 type Profile = { computer: string; entry?: string; local?: JsonWebKey; account?: string; pins: Pin[] };
@@ -9,18 +10,44 @@ const algorithm = { name: "ECDSA", namedCurve: "P-256" };
 const signing = { name: "ECDSA", hash: "SHA-256" };
 const encode = (data: ArrayBuffer) => Buffer.from(data).toString("base64");
 
+// Ask the session bus about both running and startable providers. Never
+// interpret an access error, failed handshake or timeout as an absent store.
+export async function hasSecretService(bus: MessageBus) {
+  const daemon = "org.freedesktop.DBus";
+  const names = (member: string) => new Promise<boolean>((resolve, reject) => {
+    bus.invoke({ destination: daemon, path: "/org/freedesktop/DBus", interface: daemon, member }, (error, list) => {
+      if (error || !Array.isArray(list)) reject(error ?? new Error("Invalid bus response"));
+      else resolve(list.includes("org.freedesktop.secrets"));
+    });
+  });
+  const failure = new Promise<never>((_, reject) => {
+    bus.connection.on("error", reject);
+    bus.connection.stream.on("close", () => reject(new Error("D-Bus closed")));
+    bus.connection.stream.setTimeout(3000, () => reject(new Error("D-Bus timeout")));
+  });
+  try {
+    return await Promise.race([failure, names("ListActivatableNames")]) || await Promise.race([failure, names("ListNames")]);
+  } finally { bus.connection.stream.destroy(); }
+}
+
 async function keyring(id: string) {
   // An isolated HOME (including the fixture) must not touch the login keychain.
   if (process.env.HOME !== userInfo().homedir) return null;
-  if (process.platform === "linux" && !process.env.DBUS_SESSION_BUS_ADDRESS &&
-      !existsSync(`/run/user/${process.getuid?.()}/bus`)) return null;
-  const { Entry } = await import("@napi-rs/keyring");
-  try {
-    return new Entry("inky.device", id, { linux: { store: "secret-service" } });
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "NoDefaultStore") return null;
-    throw error;
+  if (process.platform === "linux") {
+    const socket = `/run/user/${process.getuid?.()}/bus`;
+    if (!process.env.DBUS_SESSION_BUS_ADDRESS && !lstatSync(socket, { throwIfNoEntry: false })) return null;
+    const address = process.env.DBUS_SESSION_BUS_ADDRESS || `unix:path=${socket}`;
+    const match = /^unix:(path|abstract)=([^;,]+)(?:,guid=[a-f0-9]+)?$/i.exec(address);
+    if (!match) throw new Error("Unsupported session bus");
+    const path = (match[1] === "abstract" ? "\0" : "") + decodeURIComponent(match[2]);
+    if (!path.startsWith("/") && !path.startsWith("\0")) throw new Error("Invalid session bus socket");
+    const { sessionBus } = await import("@homebridge/dbus-native") as unknown as {
+      sessionBus(options: { socket: string; authMethods: string[] }): MessageBus;
+    };
+    if (!await hasSecretService(sessionBus({ socket: path, authMethods: ["EXTERNAL"] }))) return null;
   }
+  const { Entry } = await import("@napi-rs/keyring");
+  return new Entry("inky.device", id, { linux: { store: "secret-service" } });
 }
 
 type OpenStore = (id: string) => Promise<{ getPassword(): string | null; setPassword(value: string): void } | null>;

@@ -81,9 +81,18 @@ func (s *Invites) manage(conn *websocket.Conn, computer string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	nonce := rand.Text()
-	var request struct{ Signature, Forget string }
+	var request struct{ Signature, Forget, Latest string }
 	if wsjson.Write(ctx, conn, nonce) != nil || wsjson.Read(ctx, conn, &request) != nil ||
-		!verifies(computer, request.Signature, "inky/manage", s.WebOrigin, nonce, request.Forget) {
+		!verifies(computer, request.Signature, "inky/manage", s.WebOrigin, nonce, request.Forget, request.Latest) {
+		return
+	}
+	// Check before the database snapshot: once this approval leaves the map,
+	// its receipt (if any) must already be visible to the next SQLite reader.
+	s.mu.Lock()
+	pending := s.approving[request.Latest] == computer
+	s.mu.Unlock()
+	if pending {
+		wsjson.Write(ctx, conn, gin.H{"pending": true})
 		return
 	}
 	result, err := s.Auth.Computer(ctx, s.WebOrigin, computer, request.Forget)

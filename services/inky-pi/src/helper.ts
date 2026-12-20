@@ -47,11 +47,17 @@ async function manage(forget = "") {
   await once(ws, "open");
   ws.send(JSON.stringify({ computer: state.computer, manage: true }));
   const nonce = await read(ws);
-  const signature = await sign(["inky/manage", origin, nonce, forget]);
-  ws.send(JSON.stringify({ signature, forget }));
+  // This profile has a single writer. Only its last approval can still commit.
+  const latest = state.pins.at(-1)?.invitation ?? "";
+  const signature = await sign(["inky/manage", origin, nonce, forget, latest]);
+  ws.send(JSON.stringify({ signature, forget, latest }));
   const result = await read(ws);
   ws.removeAllListeners("close");
   ws.close();
+  if (result.pending) {
+    process.send!({ result: "Approval still pending. Check your phone and run /inky again." });
+    process.exit();
+  }
   recoverAccount(state, result);
   if (result.revoked) {
     // The old credential can never return. Even a new key must pair afresh.

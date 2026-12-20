@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { copyFileSync, mkdirSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -29,6 +29,16 @@ export function terminal(origin, name = "first") {
     wait,
     send,
     restart() { tmux("kill-session", "-t", name); start(); },
+    // Simulate a restart with the pre-receipt profile while the old socket
+    // is still live on the server. Only copy disposable fixture data.
+    retry(name) {
+      const target = resolve(root, name, ".inky");
+      mkdirSync(target, { recursive: true, mode: 0o700 });
+      for (const file of readdirSync(resolve(home, ".inky"))) {
+        if (file.endsWith(".json")) copyFileSync(resolve(home, ".inky", file), resolve(target, file));
+      }
+      return terminal(origin, name);
+    },
     async command(args = "") {
       send("-l", `/inky${args}`);
       await sleep(150);

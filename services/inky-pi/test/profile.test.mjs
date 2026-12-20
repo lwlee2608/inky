@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { EventEmitter } from "node:events";
+import { Socket } from "node:net";
 import { join } from "node:path";
 import test from "node:test";
-import { approved, profile, recoverAccount } from "../src/profile.ts";
+import { approved, hasSecretService, profile, recoverAccount } from "../src/profile.ts";
 
 const origin = "https://inky.test";
 function fixture(t) {
@@ -10,6 +12,29 @@ function fixture(t) {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
+
+test("a live session bus without Secret Service permits fallback, but access errors do not", async t => {
+  const dir = fixture(t);
+  const probe = (running, startable, error) => hasSecretService({
+    connection: Object.assign(new EventEmitter(), { stream: new Socket() }),
+    invoke({ member }, reply) {
+      assert(["ListNames", "ListActivatableNames"].includes(member));
+      const available = member === "ListNames" ? running : startable;
+      reply(error, available ? ["org.freedesktop.secrets"] : ["org.freedesktop.DBus"]);
+    },
+  });
+  const open = (running, startable, error) => async () => {
+    if (!await probe(running, startable, error)) return null;
+    throw Object.assign(new Error("locked"), { code: "NoStorageAccess" });
+  };
+  await assert.rejects(profile(dir, origin, undefined, open(false, false, new Error("denied"))), /denied/);
+  await assert.rejects(profile(dir, origin, undefined, open(true, false)), /locked/);
+  await assert.rejects(profile(dir, origin, undefined, open(false, true)), /locked/);
+  assert.deepEqual(readdirSync(dir), []);
+  const { state } = await profile(dir, origin, undefined, open(false, false));
+  assert.ok(state.local);
+  assert.equal(statSync(join(dir, readdirSync(dir)[0])).mode & 0o777, 0o600);
+});
 
 test("store errors never create a plaintext profile", async t => {
   const dir = fixture(t);

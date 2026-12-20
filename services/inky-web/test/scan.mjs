@@ -294,7 +294,25 @@ try {
       }
     };
   });
-  await pair(a, pi, 1);
+  // Hold the confirmation after both approvals. An early restart must not
+  // mistake a missing receipt for a rejection and discard the local proof.
+  const held = Promise.withResolvers();
+  await a.route("**/api/v1/pair/confirm", route => held.resolve(route), { times: 1 });
+  await approve(a, pi);
+  pi.send("Enter");
+  const confirmation = await held.promise;
+  const retry = pi.retry("early");
+  await retry.command(" forget");
+  await retry.wait(/Approval still pending/);
+  await confirmation.continue();
+  await pi.wait(/Phone linked/);
+  await linked(a).first().waitFor();
+  await pi.cancel();
+  await retry.cancel();
+  await retry.command(" forget");
+  await retry.wait(/Forget a phone/);
+  await retry.cancel();
+  console.log("Early retry kept the pending approval and recovered the late commit");
   assert(await a.evaluate(() => window.interrupted));
   await pair(a, pi, 1);
   await pair(a, laptop, 2);
@@ -354,6 +372,9 @@ try {
   await pi.cancel();
   assert.equal((await a.context().request.get(`${origin}/api/v1/auth/session`)).status(), 401);
   await a.unroute("**/api/v1/pair/devices");
+  await retry.command(" forget");
+  await retry.wait(/No linked phones/);
+  await retry.cancel();
   console.log("Revocation found a re-login even though the browser closed before inventory");
   assert.equal((await list(second)).links.length, 2);
   assert.equal(await linked(second).count(), 2);

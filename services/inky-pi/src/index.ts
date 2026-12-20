@@ -231,7 +231,7 @@ export function registerInky(pi: ExtensionAPI, helper: URL, connect = attach) {
         const options = supportsAdmission ? phones.map(p => `Approve Phone ${p.phone.slice(2, 10)} for 12 hours`) : [];
         const choices = [shared?.approval ? "Read-only (withdraw control)" : "Read-only", ...options];
         const available = phones;
-        const choice = await ctx.ui.select("Share recent chat with all linked phones", choices);
+        const choice = await ctx.ui.select("Share recent chat, live questions and previews with all linked phones", choices);
         if (!choice || attempt !== epoch) return;
         const phone = available[options.indexOf(choice)];
         if (phone && !await ctx.ui.confirm(`Approve Phone ${phone.phone.slice(2, 10)} for 12 hours?`,

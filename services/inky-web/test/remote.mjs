@@ -685,7 +685,8 @@ async function withQuestions(browser, name) {
   await pair(phone, desk, 1);
   await desk.type(`/name ${name}`);
   await desk.type("/inky share");
-  await desk.wait(/Share recent chat/);
+  const selector = await desk.wait(/Share recent chat/);
+  assert.match(selector, /live questions and previews with all linked phones/);
   desk.send("Down", "Enter");
   await desk.wait(/run commands and change files/);
   desk.send("Enter");

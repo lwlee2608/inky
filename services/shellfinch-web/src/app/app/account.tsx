@@ -39,7 +39,7 @@ export default function Account() {
             </p>
           </div>
           {user.admin && (
-            <Button className="w-full" asChild>
+            <Button size="lg" className="w-full" asChild>
               <a href="/admin"><Users aria-hidden /> Admin console</a>
             </Button>
           )}
@@ -48,7 +48,7 @@ export default function Account() {
         loadError && <ErrorAlert message={loadError} retry="/app" />
       )}
       {error && <ErrorAlert message={error} />}
-      <Button variant="outline" className="w-full" disabled={signingOut} onClick={signOut}>
+      <Button variant="outline" size="lg" className="w-full" disabled={signingOut} onClick={signOut}>
         <LogOut aria-hidden /> {signingOut ? "Signing out…" : "Sign out"}
       </Button>
     </>

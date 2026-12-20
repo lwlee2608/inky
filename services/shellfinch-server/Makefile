@@ -7,7 +7,7 @@ COMMIT_SHA      ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo dev)
 LDFLAGS         := -ldflags "-X main.AppVersion=$(VERSION)-$(COMMIT_SHA)"
 IMAGE           ?= $(APP)-server
 
-.PHONY: all help build clean run test dep generate docker
+.PHONY: all help build clean run test test-browser dep generate docker
 
 all: clean build
 
@@ -22,6 +22,7 @@ help:
 	@echo "  build       Build the application binary into bin/"
 	@echo "  run         Run the application from source"
 	@echo "  test        Run unit tests"
+	@echo "  test-browser  Run local sign-in and console checks with Chrome and installed web dependencies"
 	@echo "  generate    Regenerate sqlc code from SQL queries"
 	@echo "  docker      Build Docker image tagged with version and latest"
 
@@ -31,11 +32,13 @@ clean:
 	$(GO) clean -testcache
 	$(RM) -rf bin/*
 build:
-	$(GO) build -o bin/$(APP) $(LDFLAGS) cmd/$(APP)/*.go
+	$(GO) build -o bin/$(APP) $(LDFLAGS) ./cmd/$(APP)
 run:
-	$(GO) run $(LDFLAGS) cmd/$(APP)/*.go
+	$(GO) run $(LDFLAGS) ./cmd/$(APP)
 test:
 	$(GO) test ./...
+test-browser:
+	$(GO) test -tags browser -run '^TestSignInBrowser$$' -count=1 -timeout 90s -v ./internal/api/http
 generate:
 	sqlc generate
 docker:

@@ -7,6 +7,7 @@ require (
 	github.com/joho/godotenv v1.5.1
 	github.com/lwlee2608/adder v0.5.1
 	github.com/pressly/goose/v3 v3.27.1
+	golang.org/x/oauth2 v0.36.0
 	modernc.org/sqlite v1.49.1
 )
 

@@ -5,12 +5,15 @@
 package sqlc
 
 import (
+	"database/sql"
 	"time"
 )
 
 type User struct {
-	GithubID  int64     `json:"github_id"`
-	Username  string    `json:"username"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	GithubID    int64         `json:"github_id"`
+	Username    string        `json:"username"`
+	CreatedAt   time.Time     `json:"created_at"`
+	UpdatedAt   time.Time     `json:"updated_at"`
+	LastVisitMs sql.NullInt64 `json:"last_visit_ms"`
+	ActiveDays  int64         `json:"active_days"`
 }

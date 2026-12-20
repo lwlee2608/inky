@@ -11,7 +11,7 @@ import (
 func RequestLogger() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		start := time.Now()
-		path := c.Request.URL.Path
+		path := c.FullPath()
 
 		slog.Debug("Incoming request",
 			"method", c.Request.Method,

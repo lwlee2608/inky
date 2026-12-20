@@ -10,6 +10,9 @@ import (
 
 type Querier interface {
 	GetUser(ctx context.Context, githubID int64) (User, error)
+	ListUsers(ctx context.Context) ([]User, error)
+	// Unix milliseconds divided by the length of a UTC day give its day number.
+	RecordVisit(ctx context.Context, arg RecordVisitParams) (User, error)
 	UpsertUser(ctx context.Context, arg UpsertUserParams) (User, error)
 }
 

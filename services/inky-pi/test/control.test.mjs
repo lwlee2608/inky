@@ -7,9 +7,9 @@ import { commandLifetime, controlLifetime, control } from "../src/control.ts";
 // Inky's live connection check. Only a ticket can enter either pause.
 function fixture(defer = false) {
   const events = {}, receipts = [], tickets = [], checks = [];
-  let run, release;
+  let run, release, preparing = false;
   const ctx = {
-    get signal() { return run?.signal; }, isIdle: () => !run,
+    get signal() { return run?.signal; }, isIdle: () => !run && !preparing,
     hasPendingMessages: () => !!ctx.pending,
     ui: {
       getEditorText: () => ctx.draft ?? "", notify() {},
@@ -26,22 +26,29 @@ function fixture(defer = false) {
     },
   };
   const emit = (name, event = {}) => events[name]?.(event, ctx);
-  const start = () => { run = new AbortController(); emit("agent_start"); };
+  const start = () => { preparing = false; run = new AbortController(); emit("agent_start"); };
   const settle = () => { emit("agent_end"); run = undefined; emit("agent_settled"); };
-  const accept = text => emit("input", { text, source: "extension" });
-  const user = async text => {
-    const message = { role: "user", content: [{ type: "text", text }] };
+  const deliver = async message => {
     emit("message_start", { message });
     const final = await emit("message_end", { message });
-    return final?.message.content ?? text;
+    return final?.message.content ?? message.content;
   };
+  const user = text => deliver({ role: "user", content: text });
   const pi = {
     on(name, fn) { events[name] = fn; },
-    sendUserMessage(value) {
+    sendMessage(value, options) {
+      assert.deepEqual(options, { triggerTurn: true });
       tickets.push(value);
-      if (defer) return;
-      assert.deepEqual(accept(value), { action: "continue" });
-      release = AsyncLocalStorage.bind(() => { start(); return user(value); });
+      const message = { role: "custom", ...value };
+      preparing = !defer;
+      const resume = () => {
+        run = new AbortController();
+        emit("before_agent_start", { messageType: "custom", message });
+        preparing = false;
+        emit("agent_start");
+        return deliver(message);
+      };
+      release = defer ? resume : AsyncLocalStorage.bind(resume);
     },
   };
   const send = ({ receipt, check }) => {
@@ -58,7 +65,7 @@ function fixture(defer = false) {
     return id;
   };
   return { execute, start, settle, emit, user, tickets, receipts, checks, remote, grant, ctx,
-    release: () => release(), deferred: () => accept(tickets[0]),
+    release: () => release(),
     reload(reinstall = true) {
       remote.bind();
       for (const key of Object.keys(events)) delete events[key];
@@ -69,7 +76,10 @@ function fixture(defer = false) {
 test("only the matching live confirmation releases text once", async () => {
   const f = fixture();
   const id = await f.execute();
-  assert.match(f.tickets[0], /^\[inky-prompt:[\w-]{36}\]$/);
+  assert.equal(f.ctx.isIdle(), false);
+  assert.equal(f.tickets[0].customType, "inky-prompt");
+  assert.equal(f.tickets[0].content, "[Remote prompt]");
+  assert.match(f.tickets[0].details, /^[\w-]{36}$/);
   const delivery = f.release();
   assert.deepEqual(f.checks, [id]);
   f.remote.reply("other", "grant", true);
@@ -127,13 +137,13 @@ test("refuse stale, malformed, busy, queued, blocked and draft inputs before sub
 test("deferred input outside the submission and reload without Inky can only resume opaque tickets", async () => {
   const deferred = fixture(true);
   await deferred.execute();
-  assert.equal(deferred.deferred().action, "handled");
-  assert.equal(deferred.deferred().action, "handled");
-  assert.equal(deferred.receipts.length, 1);
+  assert.equal(await deferred.release(), "[Remote prompt cancelled]");
+  assert(deferred.ctx.signal.aborted);
+  assert.equal(deferred.receipts[0].status, "rejected");
   const f = fixture();
   await f.execute();
   f.reload(false);
-  assert.match(await f.release(), /^\[inky-prompt:[\w-]{36}\]$/);
+  assert.equal(await f.release(), "[Remote prompt]");
   assert(!f.receipts.some(r => r.status === "started"));
 });
 
@@ -172,6 +182,7 @@ for (const stage of ["before startup", "during final delivery"]) {
       assert.equal(f.ctx.ui.getEditorText(), [queued && "queued", draft && "desk draft"].filter(Boolean).join("\n\n"));
       assert.equal(f.receipts.length, 1);
       assert.notEqual(f.receipts[0].status, "started", reason);
+      if (queued || draft || reason === "desk" || reason === "keys") assert.equal(f.receipts[0].status, "rejected");
       f.settle();
       f.start();
       assert.equal(await f.user("desk"), "desk");

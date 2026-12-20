@@ -260,7 +260,7 @@ async function prompt(browser) {
   await submit("First phone prompt");
   await a.getByText("Prompt started.").waitFor();
   for (const phone of [a, b]) {
-    await phone.getByText("Done", { exact: true }).waitFor();
+    await phone.getByText("Received exact phone text", { exact: true }).waitFor();
     assert.equal(await phone.getByText("First phone prompt", { exact: true }).count(), 1);
     assert.equal(await phone.getByText("Not with a draft").count(), 0);
   }
@@ -400,6 +400,46 @@ async function prompt(browser) {
   await chat.getByText("Desk during confirmation", { exact: true }).waitFor();
   assert.equal(await chat.getByText("No phone run during desk input").count(), 0);
   console.log("prompt: desk input during held confirmation won before async hooks; rejection restored only untouched phone drafts");
+  await desk.type("/fixture-race");
+  await desk.wait(/Startup race ready/);
+  await submit("Reject before confirmation");
+  assert(!(await desk.wait(/Holding Inky startup/)).includes("Unexpected phone input hook"));
+  await desk.type("Keep desk submission");
+  await desk.wait(/Desk has queue mode/);
+  await desk.wait(/Steering: Keep desk submission/);
+  const restored = await desk.wait(/Settled 11 · Model requests 5/);
+  assert(restored.includes("Keep desk submission") && !restored.includes("Steering: Keep desk submission"));
+  await a.getByText(/Prompt rejected/).waitFor();
+  assert.equal(await editor(a).inputValue(), "Reject before confirmation");
+  assert.equal(await chat.getByText(/Reject before confirmation|Remote prompt/).count(), 0);
+  desk.send("Enter");
+  await desk.wait(/Settled 12 · Model requests 6/);
+  await chat.getByText("Keep desk submission", { exact: true }).waitFor();
+  assert.equal(await chat.getByText("Keep desk submission", { exact: true }).count(), 1);
+  console.log("prompt: slow startup and a later async input hook restored both drafts, then desk input ran exactly once");
+  const blur = async () => {
+    await a.evaluate(() => window.dispatchEvent(new FocusEvent("blur")));
+    assert.equal(await editor(a).count(), 0);
+    assert.equal(await chat.count(), 0);
+  };
+  const focus = () => a.evaluate(() => window.dispatchEvent(new FocusEvent("focus")));
+  await editor(a).fill("Resume this draft after blur");
+  await blur();
+  await focus();
+  await editor(a).waitFor();
+  assert.equal(await editor(a).inputValue(), "Resume this draft after blur");
+  assert.equal(await deadline(), original);
+  await blur();
+  const tab = await a.context().newPage();
+  assert((await tab.request.post(`${origin}/api/v1/auth/logout`, { headers: { Origin: origin } })).ok());
+  await signIn(tab);
+  await tab.close();
+  await focus();
+  await select(a);
+  await editor(a).waitFor();
+  assert.equal(await editor(a).inputValue(), "");
+  assert.equal(await deadline(), original);
+  console.log("prompt: blur hid the draft and chat, and only the original sign-in restored the draft");
   const poll = "**/api/v1/pair/presence";
   async function losePresence(draft) {
     await editor(a).fill(draft);
@@ -451,7 +491,7 @@ async function prompt(browser) {
   const priorDeadline = await deadline();
   await holdConfirmation("Do not restore across renewal");
   await approve();
-  await desk.wait(/Settled 11 · Model requests 5/);
+  await desk.wait(/Settled 13 · Model requests 6/);
   await a.waitForFunction(prior => {
     const current = document.querySelector("form time")?.dateTime;
     return current && current !== prior;
@@ -460,6 +500,14 @@ async function prompt(browser) {
   await editor(a).waitFor();
   assert.equal(await editor(a).inputValue(), "");
   assert.equal(await chat.getByText("Do not restore across renewal").count(), 0);
+  await editor(a).fill("Discard this draft on renewal");
+  const old = await deadline();
+  await blur();
+  await approve();
+  await focus();
+  await editor(a).waitFor();
+  assert.notEqual(await deadline(), old);
+  assert.equal(await editor(a).inputValue(), "");
   await desk.command(" forget");
   assert((await desk.wait(/Forget a phone/)).includes(id));
   desk.send("Enter");

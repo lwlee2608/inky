@@ -12,6 +12,7 @@
 - **Scope** — Full control with local approval, not just read-only access or a local extension prototype.
 - **Read access** — Each terminal starts private. All signed-in phones linked to this computer can read a shared terminal, including newly linked phones.
 - **Control approval** — At /inky share, choose read-only or approve one linked phone for up to 12 hours. No need to open the phone first. Approval covers prompts, steer, stop and answers.
+- **Phone prompts** — Use a separate Inky message to reserve the run before asynchronous input hooks can race desk submissions. Pi sends the accepted text to the model as user input and Inky shows it in chat. Phone prompts bypass desk input hooks. Virtual model routers may treat them as continuations. This tradeoff protects desk input.
 - **History** — Include up to 24 recent user and assistant messages on the active branch, even from before the share, plus the latest eight tool statuses and live updates. Exclude raw tool data and reasoning.
 - **Questions** — Use the optional Ask User extension for full forms, previews and custom answers. Leave other dialogs at the desk.
 - **Sign-out** — Block reads and commands on sign-out or login expiry. The same linked phone can resume control after sign-in until the original deadline. Sign-out is not revocation.
@@ -68,7 +69,7 @@ Approve one phone at the desk before departure. Only that phone can send prompts
 
 **Pi compatibility:** Phone prompts require Pi 1.10.0. Its idle flag omits desk input preparation. Inky checks Pi’s navigation guard with a missing entry ID before admission. The check never changes the branch. Other versions keep read-only sharing until the guard is verified.
 
-**Prompt cancellation:** A desk draft or queue blocks a phone prompt. If desk input arrives after Pi starts preparing the prompt, Inky aborts only that startup. Pi restores queued text ahead of the draft in the editor. Nothing is sent to the model.
+**Prompt cancellation:** A desk draft or queue blocks a phone prompt. If desk input arrives after Pi starts preparing the prompt, Inky aborts only that startup. Pi restores queued text ahead of the draft in the editor. Desk submissions still in input hooks can start their own run after cancellation. Pi never sends the rejected phone text to the model.
 
 ### Slice 4 — Redirect or stop a run
 

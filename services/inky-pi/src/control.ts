@@ -17,17 +17,17 @@ export function validPrompt(p: Prompt, share: string, run: string, grant: Grant)
     Buffer.byteLength(JSON.stringify(p.text)) <= 1000;
 }
 
-type Submission = { ticket: string; phase: "sent" | "input" | "starting" | "message" | "done"; signal?: AbortSignal };
+export const promptType = "inky-prompt";
+type Submission = { ticket: string; phase: "sent" | "starting" | "message" | "done"; signal?: AbortSignal };
 // Pi can resume an old before_agent_start after reload. Share only the async
 // identity carrier across instances, never grants, prompts or callbacks.
 const key = Symbol.for("inky/submission/v1");
 const runtime = globalThis as typeof globalThis & { [key]?: AsyncLocalStorage<Submission> };
 const submission = runtime[key] ??= new AsyncLocalStorage<Submission>();
-const prefix = "[inky-prompt:";
 const cancelled = "[Remote prompt cancelled]";
 
-// Adapted from Pi Remote: submit an opaque ticket, never phone text, to Pi's
-// non-cancellable asynchronous input path. Release once at message_end only.
+// Adapted from Pi Remote: start with an opaque ticket. Release the phone
+// text once, after live confirmation at message_end.
 export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
   let share: string | undefined, grant: Grant | undefined;
   let run = randomUUID();
@@ -56,10 +56,9 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
       return;
     }
     seen.add(prompt.id);
-    const source: Submission = { ticket: `${prefix}${randomUUID()}]`, phase: "sent" };
-    input = { prompt, source, deadline: Date.now() + 10000, timer: setTimeout(() => finish("uncertain"), 10000).unref() };
-    // Reserve first so a cancellation during admission cannot be lost. No
-    // await between the last check and entering Pi's own prompt preflight.
+    const source: Submission = { ticket: randomUUID(), phase: "sent" };
+    input = { prompt, source, deadline: Date.now() + 10000, timer: setTimeout(() => finish("rejected"), 10000).unref() };
+    // Reserve first so a cancellation during admission cannot be lost.
     try {
       // The TUI clears the editor before async input hooks. Yield to any
       // desk activity before that gap without consuming or storing keystrokes.
@@ -70,30 +69,18 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
       const ready = await deskReady();
       if (input?.source !== source) return;
       if (!ready || !valid(prompt, ctx) || !ctx.isIdle() || Date.now() >= input.deadline) return finish("rejected");
-      submission.run(source, () => pi.sendUserMessage(source.ticket));
-    } catch { if (input?.source === source) finish("uncertain"); }
+      // Unlike sendUserMessage, triggerTurn claims the idle run synchronously
+      // before any hooks. A later desk submission always has a queue mode.
+      submission.run(source, () => pi.sendMessage({
+        customType: promptType, display: false, content: "[Remote prompt]", details: source.ticket,
+      }, { triggerTurn: true }));
+      if (ctx.isIdle() && input?.source === source) finish("rejected"); // deferred by agent_settled
+    } catch { if (input?.source === source) finish("rejected"); }
   }
-  pi.on("input", (event, ctx) => {
-    const source = submission.getStore();
-    if (event.source === "extension" && source?.phase === "sent") {
-      source.phase = "done";
-      if (source === input?.source) {
-        if (event.text === source.ticket && valid(input.prompt, ctx) && ctx.isIdle()) {
-          source.phase = "input";
-          return { action: "continue" };
-        }
-        finish("rejected");
-      }
-      return { action: "handled" };
-    }
-    if (event.source === "extension" && event.text.startsWith(prefix)) {
-      if (event.text === input?.source.ticket) finish("rejected");
-      return { action: "handled" };
-    }
-    // Pi queues the desk message *after* input handlers return. Invalidate
-    // immediately, but let it reach the queue before unwinding confirmation.
-    if (input?.confirm && event.streamingBehavior) input.competing = true;
-    else finish("uncertain");
+  pi.on("input", () => {
+    // Only desk/other extension input goes through this path. Pi queues it
+    // after the hooks, so do not abort in the middle of those hooks.
+    if (input) input.competing = true;
   });
   function startup(source: Submission, ctx: ExtensionContext, ok = true) {
     try {
@@ -107,30 +94,40 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
       if (live) ctx.abort();
     } catch { /* Reload invalidated the runner. Keep the ticket redacted. */ }
   }
+  pi.on("before_agent_start", (event, ctx) => {
+    if (event.messageType !== "custom" || event.message.customType !== promptType) return;
+    // Pi may defer a trigger issued during agent_settled and call it outside
+    // our async scope. Abort that exact startup before it reaches the model.
+    const source = submission.getStore();
+    if (source?.phase !== "sent" || source.ticket !== event.message.details) ctx.abort();
+  });
   pi.on("agent_start", (_, ctx) => {
     const source = submission.getStore();
-    if (source?.phase === "input") {
+    if (source?.phase === "sent") {
       source.phase = "starting";
       source.signal = ctx.signal;
       startup(source, ctx);
     } else {
       run = randomUUID();
-      finish("uncertain");
+      finish("rejected");
     }
   });
   pi.on("message_start", ({ message }, ctx) => {
     const source = submission.getStore();
-    if (message.role !== "user" || source?.phase !== "starting") return;
+    if (message.role !== "custom" || message.customType !== promptType) return;
+    if (source?.phase !== "starting") {
+      message.content = cancelled;
+      return;
+    }
     source.phase = "message";
-    const content = message.content;
-    const text = typeof content === "string" ? content : content.length === 1 && content[0].type === "text" && content[0].text;
-    message.content = startup(source, ctx, text === source.ticket) ? "[Remote prompt]" : cancelled;
+    if (!startup(source, ctx, message.details === source.ticket)) message.content = cancelled;
   });
   pi.on("message_end", async ({ message }, ctx) => {
     const source = submission.getStore();
-    if (message.role !== "user" || source?.phase !== "message") return;
+    if (message.role !== "custom" || message.customType !== promptType) return;
+    if (source?.phase !== "message") return { message: { ...message, content: cancelled, details: undefined } };
     source.phase = "done";
-    const request = startup(source, ctx, message.content === "[Remote prompt]");
+    const request = startup(source, ctx, message.details === source.ticket && message.content === "[Remote prompt]");
     if (request) {
       // Require a fresh encrypted reply on the *same* phone connection after
       // Pi's async startup. Logout, loss of either socket or timeout fails closed.
@@ -144,12 +141,12 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
         try { ctx.ui.notify(`Phone: ${text}`, "info"); }
         catch { /* A failed notification must not change the receipt. */ }
         finish("started");
-        return { message: { ...message, content: text } };
+        return { message: { ...message, content: text, details: "accepted", display: true } };
       }
     }
-    return { message: { ...message, content: cancelled } };
+    return { message: { ...message, content: cancelled, details: undefined } };
   });
-  function reset() { run = randomUUID(); finish("uncertain"); }
+  function reset() { run = randomUUID(); finish("rejected"); }
   pi.on("agent_end", reset);
   pi.on("agent_settled", reset);
   pi.on("session_tree", reset);

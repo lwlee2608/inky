@@ -14,7 +14,11 @@ export default function fixture(pi: ExtensionAPI) {
       ctx.ui.notify("Fixture clock restored");
     },
   });
-  let delay = false;
+  let delay = false, race = false;
+  pi.registerCommand("fixture-race", {
+    description: "Hold phone startup while a desk input handler runs",
+    async handler(_, ctx) { race = true; ctx.ui.notify("Startup race ready"); },
+  });
   pi.registerCommand("fixture-delay", {
     description: "Pause the next prompt before it starts",
     async handler(_, ctx) { delay = true; ctx.ui.notify("Fixture delay ready"); },
@@ -60,7 +64,9 @@ export default function fixture(pi: ExtensionAPI) {
         const last = context.messages.at(-1);
         const prompt = last?.role === "user" ? JSON.stringify(last.content) : "";
         const check = prompt.includes("Check Alpha");
-        const reply = check ? ["First fragment", " and second fragment"] : last?.role === "toolResult" ? ["Alpha complete"]
+        const exact = last?.role === "user" && Array.isArray(last.content) && last.content.length === 1 &&
+          last.content[0].type === "text" && last.content[0].text === "First phone prompt";
+        const reply = exact ? ["Received exact phone text"] : check ? ["First fragment", " and second fragment"] : last?.role === "toolResult" ? ["Alpha complete"]
           : prompt.includes("Long history") ? ["a".repeat(12000) + "History ends"] : ["Done"];
         stream.push({ type: "start", partial: message });
         const thinking = { type: "thinking" as const, thinking: "Private thinking" };
@@ -116,11 +122,27 @@ export default function fixture(pi: ExtensionAPI) {
     await sleep(2500);
   });
   registerInky(pi, new URL("./helper.mjs", import.meta.url));
-  pi.on("input", (event, ctx) => {
+  // These handlers run *after* Inky. Phone messages must skip the first
+  // hook and reserve their run before entering the slow startup hook.
+  pi.on("input", async (event, ctx) => {
+    if (race && event.source === "extension") {
+      ctx.ui.notify("Unexpected phone input hook");
+      await sleep(800);
+    }
+    if (race && event.source === "interactive" && event.text === "Keep desk submission") {
+      ctx.ui.notify(event.streamingBehavior ? "Desk has queue mode" : "Desk has no queue mode");
+      await sleep(500);
+    }
     if (event.source === "interactive" && event.text === "Handle locally") {
       ctx.ui.notify("Desk input handled without run");
       return { action: "handled" };
     }
+  });
+  pi.on("before_agent_start", async (event, ctx) => {
+    if (!race || event.messageType !== "custom" || event.message.customType !== "inky-prompt") return;
+    ctx.ui.notify("Holding Inky startup");
+    await sleep(2000);
+    race = false;
   });
   pi.on("session_start", (_, ctx) => ctx.ui.setStatus("fixture", "Fixture ready"));
 }

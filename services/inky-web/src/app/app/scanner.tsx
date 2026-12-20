@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Devices, { type Choice } from "./devices";
+import type { Draft } from "./terminals";
 import { ScanLine } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ErrorAlert } from "@/components/error-alert";
@@ -34,10 +35,14 @@ async function scan(video: HTMLVideoElement, stream: MediaStream, signal: AbortS
 type Attempt = { session: Session; controller: AbortController; stream?: MediaStream };
 
 export default function Scanner({ session }: { session?: Session }) {
-  // During foreground checks Devices unmounts with all private content. Keep
-  // only the selection; a new sign-in must never resume the previous view.
+  // Keep the selection and draft only in memory while the foreground check
+  // hides Devices. A new sign-in must never resume the previous view.
   const [choice, setChoice] = useState<Choice>();
-  if (session && choice && (choice.account !== session.account || choice.view !== session.view)) setChoice(undefined);
+  const [draft, setDraft] = useState<Draft>();
+  if (session && choice && (choice.account !== session.account || choice.view !== session.view)) {
+    setChoice(undefined);
+    setDraft(undefined);
+  }
   const video = useRef<HTMLVideoElement>(null);
   const [attempt, setAttempt] = useState<Attempt>();
   const [status, setStatus] = useState<"ready" | "camera" | "checking" | Comparison>("ready");
@@ -132,7 +137,7 @@ export default function Scanner({ session }: { session?: Session }) {
         {error && <ErrorAlert message={error} />}
         <Button size="lg" className="w-full" onClick={start}><ScanLine aria-hidden /> Scan QR code</Button>
         <p className="text-left text-sm text-muted-foreground">On iPhone, Safari and the home-screen app need separate pairings.</p>
-        <Devices key={session.view} session={session} choice={choice} setChoice={setChoice} />
+        <Devices key={session.view} session={session} choice={choice} setChoice={setChoice} draft={draft} setDraft={setDraft} />
       </>}
       {status === "camera" && <p role="status" className="text-sm">
         {attempt?.stream ? "Fit the QR code inside the square." : "Waiting for camera access…"}

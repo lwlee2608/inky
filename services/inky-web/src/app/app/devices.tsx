@@ -36,13 +36,11 @@ function usePresence({ account, view }: Session, enabled: boolean) {
 }
 
 export type Choice = { account: string; view: string; invitation: string; id: string };
-type Props = { session: Session; choice?: Choice; setChoice: (choice?: Choice) => void };
+type Props = { session: Session; choice?: Choice; setChoice: (choice?: Choice) => void;
+  draft?: Draft; setDraft: React.Dispatch<React.SetStateAction<Draft | undefined>> };
 
-export default function Devices({ session, choice, setChoice }: Props) {
+export default function Devices({ session, choice, setChoice, draft, setDraft }: Props) {
   const [list, setList] = useState<Awaited<ReturnType<typeof inventory>>>();
-  // Devices is keyed by sign-in. Retain only the active selection's unsent
-  // draft across poll failures; Terminals also verifies its grant on reconnect.
-  const [draft, setDraft] = useState<Draft>();
   const [remove, setRemove] = useState("");
   const [error, setError] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -86,8 +84,9 @@ export default function Devices({ session, choice, setChoice }: Props) {
     finally { setBusy(false); }
   }
 
-  if (draft && (!choice || choice.view !== session.view || choice.account !== session.account ||
-      !list || !Array.from(list.linked.values()).some(link => link.invitation === choice.invitation))) setDraft(undefined);
+  useEffect(() => {
+    if (list && !Array.from(list.linked.values()).some(link => link.invitation === choice?.invitation)) setDraft(undefined);
+  }, [list, choice, setDraft]);
   if (error) return <ErrorAlert message="Could not check devices. Reload to try again." retry="/app" />;
   if (!list) return <p role="status">Checking devices…</p>;
   return <section className="space-y-2 text-left" aria-label="Account devices">

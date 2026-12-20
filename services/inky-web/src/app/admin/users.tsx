@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, Search } from "lucide-react";
 import { ErrorAlert } from "@/components/error-alert";
 import { Button } from "@/components/ui/button";
@@ -54,6 +54,7 @@ function Metrics({ users, today }: { users: User[]; today: string }) {
 }
 
 function Directory({ users }: { users?: User[] }) {
+  const panel = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
   const [requestedPage, setPage] = useState(0);
@@ -83,6 +84,14 @@ function Directory({ users }: { users?: User[] }) {
     setDesc(sort === key ? !desc : key !== "username");
     setPage(0);
   }
+  function changePage(next: number) {
+    setPage(next);
+    const target = panel.current;
+    if (target && target.getBoundingClientRect().top < 0) {
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: "start" });
+    }
+  }
   const page = Math.min(requestedPage, Math.max(0, Math.ceil(matches.length / pageSize) - 1));
   if (page !== requestedPage) setPage(page);
   const start = page * pageSize;
@@ -106,7 +115,7 @@ function Directory({ users }: { users?: User[] }) {
           <option value="never">Never visited</option>
         </select>
       </div>
-      <div className="arcade-panel overflow-hidden">
+      <div ref={panel} tabIndex={-1} className="arcade-panel overflow-hidden">
         <div className="flex items-center gap-2 border-b px-4 text-sm md:hidden">
           <label htmlFor="sort" className="text-muted-foreground">Sort by</label>
           <select id="sort" className="h-11 min-w-0 flex-1" value={sort}
@@ -161,8 +170,8 @@ function Directory({ users }: { users?: User[] }) {
         ) : (
           <div className="flex items-center gap-2 border-t px-4 py-2">
             <span role="status" className="mr-auto text-sm text-muted-foreground">{start + 1}–{start + rows.length} of {matches.length} users</span>
-            <Button size="icon-lg" variant="outline" aria-label="Previous page" disabled={!page} onClick={() => setPage(page - 1)}><ChevronLeft /></Button>
-            <Button size="icon-lg" variant="outline" aria-label="Next page" disabled={start + pageSize >= matches.length} onClick={() => setPage(page + 1)}><ChevronRight /></Button>
+            <Button size="icon-lg" variant="outline" aria-label="Previous page" disabled={!page} onClick={() => changePage(page - 1)}><ChevronLeft /></Button>
+            <Button size="icon-lg" variant="outline" aria-label="Next page" disabled={start + pageSize >= matches.length} onClick={() => changePage(page + 1)}><ChevronRight /></Button>
           </div>
         )}
       </div>

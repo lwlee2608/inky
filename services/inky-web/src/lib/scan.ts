@@ -1,6 +1,6 @@
 import { Aes128Gcm, CipherSuite, DhkemP256HkdfSha256, HkdfSha256 } from "@hpke/core";
 
-import { approve, decode, encode, identity } from "./devices";
+import { approve, canConfirm, decode, encode, identity } from "./devices";
 
 export type Session = { account: string; view: string; username: string };
 export type Comparison = { computer: string; phone: string; digits: string; approve?: () => void };
@@ -31,11 +31,12 @@ export function compare(qr: string, session: Session, signal: AbortSignal, show:
     if (!signal.aborted) show(sent ? "refresh" : undefined);
     socket.close();
   }
-  async function confirm(event: MessageEvent) {
+  async function confirm(event: MessageEvent, fields: string[], signature: string) {
     socket.onmessage = end;
     try {
       const { check } = JSON.parse(event.data);
       if (ended || remaining() <= 0 || typeof check !== "string") return end();
+      if (!await canConfirm(fields, signature, check) || ended || remaining() <= 0) return end();
       const response = await fetch("/api/v1/pair/confirm", {
         method: "POST", headers: { "X-Inky-Check": check },
         signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
@@ -62,8 +63,7 @@ export function compare(qr: string, session: Session, signal: AbortSignal, show:
       const peer = await suite.kem.deserializePublicKey(decode(remote));
       const keys = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"]);
       const exchange = encode(await suite.kem.serializePublicKey(keys.publicKey));
-      const device = await identity(account);
-      const { phone } = device;
+      const { phone } = await identity(account);
       const fields = ["inky/link", location.origin, id, account, view, computer, phone];
       const info = (from: string) => text.encode(JSON.stringify([
         ...fields, username, remote, exchange, from,
@@ -89,10 +89,10 @@ export function compare(qr: string, session: Session, signal: AbortSignal, show:
               try {
                 const response = await fetch("/api/v1/auth/session", { signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]) });
                 if (!response.ok || (await response.json()).pairing?.view !== view) return end();
-                const signature = await approve(device, fields);
+                const signature = await approve(fields);
                 if (ended || remaining() <= 0) return end();
                 sent = true;
-                socket.onmessage = confirm;
+                socket.onmessage = event => confirm(event, fields, signature);
                 socket.send(JSON.stringify(signature));
               } catch { end(); }
             } });

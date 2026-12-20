@@ -1,6 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, existsSync, fsyncSync, lstatSync, openSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
-import { homedir, userInfo } from "node:os";
+import { closeSync, existsSync, fsyncSync, lstatSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { MessageBus } from "@homebridge/dbus-native";
 
@@ -38,15 +37,7 @@ export function sessionBusAddress(env: NodeJS.ProcessEnv, socket: string) {
   return env.DBUS_SESSION_BUS_ADDRESS;
 }
 
-// Match the actual profile directory, including aliases and an unset HOME.
-export function loginHome(home = homedir(), login = userInfo().homedir) {
-  const current = statSync(join(home, "."), { bigint: true });
-  const expected = statSync(login, { bigint: true });
-  return current.dev === expected.dev && current.ino === expected.ino;
-}
-
-async function keyring(id: string) {
-  if (!loginHome()) return null;
+export async function keyring(id: string) {
   if (process.platform === "linux") {
     const address = sessionBusAddress(process.env, `/run/user/${process.getuid?.()}/bus`);
     if (!address) return null;
@@ -63,9 +54,9 @@ async function keyring(id: string) {
   return new Entry("inky.device", id, { linux: { store: "secret-service" } });
 }
 
-type OpenStore = (id: string) => Promise<{ getPassword(): string | null; setPassword(value: string): void; deleteCredential(): boolean } | null>;
+export type OpenStore = (id: string) => Promise<{ getPassword(): string | null; setPassword(value: string): void; deleteCredential(): boolean } | null>;
 
-export async function profile(dir: string, origin: string, replace?: Profile, open: OpenStore = keyring) {
+export async function profile(dir: string, origin: string, replace: Profile | undefined, open: OpenStore) {
   const file = join(dir, createHash("sha256").update(origin).digest("hex") + ".json");
   let state: Profile;
   function save() {

@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { EventEmitter, once } from "node:events";
 import { createServer, Socket } from "node:net";
 import { join } from "node:path";
 import test from "node:test";
-import { approved, hasSecretService, loginHome, profile, recoverAccount, sessionBusAddress } from "../src/profile.ts";
+import { approved, hasSecretService, profile, recoverAccount, sessionBusAddress } from "../src/profile.ts";
 
 const origin = "https://inky.test";
 function fixture(t) {
@@ -13,20 +13,16 @@ function fixture(t) {
   return dir;
 }
 
-test("home aliases and missing HOME select login storage, not fixture fallback", t => {
-  const home = fixture(t);
-  const other = fixture(t);
-  const alias = join(other, "alias");
-  symlinkSync(home, alias);
-  assert.equal(loginHome(alias, home), true);
-  assert.equal(loginHome(`${home}/`, home), true);
-  assert.equal(loginHome(other, home), false);
+test("a custom HOME does not bypass the selected store", async t => {
+  const dir = fixture(t);
   const saved = process.env.HOME;
   try {
-    delete process.env.HOME;
-    assert.equal(loginHome(), true);
-    process.env.HOME = other;
-    assert.equal(loginHome(), false);
+    process.env.HOME = dir;
+    const store = new Map();
+    const open = async id => ({ setPassword: value => store.set(id, value), getPassword: () => store.get(id) });
+    const { state } = await profile(dir, origin, undefined, open);
+    assert(store.has(state.entry));
+    assert.equal(state.local, undefined);
   } finally {
     if (saved === undefined) delete process.env.HOME;
     else process.env.HOME = saved;

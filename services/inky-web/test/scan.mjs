@@ -274,6 +274,54 @@ try {
   await a.getByText("No devices yet.").waitFor();
   console.log("Neither approval alone, logout nor an account switch with the original login still valid created a link");
 
+  // Clear storage between comparison and approval, or remove just one
+  // durable record after the phone approves. Never send the final check.
+  let confirmations = 0;
+  const countChecks = request => { if (request.url().endsWith("/pair/confirm")) confirmations++; };
+  a.on("request", countChecks);
+  for (const loss of ["comparison", "approval", "identity", "privateKey"]) {
+    if (loss === "comparison") await compare(a, pi);
+    else await approve(a, pi);
+    await a.evaluate(async loss => {
+      const open = indexedDB.open("inky");
+      const db = await new Promise(resolve => { open.onsuccess = () => resolve(open.result); });
+      const replacement = loss === "privateKey" && await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
+      const tx = db.transaction("devices", "readwrite");
+      const store = tx.objectStore("devices");
+      if (loss === "comparison") store.clear();
+      if (loss === "identity") store.delete("42");
+      if (loss === "approval") {
+        const keys = store.getAllKeys();
+        keys.onsuccess = () => keys.result.filter(key => key !== "42").forEach(key => store.delete(key));
+      }
+      if (replacement) {
+        const device = store.get("42");
+        device.onsuccess = () => store.put({ ...device.result, key: replacement.privateKey }, "42");
+      }
+      await new Promise(resolve => { tx.oncomplete = resolve; });
+      db.close();
+    }, loss);
+    if (loss === "comparison") await a.getByRole("button", { name: "Link this computer" }).click();
+    else pi.send("Enter");
+    await pi.wait(/Scan ended/);
+    await pi.cancel();
+    if (loss === "comparison" || loss === "identity") {
+      await a.waitForURL("**/login?error=device");
+      await signIn(a);
+    }
+    if (loss === "privateKey") {
+      await a.getByText(/Browser links unavailable/).waitFor();
+      await a.evaluate(() => new Promise(resolve => { indexedDB.deleteDatabase("inky").onsuccess = () => resolve(); }));
+      await a.reload();
+      await a.waitForURL("**/login?error=device");
+      await signIn(a);
+    }
+    await a.getByText("No devices yet.").waitFor();
+    assert.equal(confirmations, 0);
+  }
+  a.off("request", countChecks);
+  console.log("Missing phone identity, changed private key or missing approval stopped confirmation before commit");
+
   // Lose the completion frame after commit. Recover from both local pins and the receipt.
   await a.evaluate(() => {
     const Native = WebSocket;

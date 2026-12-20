@@ -27,6 +27,10 @@ export function helperOptions(origin: string) {
 }
 
 export default function inky(pi: ExtensionAPI) {
+  registerInky(pi, new URL("./helper.ts", import.meta.url));
+}
+
+export function registerInky(pi: ExtensionAPI, helper: URL) {
   let cancel: (() => void) | undefined;
   pi.on("session_shutdown", () => cancel?.());
   pi.registerCommand("inky", {
@@ -43,7 +47,7 @@ export default function inky(pi: ExtensionAPI) {
       const origin = process.env.INKY_ORIGIN;
       await ctx.ui.custom<void>((tui, theme, kb, done) => {
         let lines = ["Starting Inky…"];
-        const child = fork(new URL("./helper.ts", import.meta.url), [args.trim()], {
+        const child = fork(helper, [args.trim()], {
           ...helperOptions(origin), stdio: ["ignore", "ignore", "ignore", "ipc"],
         });
         let closed = false;

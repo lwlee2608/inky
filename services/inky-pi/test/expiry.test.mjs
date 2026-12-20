@@ -16,7 +16,7 @@ test("helper discards an unused QR after sleep even if the socket stays open", a
   server.on("connection", socket => socket.once("message", () => socket.send(JSON.stringify("A".repeat(26)))));
   // Only the test process advances wall time; keep real timers and monotonic time.
   const preload = `process.once('message', () => { const now = Date.now(); Date.now = () => now + 120000; });`;
-  const helper = fork(new URL("../src/helper.ts", import.meta.url), {
+  const helper = fork(new URL("./helper.mjs", import.meta.url), {
     env: { HOME: home, INKY_ORIGIN: `http://localhost:${server.address().port}` },
     execArgv: ["--import", `data:text/javascript,${encodeURIComponent(preload)}`],
   });

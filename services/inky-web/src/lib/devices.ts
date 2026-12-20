@@ -33,14 +33,29 @@ async function sign(key: CryptoKey, fields: string[]) {
   return encode(await crypto.subtle.sign(signing, key, bytes(fields)));
 }
 
-export async function approve(device: Identity, fields: string[]) {
-  const signature = await sign(device.key, fields);
+export async function approve(fields: string[]) {
   const db = await storage();
   try {
-    // A saved approval alone grants nothing. Recovery also requires a live
-    // server record and the computer's countersignature for this invitation.
+    const saved: Identity = await db.get("devices", fields[3]);
+    if (saved?.phone !== fields[6]) throw new Error("Device changed");
+    const signature = await sign(saved.key, fields);
     await db.put("devices", [...fields, signature], fields[2]);
     return signature;
+  } finally { db.close(); }
+}
+
+// Read back the exact approval and prove the persisted private key still
+// matches. Never create a replacement identity during confirmation.
+export async function canConfirm(fields: string[], signature: string, check: string) {
+  const db = await storage();
+  try {
+    const tx = db.transaction("devices");
+    const [saved, pin] = await Promise.all([tx.store.get(fields[3]), tx.store.get(fields[2])]);
+    if (saved?.phone !== fields[6] || JSON.stringify(pin) !== JSON.stringify([...fields, signature])) return false;
+    const challenge = ["inky/confirm", check, ...fields];
+    const proof = await sign(saved.key, challenge);
+    const pub = await crypto.subtle.importKey("raw", decode(saved.phone), algorithm, false, ["verify"]);
+    return crypto.subtle.verify(signing, pub, decode(proof), bytes(challenge));
   } finally { db.close(); }
 }
 

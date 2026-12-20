@@ -3,10 +3,10 @@ import { chromium } from "playwright-core";
 import { terminal } from "../../inky-pi/test/terminal.mjs";
 import { origin, provider, ready, stop } from "./local.mjs";
 
-let pi, browser;
+let browser;
 try {
   await ready;
-  pi = terminal(origin);
+  const pi = terminal(origin);
   browser = await chromium.launch({ channel: "chrome", args: ["--use-fake-device-for-media-stream"] });
   async function login(username) {
     const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true });
@@ -134,6 +134,24 @@ try {
   await pi.wait(/Scan ended/);
   await pi.cancel();
   console.log("Rejected first scan at exactly two minutes");
+  const late = await pi.invite();
+  assert((await fetch(`${provider}/late`, { method: "POST", signal: AbortSignal.timeout(3000) })).ok);
+  // Leave the socket open: the phone must clear the comparison without a close event.
+  await page.evaluate(() => {
+    const close = WebSocket.prototype.close;
+    WebSocket.prototype.close = function () {
+      if (!this.url.endsWith("/pair/phone")) return close.call(this);
+      window.releaseSocket = () => { WebSocket.prototype.close = close; close.call(this); };
+    };
+  });
+  await camera(late);
+  await page.getByText(/^\d{8}$/).waitFor();
+  await failed.waitFor({ timeout: 4000 });
+  assert.equal(await page.getByText(/^\d{8}$/).count(), 0);
+  await page.evaluate(() => window.releaseSocket());
+  await pi.wait(/Scan ended/);
+  await pi.cancel();
+  console.log("Late comparison expired locally with a stalled socket");
   await camera(await pi.invite());
   await page.getByText(/^\d{8}$/).waitFor();
   await page.getByRole("button", { name: "Cancel" }).click();
@@ -169,7 +187,6 @@ try {
   assert(!(await pi.wait(/Scan ended/)).includes("Code:"));
   console.log("Replacing the phone public key prevented comparison");
 } finally {
-  pi?.stop();
   await browser?.close();
   await stop();
 }

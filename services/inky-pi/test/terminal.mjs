@@ -1,10 +1,10 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 export function terminal(origin) {
-  const home = mkdtempSync("/tmp/inky-scan-");
+  const home = process.env.INKY_TEST_HOME;
+  if (!home) throw new Error("Start the fixture with make test-scan");
   const env = { HOME: home, PATH: process.env.PATH, TERM: "xterm-256color", INKY_ORIGIN: origin };
   const tmux = (...args) => execFileSync("tmux", ["-f", "/dev/null", "-S", `${home}/tmux`, ...args], {
     cwd: home, env, timeout: 3000, encoding: "utf8",
@@ -37,9 +37,6 @@ export function terminal(origin) {
     async cancel() {
       tmux("send-keys", "Escape");
       await sleep(300);
-    },
-    stop() {
-      try { tmux("kill-server"); } finally { rmSync(home, { recursive: true, force: true }); }
     },
   };
 }

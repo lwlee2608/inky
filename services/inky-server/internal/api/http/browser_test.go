@@ -24,6 +24,28 @@ import (
 func TestSignInBrowser(t *testing.T) { browserCheck(t, "sign-in") }
 func TestScanBrowser(t *testing.T)   { browserCheck(t, "scan") }
 
+// Own the detached server outside Node: CommandContext can kill the runner
+// without running its finally block. Keep the Unix socket path short on macOS.
+func piHome(t *testing.T) string {
+	home, err := os.MkdirTemp("/tmp", "inky-scan-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "tmux", "-f", "/dev/null", "-S", filepath.Join(home, "tmux"), "kill-server")
+		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home}
+		if err := cmd.Run(); err != nil {
+			t.Errorf("stop fixture tmux: %v", err)
+		}
+		if err := os.RemoveAll(home); err != nil {
+			t.Error(err)
+		}
+	})
+	return home
+}
+
 func browserCheck(t *testing.T, script string) {
 	pool := testDB(t)
 	listener, err := net.Listen("tcp", "localhost:0")
@@ -75,6 +97,9 @@ func browserCheck(t *testing.T, script string) {
 				return
 			}
 			json.NewEncoder(w).Encode(map[string]any{"id": githubID, "login": username})
+		case "/late":
+			now = now.Add(118 * time.Second)
+			w.WriteHeader(204)
 		case "/expire":
 			now = now.Add(2 * time.Minute)
 			w.WriteHeader(204)
@@ -120,6 +145,9 @@ func browserCheck(t *testing.T, script string) {
 		t.Fatal("run this check in a clean web checkout without .env files")
 	}
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "NEXT_TELEMETRY_DISABLED=1"}
+	if script == "scan" {
+		cmd.Env = append(cmd.Env, "INKY_TEST_HOME="+piHome(t))
+	}
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
 		t.Fatal(err)

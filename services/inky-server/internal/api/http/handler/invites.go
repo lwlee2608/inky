@@ -142,7 +142,8 @@ func (s *Invites) Phone(c *gin.Context) {
 	valid := func() bool {
 		return inv.ctx.Err() == nil && s.now().Before(inv.expires) && s.Auth.View(browser, key, user.GithubID) == claim.View
 	}
-	if !valid() || wsjson.Write(start, conn, inv.public) != nil {
+	remaining := inv.expires.Sub(s.now()).Milliseconds()
+	if !valid() || wsjson.Write(start, conn, gin.H{"computer": inv.public, "remainingMs": remaining}) != nil {
 		return
 	}
 	// Cancel a pending phone read as soon as the QR disappears in Pi.

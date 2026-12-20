@@ -724,6 +724,10 @@ async function questions(browser) {
   await form.getByLabel("Global note").fill("Ship soon");
   await submit.click();
   await chat.getByText("Result 1 verified").waitFor();
+  await form.getByText("Which environment?").waitFor();
+  await phone.getByText("Pi accepted the previous response.", { exact: true }).waitFor();
+  assert(await submit.isEnabled());
+  assert(await button("Cancel questionnaire").isEnabled());
   await desk.wait(/Export; Search; Offline support/);
   assert.equal(await chat.getByText(/Offline support|Ship soon/).count(), 0);
   console.log("questions: full batch reached the model once, including both selections, custom text and notes; preview stayed inert");

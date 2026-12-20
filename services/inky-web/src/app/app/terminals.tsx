@@ -123,7 +123,8 @@ export default function Terminals({ session, link, selected, select, draft, setD
         respond={control && submit ? response => void submit(control, { action: "answer", questionnaire: form.id, response }) : undefined} />}
       {form && control && <>
         <Deadline until={control.until} />
-        {result && (result !== "answered" || accepted) && <p role="status">{outcome(result, action, control.pending)}</p>}
+        {result && <p role="status">{result === "answered" && !accepted
+          ? "Pi accepted the previous response." : outcome(result, action, control.pending)}</p>}
       </>}
       {!form && current?.control && submit && <Controls key={current.control.id} share={current} submit={submit} result={result} action={action}
         value={draft?.grant === current.control.id ? draft : undefined} change={setDraft} />}

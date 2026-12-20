@@ -1,12 +1,12 @@
-# Shellfinch overview
+# Inky overview
 
-Shellfinch gives you access to the Pi sessions you already use at your desk. For example, you can start a refactor, leave the desk, and answer Pi’s next question from your phone. The original Pi process owns the conversation, files, tools, and model credentials.
+Inky gives you access to the Pi sessions you already use at your desk. For example, you can start a refactor, leave the desk, and answer Pi’s next question from your phone. The original Pi process owns the conversation, files, tools, and model credentials.
 
 ## Project status
 
-This repository holds the design for Shellfinch. The working implementation is [Pi Remote in pi-extensions](https://github.com/lwlee2608/pi-extensions/tree/main/packages/remote). We will use it first and let daily use guide the move to this repository.
+This repository holds the design for Inky. The working implementation is [Pi Remote in pi-extensions](https://github.com/lwlee2608/pi-extensions/tree/main/packages/remote). We will use it first and let daily use guide the move to this repository.
 
-Keep Shellfinch private during this trial. The first release targets a self-hosted service, not a public deployment. A private GitHub repository does **not** restrict who can sign in to a deployed relay.
+Keep Inky private during this trial. The first release targets a self-hosted service, not a public deployment. A private GitHub repository does **not** restrict who can sign in to a deployed relay.
 
 ## How access works
 

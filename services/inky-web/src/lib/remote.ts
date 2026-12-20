@@ -1,6 +1,7 @@
 import { Aes128Gcm, CipherSuite, DhkemP256HkdfSha256, HkdfSha256, type RecipientContext } from "@hpke/core";
 import { decode, encode, remoteProof, type Link } from "./devices";
 import type { Session } from "./scan";
+import { promptResult, type Outcome, type Receipt } from "./prompt-result";
 
 export type Conversation = {
   messages: { role: "user" | "assistant"; text: string }[];
@@ -8,9 +9,8 @@ export type Conversation = {
   waiting: boolean;
   truncated: boolean;
 };
-type Result = "started" | "rejected" | "uncertain";
 export type Control = { id: string; until: number; run: string; issued: number; pending?: string; challenge?: string;
-  receipt?: { id: string; status: Result } };
+  receipt?: Receipt };
 export type Share = { id: string; name: string; busy: boolean; conversation?: Conversation; control?: Control };
 export type Submit = (grant: Control, text: string) => Promise<string | undefined>;
 export function validText(value: string) {
@@ -85,10 +85,8 @@ async function handshake({ account, view }: Session, link: Link, data: string, s
   };
 }
 
-// Remember only a request ID, not text, through a foreground recheck. A fresh
-// grant never inherits an old result. Never resend an outstanding request.
-const outstanding = new Map<string, string>();
-export function follow(session: Session, link: Link, show: (list?: Share[], submit?: Submit, result?: Result | "sending") => void, selected?: string) {
+export function follow(session: Session, link: Link, show: (list?: Share[], submit?: Submit, result?: Outcome) => void, selected?: string) {
+  let result: ReturnType<typeof promptResult> | undefined;
   let delay = 1000;
   let retry: number | undefined;
   let close: () => void;
@@ -121,13 +119,16 @@ export function follow(session: Session, link: Link, show: (list?: Share[], subm
     function live() {
       return !ended && !stale() && socket.readyState === WebSocket.OPEN && !socket.bufferedAmount && document.visibilityState === "visible";
     }
-    async function transmit(body: object, control: Control) {
-      const ready = () => live() && control.id === current?.id && control.run === current.run;
+    async function transmit(body: object, control: Control, attempt?: string) {
+      const target = result, active = request;
+      const ready = () => live() && active && active === request && control.id === current?.id && control.run === current.run &&
+        (attempt ? !current.pending : current.pending === active.id && current.challenge === control.challenge);
       try {
-        if (channel && ready()) {
+        if (channel && target && target.grant === control.id && ready()) {
           const frame = await channel.seal(body);
           if (ready()) {
-            socket.send(frame);
+            if (attempt) target.dispatch(attempt, () => socket.send(frame));
+            else socket.send(frame);
             return true;
           }
         }
@@ -136,38 +137,32 @@ export function follow(session: Session, link: Link, show: (list?: Share[], subm
       return false;
     }
     async function submit(control: Control, text: string) {
-      if (request || !validText(text)) return;
+      if (ended || request || !result || !validText(text)) return;
       const id = crypto.randomUUID();
-      if (!ended) {
-        request = { id, grant: control.id, timeout: window.setTimeout(end, 12000) };
-        show(list, submit, "sending");
-      }
-      const sent = await transmit({ id, grant: control.id, run: control.run, share: selected, issued: control.issued, text }, control);
-      if (sent) {
-        if (outstanding.size >= 32) outstanding.delete(outstanding.keys().next().value!);
-        outstanding.set(control.id, id);
-        return id;
-      }
+      request = { id, grant: control.id, timeout: window.setTimeout(end, 12000) };
+      show(list, submit, "sending");
+      const sent = await transmit({ id, grant: control.id, run: control.run, share: selected, issued: control.issued, text }, control, id);
+      if (sent) return id;
     }
     function display(next: Share[]) {
       list = next;
       current = next.find(s => s.id === selected)?.control;
-      if (!current) return show(next);
-      const { id, pending, challenge, receipt } = current;
-      const last = outstanding.get(id);
-      if (request && (request.grant !== id || receipt?.id === request.id)) {
+      if (request && (request.grant !== current?.id || current.receipt?.id === request.id)) {
         clearTimeout(request.timeout);
         request = undefined;
+      }
+      if (!current || !selected) return show(next);
+      const { id, pending, challenge, receipt } = current;
+      if (result?.grant !== id) {
+        result = promptResult(session.view, link.invitation, selected, id);
       }
       if (challenge && request && !request.confirmed && request.id === pending) {
         request.confirmed = true;
         void transmit({ id: pending, confirm: challenge }, current);
       }
-      // Reloads and other tabs have no local request ID. Never display a
-      // previous receipt while the helper still has an unresolved prompt.
-      if (request || pending) return show(next, submit, "sending");
-      if (last && receipt?.id === last) outstanding.delete(id);
-      show(next, submit, last && last !== receipt?.id ? "uncertain" : receipt?.status);
+      // Only a live request on this socket can answer a challenge. The
+      // persisted ID is for display only, never for confirmation or replay.
+      show(next, submit, request ? "sending" : result.read(pending, receipt));
     }
     close = end;
     socket.onclose = end;

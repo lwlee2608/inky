@@ -71,6 +71,10 @@ Approve one phone at the desk before departure. Only that phone can send prompts
 
 **Prompt cancellation:** A desk draft or queue blocks a phone prompt. If desk input arrives after Pi starts preparing the prompt, Inky aborts only that startup. An explicit desk submission continues through Pi’s normal input hooks once the cancelled startup settles. Inky does not replay it or clear a separate unsent draft. Pi never sends the rejected phone text to the model.
 
+**Run boundary:** Pi reports idle before all `agent_settled` hooks finish. Inky calls `waitForIdle()` while Pi is busy. That wait controls the phone’s busy status, admission of the next phone prompt and release of desk input after cancellation. If Pi accepts the phone prompt, its normal desk input rules apply immediately.
+
+**Receipt ownership:** The helper keeps only the latest result. The tab records the outstanding request ID before dispatch, scoped to the sign-in, link, share and approval. A reload can match that ID but cannot confirm or replay a prompt. An absent or different receipt leaves the outcome uncertain. If the tab cannot save the ID, Inky does not send the prompt.
+
 ### Slice 4 — Redirect or stop a run
 
 Steer at the next turn boundary or stop the current run without loss of desk input.

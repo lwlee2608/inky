@@ -1,4 +1,3 @@
-import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
@@ -18,12 +17,7 @@ export function validPrompt(p: Prompt, share: string, run: string, grant: Grant)
 }
 
 export const promptType = "inky-prompt";
-type Submission = { ticket: string; phase: "sent" | "starting" | "message" | "done"; signal?: AbortSignal };
-// Pi can resume an old before_agent_start after reload. Share only the async
-// identity carrier across instances, never grants, prompts or callbacks.
-const key = Symbol.for("inky/submission/v1");
-const runtime = globalThis as typeof globalThis & { [key]?: AsyncLocalStorage<Submission> };
-const submission = runtime[key] ??= new AsyncLocalStorage<Submission>();
+type Submission = { ticket: string; phase: "sent" | "prepared" | "starting" | "message" | "done"; signal?: AbortSignal };
 const cancelled = "[Remote prompt cancelled]";
 
 // Adapted from Pi Remote: start with an opaque ticket. Release the phone
@@ -50,31 +44,31 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
   function valid(prompt: Prompt, ctx: ExtensionContext) {
     return !input?.competing && !!share && !!grant && validPrompt(prompt, share, run, grant) && safe(ctx);
   }
-  // The reservation outlives the phone request on cancellation. Pi's idle
-  // promise also resolves if preparation fails without agent_settled.
-  function reserve(ticket: string) {
-    let release!: () => void;
-    const settled = new Promise<void>(resolve => { release = resolve; });
-    return { ticket, settled, release };
-  }
-  let reservation: ReturnType<typeof reserve> | undefined;
-  function releaseDesk() {
-    reservation?.release();
-    reservation = undefined;
-  }
-  // Pi sets isIdle before it calls agent_settled handlers, and defers any
-  // trigger sent inside them. Register waitForIdle while still busy: that
-  // promise resolves only after those handlers and deferred actions return.
+  // Pi 1.10.0: _startRun claims the session before _prepareRun awaits.
+  // _emitAgentSettled clears the busy flag BEFORE the first handler. Only a
+  // wait registered while busy covers later handlers, deferred actions and
+  // preparation failure (which emits no agent events). Both gates use it.
   let command: ExtensionCommandContext | undefined;
-  let settling: Promise<void> | undefined;
-  function trackRun() {
-    if (!command || settling || command.isIdle()) return settling;
-    const done = settling = command.waitForIdle();
-    void done.then(() => { if (settling === done) settling = undefined; });
-    return done;
+  type Cycle = { idle: Promise<void>; release: () => void; startup?: Submission };
+  let cycle: Cycle | undefined;
+  function complete(current: Cycle) {
+    if (cycle !== current) return;
+    cycle = undefined;
+    current.release();
+    if (current.startup && input?.source === current.startup) finish("rejected");
   }
+  function trackRun(ctx = command, startup?: Submission) {
+    if (cycle || !ctx || ctx.isIdle()) return;
+    const done = ctx.waitForIdle();
+    let release!: () => void;
+    const idle = new Promise<void>(resolve => { release = resolve; });
+    const current = { idle, release, startup };
+    cycle = current;
+    void done.then(() => complete(current));
+  }
+  function available(ctx: ExtensionCommandContext) { return ctx.isIdle() && !cycle; }
   async function execute(prompt: Prompt, ctx: ExtensionCommandContext, deskReady: () => Promise<boolean>) {
-    if (settling || input || !valid(prompt, ctx) || !ctx.isIdle() || seen.has(prompt.id) || seen.size >= 4096) {
+    if (!available(ctx) || input || !valid(prompt, ctx) || seen.has(prompt.id) || seen.size >= 4096) {
       send({ receipt: { id: prompt.id, status: "rejected" }, grant: prompt.grant });
       return;
     }
@@ -91,25 +85,15 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
       });
       const ready = await deskReady();
       if (input?.source !== source) return;
-      if (!ready || settling || !valid(prompt, ctx) || !ctx.isIdle() || Date.now() >= input.deadline) return finish("rejected");
+      if (!ready || !available(ctx) || !valid(prompt, ctx) || Date.now() >= input.deadline) return finish("rejected");
       // Unlike sendUserMessage, triggerTurn claims the idle run synchronously
       // before any hooks. A later desk submission always has a queue mode.
-      const claim = reservation = reserve(source.ticket);
-      submission.run(source, () => pi.sendMessage({
+      pi.sendMessage({
         customType: promptType, display: false, content: "[Remote prompt]", details: source.ticket,
-      }, { triggerTurn: true }));
-      if (ctx.isIdle()) {
-        releaseDesk();
-        if (input?.source === source) finish("rejected"); // deferred by agent_settled
-      } else {
-        command = ctx;
-        void trackRun()?.then(() => {
-          if (reservation === claim) releaseDesk();
-          if (input?.source === source) finish("rejected");
-        });
-      }
+      }, { triggerTurn: true });
+      trackRun(ctx, source);
+      if (!cycle && input?.source === source) finish("rejected");
     } catch {
-      if (reservation?.ticket === source.ticket) releaseDesk();
       if (input?.source === source) finish("rejected");
     }
   }
@@ -119,9 +103,10 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
     if (input) input.competing = true;
     // Hold the original submission before later input hooks can yield into
     // the cancelled run. Never wait on extension input from Pi's own hooks.
-    if (event.source !== "interactive" || !event.streamingBehavior || !reservation) return;
+    if (event.source !== "interactive" || !event.streamingBehavior || !cycle?.startup) return;
+    const { idle } = cycle;
     finish("rejected"); // unblock confirmation before waiting for settlement
-    return reservation.settled;
+    return idle;
   });
   // Hidden custom messages still become user messages in Pi's model context.
   // Also filter old sessions and branches that predate cancellation cleanup.
@@ -148,14 +133,16 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
   }
   pi.on("before_agent_start", (event, ctx) => {
     if (event.messageType !== "custom" || event.message.customType !== promptType) return;
-    // Never release an orphaned ticket (for example after a reload).
-    const source = submission.getStore();
-    if (source?.phase !== "sent" || source.ticket !== event.message.details) ctx.abort();
+    // The first before_agent_start hook can run synchronously inside
+    // sendMessage. Bind the exact ticket, then the actual agent signal.
+    const source = cycle?.startup ?? input?.source;
+    if (source?.phase !== "sent" || source.ticket !== event.message.details) return ctx.abort();
+    source.phase = "prepared";
   });
   pi.on("agent_start", (_, ctx) => {
     trackRun();
-    const source = submission.getStore();
-    if (source?.phase === "sent") {
+    const source = cycle?.startup;
+    if (source?.phase === "prepared") {
       source.phase = "starting";
       source.signal = ctx.signal;
       startup(source, ctx);
@@ -165,9 +152,11 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
     }
   });
   pi.on("message_start", ({ message }, ctx) => {
-    const source = submission.getStore();
     if (message.role !== "custom" || message.customType !== promptType) return;
+    const source = cycle?.startup;
     if (source?.phase !== "starting") {
+      // A reload between preparation and agent_start left an orphan ticket.
+      if (uuid(message.details) && !ctx.signal?.aborted) ctx.abort();
       message.content = cancelled;
       return;
     }
@@ -175,8 +164,8 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
     if (!startup(source, ctx, message.details === source.ticket)) message.content = cancelled;
   });
   pi.on("message_end", async ({ message }, ctx) => {
-    const source = submission.getStore();
     if (message.role !== "custom" || message.customType !== promptType) return;
+    const source = cycle?.startup;
     const ticket = source?.phase === "message" ? source.ticket : message.details;
     const owner = ctx.signal;
     const request = source?.phase === "message" && startup(source, ctx, message.details === source.ticket && message.content === "[Remote prompt]");
@@ -200,7 +189,7 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
         const text = request.prompt.text;
         try { ctx.ui.notify(`Phone: ${text}`, "info"); }
         catch { /* A failed notification must not change the receipt. */ }
-        releaseDesk();
+        if (cycle) cycle.startup = undefined; // normal Pi queue rules from here
         finish("started");
         return { message: { ...message, content: text, details: "accepted", display: true } };
       }
@@ -223,14 +212,18 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
     if (cancelledRun && ctx.signal === cancelledRun && ctx.hasPendingMessages()) ctx.abort();
     reset();
   });
-  function settled() {
+  pi.on("agent_settled", () => {
     discard();
     cancelledRun = undefined;
-    releaseDesk();
     reset();
-  }
-  pi.on("agent_settled", settled);
-  pi.on("session_shutdown", () => { command = undefined; settling = undefined; settled(); });
+  });
+  pi.on("session_shutdown", () => {
+    command = undefined;
+    if (cycle) complete(cycle);
+    discard();
+    cancelledRun = undefined;
+    reset();
+  });
   pi.on("session_tree", reset);
   pi.on("ui_prompt_start", () => { waiting = true; finish("rejected"); });
   pi.on("ui_prompt_end", () => { waiting = false; });
@@ -238,7 +231,7 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
   pi.on("session_compact", () => { compacting = false; });
   pi.on("session_compact_failed", () => { compacting = false; });
   return {
-    get run() { return run; }, execute,
+    get run() { return run; }, available, execute,
     observe(ctx: ExtensionCommandContext) {
       command = ctx;
       trackRun();

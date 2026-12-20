@@ -1,17 +1,18 @@
 import assert from "node:assert/strict";
-import { AsyncLocalStorage } from "node:async_hooks";
+import { setImmediate as flush } from "node:timers/promises";
 import test from "node:test";
 import { commandLifetime, controlLifetime, control } from "../src/control.ts";
 
 // Pi Remote's delayed/deferred submission fixture, with a second pause at
 // Inky's live connection check. Only a ticket can enter either pause.
-function fixture(defer = false) {
+function fixture(defer = false, inline = false) {
   const events = {}, receipts = [], tickets = [], checks = [];
   let run, release, idle, preparing = false;
   const ctx = {
     get signal() { return run?.signal; }, isIdle: () => !run && !preparing,
     hasPendingMessages: () => !!ctx.pending,
-    waitForIdle: () => (idle ??= Promise.withResolvers()).promise,
+    // Like Pi, a new wait during agent_settled returns immediately.
+    waitForIdle: () => ctx.isIdle() ? Promise.resolve() : (idle ??= Promise.withResolvers()).promise,
     ui: {
       getEditorText: () => ctx.draft ?? "", notify() {},
       onTerminalInput(fn) {
@@ -44,14 +45,15 @@ function fixture(defer = false) {
       tickets.push(value);
       const message = { role: "custom", ...value };
       preparing = !defer;
-      const resume = () => {
+      const prepare = () => emit("before_agent_start", { messageType: "custom", message });
+      if (inline) prepare();
+      release = () => {
         run = new AbortController();
-        emit("before_agent_start", { messageType: "custom", message });
+        if (!inline) prepare();
         preparing = false;
         emit("agent_start");
         return deliver(message);
       };
-      release = defer ? resume : AsyncLocalStorage.bind(resume);
     },
   };
   const send = ({ receipt, check }) => {
@@ -98,6 +100,23 @@ test("only the matching live confirmation releases text once", async () => {
   await f.execute({ id });
   assert.equal(f.receipts.at(-1).status, "rejected");
   assert.equal(f.tickets.length, 1);
+});
+
+test("preparation may run inside sendMessage or after it, with or without cancellation", async () => {
+  for (const inline of [true, false]) {
+    for (const cancel of [true, false]) {
+      const f = fixture(false, inline);
+      const id = await f.execute();
+      if (cancel) f.remote.reply(id, "grant", false);
+      const delivery = f.release();
+      f.remote.reply(id, "grant", true);
+      assert.equal(await delivery, cancel ? "[Remote prompt cancelled]" : "private request");
+      assert.equal(f.ctx.signal.aborted, cancel);
+      assert.equal(f.receipts.length, 1);
+      assert.equal(f.receipts[0].status, cancel ? "uncertain" : "started");
+      f.settle();
+    }
+  }
 });
 
 test("Escape ends confirmation without a phone reply; late desk input waits for settlement", async () => {
@@ -177,6 +196,87 @@ test("no phone trigger can be deferred while desk settlement or its cleanup is p
   f.remote.reply(id, "grant", true);
   assert.equal(await delivery, "private request");
   f.settle();
+});
+
+test("only the busy-time idle promise releases cancelled desk input, not any lifecycle hook", async () => {
+  for (const stage of ["prepare", "confirm", "abort", "revoked", "cleanup"]) {
+    for (const streamingBehavior of ["steer", "followUp"]) {
+      const f = fixture();
+      const id = await f.execute();
+      const delivery = stage !== "prepare" && f.release();
+      if (stage === "abort" || stage === "cleanup") f.ctx.abort();
+      if (stage === "revoked") f.remote.bind();
+      const order = [];
+      const desk = async () => {
+        await f.emit("input", { source: "interactive", streamingBehavior });
+        order.push("next desk hook");
+      };
+      const early = stage !== "cleanup" && desk();
+      assert.equal(await (delivery || f.release()), "[Remote prompt cancelled]");
+      f.beginSettlement();
+      assert(f.ctx.isIdle());
+      assert(!f.remote.available(f.ctx));
+      await f.ctx.waitForIdle(); // too late to register a new waiter
+      const submitted = early || desk(); // a delayed earlier hook may only now reach Inky
+      f.remote.reply(id, "grant", true);
+      await flush();
+      assert.deepEqual(order, [], stage);
+      if (stage !== "revoked") await f.execute();
+      assert.equal(f.tickets.length, 1);
+      order.push("last settlement hook");
+      await flush();
+      assert.equal(order.length, 1);
+      order.push("deferred cleanup");
+      f.finishSettlement();
+      await submitted;
+      assert(f.remote.available(f.ctx));
+      assert.deepEqual(order, ["last settlement hook", "deferred cleanup", "next desk hook"]);
+      assert(!f.receipts.some(r => r.status === "started"));
+    }
+  }
+});
+
+test("a detached idle waiter cannot release a new session's desk input", async () => {
+  const f = fixture();
+  const old = Promise.withResolvers();
+  f.ctx.waitForIdle = () => old.promise;
+  await f.execute();
+  const first = f.emit("input", { source: "interactive", streamingBehavior: "steer" });
+  f.emit("session_shutdown");
+  await first;
+  f.failPreparation();
+  const current = Promise.withResolvers();
+  f.ctx.waitForIdle = () => current.promise;
+  f.remote.observe(f.ctx);
+  f.remote.bind("share", f.grant);
+  await f.execute();
+  let resumed = false;
+  const second = f.emit("input", { source: "interactive", streamingBehavior: "followUp" }).then(() => { resumed = true; });
+  old.resolve();
+  await flush();
+  assert(!resumed);
+  f.failPreparation();
+  current.resolve();
+  await second;
+  assert(resumed);
+  assert.equal(f.receipts.length, 2);
+});
+
+test("accepted prompts allow normal desk input but keep other phone prompts out through cleanup", async () => {
+  const f = fixture();
+  const id = await f.execute();
+  const delivery = f.release();
+  f.remote.reply(id, "grant", true);
+  assert.equal(await delivery, "private request");
+  assert.equal(f.emit("input", { source: "interactive", streamingBehavior: "steer" }), undefined);
+  f.beginSettlement();
+  await f.execute();
+  assert.equal(f.tickets.length, 1);
+  f.finishSettlement();
+  await flush();
+  await f.execute();
+  assert.equal(f.tickets.length, 2);
+  f.failPreparation();
 });
 
 test("only accepted Inky messages enter later model requests", () => {

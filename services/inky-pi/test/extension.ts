@@ -1,4 +1,4 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { createAssistantMessageEventStream, type AssistantMessage, type ToolCall } from "@earendil-works/pi-ai";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Type } from "typebox";
@@ -120,15 +120,38 @@ export default function fixture(pi: ExtensionAPI) {
       if (await deskReady(ctx) && before === state()) ctx.ui.notify("Admission left Pi unchanged");
     },
   });
+  let testEscape = false, defer = false, settlementProbe = false;
+  let checkCleanup = false, cleanupDone = false;
   // Register before Inky: an earlier input handler can be awaiting work
   // while the terminal is apparently idle and the core editor is empty.
   pi.on("input", async (event, ctx) => {
-    if (event.text === "Combined desk submission") ctx.ui.setStatus("combined", "Combined input started");
+    if (event.text === "After Escape") ctx.ui.notify("Input after Escape");
+    if (event.text === "Combined desk submission") {
+      checkCleanup = true;
+      ctx.ui.setStatus("combined", "Combined input started");
+    }
     if (event.source !== "interactive" || !["Prepare at desk", "Desk during confirmation"].includes(event.text)) return;
-    ctx.ui.notify(event.text === "Prepare at desk" ? "Preparing desk input" : "Desk preflight during confirmation");
-    await sleep(2500);
+    await pause(ctx, event.text === "Prepare at desk" ? "Preparing desk input" : "Desk preflight during confirmation");
   });
-  let testEscape = false, defer = false, settlementProbe = false;
+  // The driver releases each hook only after it observes the required state.
+  async function pause(ctx: ExtensionContext, phase: string, key = "~") {
+    await new Promise<void>(resolve => {
+      const off = ctx.ui.onTerminalInput(data => {
+        if (data !== key) return;
+        off();
+        resolve();
+        if (key === "~") return { consume: true };
+      });
+      ctx.ui.notify(phase);
+    });
+  }
+  pi.registerCommand("fixture-cleanup", {
+    description: "Wait for the test driver after the last settlement handler",
+    async handler(_, ctx) {
+      await pause(ctx, "Deferred cleanup");
+      cleanupDone = true;
+    },
+  });
   pi.on("before_agent_start", async (event, ctx) => {
     if (!settlementProbe) return;
     settlementProbe = false;
@@ -145,18 +168,22 @@ export default function fixture(pi: ExtensionAPI) {
   });
   registerInky(pi, new URL("./helper.mjs", import.meta.url));
   pi.on("agent_settled", async (_, ctx) => {
+    if (checkCleanup) {
+      checkCleanup = false;
+      pi.sendUserMessage("/fixture-cleanup", { expandPromptTemplates: true });
+      await pause(ctx, "Later settlement hook");
+    }
     if (!defer) return;
     defer = false;
-    ctx.ui.notify("Holding settlement");
-    await sleep(3000);
+    await pause(ctx, "Holding settlement");
     settlementProbe = true;
     ctx.ui.notify("Leaving settlement");
   });
   pi.on("message_end", async ({ message }, ctx) => {
     if (!testEscape || message.role !== "custom" || message.customType !== "inky-prompt" || !ctx.signal?.aborted) return;
     testEscape = false;
-    ctx.ui.notify("Finishing cancelled startup");
-    await sleep(1200);
+    if (checkCleanup) await pause(ctx, "Combined cancellation", "\x1b");
+    else await pause(ctx, "Finishing cancelled startup");
   });
   // These handlers run *after* Inky. Phone messages must skip the first
   // hook and reserve their run before entering the slow startup hook.
@@ -167,7 +194,8 @@ export default function fixture(pi: ExtensionAPI) {
     }
     if (event.source === "interactive" && ["Keep desk submission", "Combined desk submission"].includes(event.text)) {
       ctx.ui.setStatus("combined", undefined);
-      ctx.ui.notify(ctx.isIdle() && event.streamingBehavior ? `Resumed safely: ${event.text}` : "Desk resumed too soon");
+      const ready = event.text !== "Combined desk submission" || cleanupDone;
+      ctx.ui.notify(ready && ctx.isIdle() && event.streamingBehavior ? `Resumed safely: ${event.text}` : "Desk resumed too soon");
       await sleep(500);
     }
     if (event.source === "interactive" && event.text === "Handle locally") {
@@ -177,8 +205,7 @@ export default function fixture(pi: ExtensionAPI) {
   });
   pi.on("before_agent_start", async (event, ctx) => {
     if (!race || event.messageType !== "custom" || event.message.customType !== "inky-prompt") return;
-    ctx.ui.notify("Holding Inky startup");
-    await sleep(2000);
+    await pause(ctx, "Holding Inky startup");
     race = false;
   });
   pi.on("session_start", (_, ctx) => ctx.ui.setStatus("fixture", "Fixture ready"));

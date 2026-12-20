@@ -154,7 +154,7 @@ export function registerInky(pi: ExtensionAPI, helper: URL, connect = attach) {
     try {
       const { id, ctx, approval } = shared;
       if (approval && approval.until <= Date.now()) return approve();
-      const busy = !ctx.isIdle();
+      const busy = !prompts.available(ctx);
       const leaf = ctx.sessionManager.getLeafId();
       // Finalization may persist after message_end (including other async hooks).
       if (poll && shared.busy === busy && shared.leaf === leaf) return;

@@ -33,6 +33,8 @@ function Chat({ chat }: { chat: Conversation }) {
 const outcomes = {
   unsent: "Prompt not sent. Check the terminal and try again.",
   sending: "Sending prompt…",
+  other: "Another prompt is pending.",
+  previous: "A prior prompt has an uncertain outcome. Check chat before sending again.",
   started: "Prompt started.",
   rejected: "Prompt rejected. Check for desk input or a change of run.",
   uncertain: "Prompt outcome uncertain. Check chat before sending again.",

@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { createConnection } from "node:net";
 import { fileURLToPath } from "node:url";
 import { local, messages } from "./local.ts";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import QRCode from "qrcode";
 
@@ -31,10 +31,11 @@ export function helperOptions(origin: string) {
 
 // A session socket is a lease: even SIGKILL closes it. The detached helper
 // survives the terminal that launched it, but not the last lease.
-function attach(origin: string, helper: URL) {
+function attach(origin: string, helper: URL, lost: () => void) {
   const { path } = local(origin);
   let closed = false;
   let ready = false;
+  let publish: ReturnType<typeof messages> | undefined;
   let retry: NodeJS.Timeout | undefined;
   let lastLaunch = -Infinity;
   let delay = 100;
@@ -44,6 +45,7 @@ function attach(origin: string, helper: URL) {
     const send = messages(socket, message => {
       if (message.ready === true) {
         ready = true;
+        publish = send;
         delay = 100;
       }
     });
@@ -58,6 +60,8 @@ function attach(origin: string, helper: URL) {
     });
     socket.once("close", () => {
       ready = false;
+      publish = undefined;
+      if (!closed) lost();
       if (!closed) retry = setTimeout(() => { lease = connect(); }, delay).unref();
       delay = Math.min(2000, delay * 2);
     });
@@ -67,6 +71,11 @@ function attach(origin: string, helper: URL) {
   return {
     origin, path,
     get ready() { return ready; },
+    send(state: object) {
+      if (!publish || !lease.writable || lease.writableLength > 8192) { lease.destroy(); return false; }
+      publish(state);
+      return true;
+    },
     close() { closed = true; clearTimeout(retry); lease.destroy(); },
   };
 }
@@ -78,17 +87,39 @@ export default function inky(pi: ExtensionAPI) {
 export function registerInky(pi: ExtensionAPI, helper: URL) {
   let cancel: (() => void) | undefined;
   let session: ReturnType<typeof attach> | undefined;
+  let shared: ExtensionContext | undefined;
+  function end(lost = false) {
+    if (!shared) return;
+    shared.ui.setWidget("inky", undefined);
+    if (lost) shared.ui.notify("Sharing stopped. Check the Inky helper.", "warning");
+    shared = undefined;
+  }
+  function update() {
+    if (!shared) return;
+    const name = (pi.getSessionName() || "Untitled").slice(0, 128);
+    if (!session?.send({ name, busy: !shared.isIdle() })) end(true);
+  }
+  pi.on("session_info_changed", update);
+  pi.on("agent_start", update);
+  pi.on("agent_settled", update);
   pi.on("session_start", () => {
-    if (!session && process.env.INKY_ORIGIN) session = attach(process.env.INKY_ORIGIN, helper);
+    if (!session && process.env.INKY_ORIGIN) session = attach(process.env.INKY_ORIGIN, helper, () => end(true));
   });
   pi.on("session_shutdown", () => {
+    end();
     cancel?.();
     session?.close();
     session = undefined;
   });
   pi.registerCommand("inky", {
-    description: "Link a phone or use /inky forget to remove one",
+    description: "Link a phone, forget a phone, share or unshare this terminal",
     async handler(args, ctx) {
+      const action = args.trim();
+      if (action === "unshare") {
+        if (shared) session?.send({ unshare: true });
+        end();
+        return;
+      }
       if (ctx.mode !== "tui" || !process.env.INKY_ORIGIN) {
         ctx.ui.notify("Set INKY_ORIGIN to your Inky web origin and run /inky in interactive Pi.", "error");
         return;
@@ -102,6 +133,15 @@ export function registerInky(pi: ExtensionAPI, helper: URL) {
         ctx.ui.notify("Restart Pi with your Inky origin.", "error");
         return;
       }
+      if (action === "share") {
+        if (shared) return ctx.ui.notify("Already sharing this terminal.", "info");
+        if (!active.ready) return ctx.ui.notify("Helper unavailable. Retry /inky share.", "warning");
+        shared = ctx;
+        ctx.ui.setWidget("inky", ["● Shared with linked phones · Read-only · /inky unshare"]);
+        update();
+        return;
+      }
+      if (action && action !== "forget") return ctx.ui.notify("Use /inky, /inky forget, /inky share or /inky unshare.", "warning");
       const { origin, path } = active;
       await ctx.ui.custom<void>((tui, theme, kb, done) => {
         let lines = ["Starting Inky…"];

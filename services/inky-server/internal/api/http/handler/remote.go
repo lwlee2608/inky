@@ -1,0 +1,163 @@
+package handler
+
+import (
+	"context"
+	"crypto/rand"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
+	"github.com/gin-gonic/gin"
+	"golang.org/x/time/rate"
+
+	"github.com/lwlee2608/inky/internal/auth"
+)
+
+// Each helper multiplexes its readers over its authenticated presence socket.
+// No terminal fields exist in the relay protocol.
+type relay struct {
+	conn   *websocket.Conn
+	ctx    context.Context
+	routes sync.Map // random connection ID -> *route
+}
+
+type packet struct {
+	ID        string `json:"id"`
+	Exchange  string `json:"exchange,omitempty"`
+	Signature string `json:"signature,omitempty"`
+	Enc       string `json:"enc,omitempty"`
+	CT        string `json:"ct,omitempty"`
+}
+
+type route struct {
+	in   chan packet
+	stop context.CancelFunc
+}
+
+func (h *relay) read() {
+	h.conn.SetReadLimit(24 << 10)
+	budget := rate.NewLimiter(128, 256)
+	for {
+		var msg packet
+		if wsjson.Read(h.ctx, h.conn, &msg) != nil || !budget.Allow() {
+			return
+		}
+		if value, ok := h.routes.Load(msg.ID); ok {
+			r := value.(*route)
+			select {
+			case r.in <- msg:
+			default:
+				r.stop()
+			}
+		}
+	}
+}
+
+func (h *relay) send(frame any) error {
+	ctx, cancel := context.WithTimeout(h.ctx, 3*time.Second)
+	defer cancel()
+	return wsjson.Write(ctx, h.conn, frame)
+}
+
+func (s *Invites) Remote(c *gin.Context) {
+	if c.GetHeader("Origin") != s.WebOrigin {
+		c.Status(http.StatusForbidden)
+		return
+	}
+	if !s.remoteRequests.Allow() {
+		c.Status(http.StatusTooManyRequests)
+		return
+	}
+	select {
+	case s.readers <- struct{}{}:
+		defer func() { <-s.readers }()
+	default:
+		c.Status(http.StatusTooManyRequests)
+		return
+	}
+	browser, key := sessionCookies(c)
+	user, err := s.Auth.Current(c.Request.Context(), browser, key)
+	if err != nil {
+		sessionError(c, err)
+		return
+	}
+	conn, err := websocket.Accept(c.Writer, c.Request, &websocket.AcceptOptions{OriginPatterns: []string{s.WebOrigin}})
+	if err != nil {
+		return
+	}
+	defer conn.CloseNow()
+	conn.SetReadLimit(1024)
+	ctx, stop := context.WithCancel(c.Request.Context())
+	defer stop()
+	start, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	var claim struct{ View, Computer, Phone, Invitation string }
+	if wsjson.Read(start, conn, &claim) != nil {
+		return
+	}
+	login := auth.SignIn{Browser: browser, Key: key, Account: user.GithubID, View: claim.View, Origin: s.WebOrigin}
+	link := auth.Link{Computer: claim.Computer, Phone: claim.Phone, Invitation: claim.Invitation}
+	reader, err := s.Auth.Follow(ctx, login, link)
+	if err != nil {
+		return
+	}
+	defer s.Auth.Leave(reader)
+	value, ok := s.relays.Load(reader.Remote)
+	if !ok {
+		return
+	}
+	h := value.(*relay)
+	id := rand.Text()
+	r := &route{make(chan packet, 4), stop}
+	h.routes.Store(id, r)
+	defer h.send(gin.H{"id": id, "close": true})
+	defer h.routes.Delete(id)
+	defer context.AfterFunc(reader.Context(), stop)()
+	if !s.Auth.Live(reader) || h.send(gin.H{"id": id, "phone": link.Phone, "invitation": link.Invitation, "view": login.View}) != nil {
+		return
+	}
+	var hello packet
+	select {
+	case <-start.Done():
+		return
+	case hello = <-r.in:
+	}
+	if len(hello.Exchange) != 88 || !s.Auth.Live(reader) || wsjson.Write(start, conn, gin.H{"id": id, "remote": reader.Remote, "exchange": hello.Exchange, "signature": hello.Signature}) != nil {
+		return
+	}
+	var proof packet
+	if wsjson.Read(start, conn, &proof) != nil || len(proof.Exchange) != 88 || !verifies(link.Phone, proof.Signature,
+		"inky/remote/phone", s.WebOrigin, login.AccountID(), login.View, link.Computer, link.Phone, link.Invitation, reader.Remote, id, hello.Exchange, proof.Exchange) || !s.Auth.Live(reader) {
+		return
+	}
+	if h.send(packet{ID: id, Exchange: proof.Exchange, Signature: proof.Signature}) != nil {
+		return
+	}
+	// After key confirmation this is a read-only stream. Reject any input.
+	live := conn.CloseRead(reader.Context())
+	go func() { pingUntilClosed(live, conn, 5*time.Second); stop() }()
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-live.Done():
+			return
+		case <-tick.C:
+			if !s.Auth.Live(reader) {
+				return
+			}
+		case msg := <-r.in:
+			if msg.CT == "" || !s.Auth.Live(reader) {
+				return
+			}
+			write, done := context.WithTimeout(live, 3*time.Second)
+			err := wsjson.Write(write, conn, packet{ID: id, Enc: msg.Enc, CT: msg.CT})
+			done()
+			if err != nil {
+				return
+			}
+		}
+	}
+}

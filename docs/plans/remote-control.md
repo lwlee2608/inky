@@ -24,7 +24,7 @@
 
 ## Progress
 
-Active: 1 · 0/13 tasks
+Active: 1 · 4/13 tasks
 
 ### Slice 1 — See which terminals are shared
 
@@ -32,10 +32,10 @@ A linked phone sees live terminal names and busy status, not private terminals.
 
 **Blocked by:** none
 
-- [ ] Add /inky share and /inky unshare with a visible read-only indicator and automatic teardown. Preserve /inky and /inky forget (services/inky-pi).
-- [ ] Route bounded encrypted traffic only for live sign-ins and confirmed links. Cut off stale connections on logout, expiry, unlink or removal. Preserve presence for existing clients (services/inky-server).
-- [ ] Verify both devices against current local approvals and committed links. Update access on link changes even if the helper stays online. List shares, clear stale views and refresh on reconnect (services/inky-pi, services/inky-web).
-- [ ] Add the local test-remote target to the pairing fixture. Each slice adds its own CASE check. Fail if no check runs (services/inky-server, services/inky-web).
+- [x] Add /inky share and /inky unshare with a visible read-only indicator and automatic teardown. Preserve /inky and /inky forget (services/inky-pi).
+- [x] Route bounded encrypted traffic only for live sign-ins and confirmed links. Cut off stale connections on logout, expiry, unlink or removal. Preserve presence for existing clients (services/inky-server).
+- [x] Verify both devices against current local approvals and committed links. Update access on link changes even if the helper stays online. List shares, clear stale views and refresh on reconnect (services/inky-pi, services/inky-web).
+- [x] Add the local test-remote target to the pairing fixture. Each slice adds its own CASE check. Fail if no check runs (services/inky-server, services/inky-web).
 
 **Verify:** `make -C services/inky-server test-remote CASE=list` — Share one of two terminals. Only linked profiles see its name and status. Unshare removes it. Disconnect only the phone. Forget it from Pi. After reconnect, only the other linked phone sees a new share.
 

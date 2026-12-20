@@ -85,7 +85,7 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
   // Pi 1.10.0 clears busy before settlement hooks. Register the idle wait
   // while busy to cover those hooks, deferred work and failed preparation.
   let command: ExtensionCommandContext | undefined;
-  type Cycle = { idle: Promise<void>; release: () => void; startup?: Submission };
+  type Cycle = { idle: Promise<void>; release: () => void; startup?: Submission; stopping?: boolean };
   let cycle: Cycle | undefined;
   function complete(current: Cycle) {
     if (cycle !== current) return;
@@ -121,13 +121,13 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
     return input === request && Date.now() < request.deadline && active(ctx) && valid(request.command, ctx);
   }
   async function stop(request: Pending, ctx: ExtensionContext) {
-    if (!await confirm(request, signal) || !ready(request, ctx)) {
+    if (!await confirm(request, signal) || !ready(request, ctx) || !cycle) {
       if (input === request) finish("rejected");
       return;
     }
-    // Interactive abort drains Pi's queues into the editor before signalling.
-    // Never invoke it to cancel our own pending input.
-    request.stopping = true;
+    // Abort restores queued text but skips new submissions during cleanup.
+    // Protect desk input until idle, even if the phone receipt expires.
+    cycle.stopping = request.stopping = true;
     try {
       ctx.abort();
       if (!signal?.aborted) finish("uncertain");
@@ -172,7 +172,9 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
   pi.on("input", event => {
     if (input) input.competing = true;
     // Hold desk submissions, not extension input that Pi may be awaiting.
-    if (event.source !== "interactive" || !event.streamingBehavior || !cycle?.startup) return;
+    if (event.source !== "interactive" || !event.streamingBehavior || !cycle) return;
+    if (cycle.stopping) return cycle.idle;
+    if (!cycle.startup) return;
     const { idle } = cycle;
     finish("rejected"); // unblock confirmation before waiting for settlement
     return idle;

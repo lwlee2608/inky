@@ -160,6 +160,45 @@ test("stop waits for an aborted settlement and never reports a different run as 
   }
 });
 
+test("desk submissions wait for Stop cleanup, even after the receipt expires", async t => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 100000 });
+  for (const streamingBehavior of ["steer", "followUp"]) {
+    for (const expired of [false, true]) {
+      const f = fixture();
+      f.start();
+      const desk = { source: "interactive", streamingBehavior };
+      f.ctx.pending = "before stop";
+      const refused = await f.execute(stop);
+      assert.deepEqual(f.receipts.shift(), { id: refused, status: "rejected" });
+      assert.equal(f.ctx.pending, "before stop");
+      assert.equal(f.emit("input", desk), undefined);
+      f.ctx.pending = undefined;
+      const id = crypto.randomUUID();
+      const delivery = f.execute({ ...stop, id });
+      f.remote.reply(id, "grant", true);
+      await delivery;
+      assert(f.ctx.signal.aborted);
+      if (expired) t.mock.timers.tick(10000);
+      assert.equal(f.emit("input", { ...desk, source: "extension" }), undefined);
+      const resumed = [];
+      const submit = async () => { await f.emit("input", desk); resumed.push(f.ctx.isIdle()); };
+      const during = submit();
+      await flush();
+      assert.deepEqual(resumed, []);
+      f.beginSettlement();
+      const late = submit();
+      await flush();
+      assert.deepEqual(resumed, []);
+      assert.deepEqual(f.receipts, [{ id, status: expired ? "uncertain" : "stopped" }]);
+      f.finishSettlement();
+      await Promise.all([during, late]);
+      assert.deepEqual(resumed, [true, true]);
+      f.start();
+      assert.equal(f.emit("input", desk), undefined);
+    }
+  }
+});
+
 for (const command of [steer, stop]) {
   test(`${command.action} requires an active, matching and unblocked run`, async () => {
     const f = fixture();

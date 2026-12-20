@@ -719,11 +719,19 @@ async function run(browser) {
   await text("Holding turn").waitFor();
   await editor.fill("Keep phone draft");
   await button("Stop").click();
-  await phone.getByText("Run stopped.").waitFor();
+  await desk.wait(/Holding Stop cleanup/);
+  await desk.type("During Stop");
+  await desk.wait(/Desk submission during Stop/);
+  desk.send("-l", "~");
   await desk.wait(/Settled 2 · Model requests 3 · Aborted/);
+  await desk.wait(/Resumed safely: During Stop/);
+  await phone.getByText("Run stopped.").waitFor();
+  await desk.wait(/Settled 3 · Model requests 4/);
+  await text("During Stop").waitFor();
+  assert.equal(await text("During Stop").count(), 1);
   await button(/Redirect.*Idle/).waitFor();
   assert.equal(await phone.getByRole("textbox", { name: "Prompt Pi" }).inputValue(), "Keep phone draft");
-  console.log("run: Stop waited for an aborted settlement and kept the phone draft");
+  console.log("run: desk input during Stop ran once after settlement; the phone draft survived");
 
   await desk.type("Hold run three");
   await button("Stop").waitFor();
@@ -737,7 +745,7 @@ async function run(browser) {
   assert.equal(await text("Separate desk draft").count(), 0);
   desk.send("-l", "~");
   await text("Queued at desk").waitFor();
-  assert((await desk.wait(/Settled 3 · Model requests 5/)).includes("Separate desk draft"));
+  assert((await desk.wait(/Settled 4 · Model requests 6/)).includes("Separate desk draft"));
   assert.equal(await text("Queued at desk").count(), 1);
   console.log("run: Stop refused with desk input, Pi consumed the queue once and kept the separate draft");
 }

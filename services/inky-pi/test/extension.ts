@@ -147,6 +147,7 @@ export default function fixture(pi: ExtensionAPI) {
   // while the terminal is apparently idle and the core editor is empty.
   pi.on("input", async (event, ctx) => {
     if (event.text === "After Escape") ctx.ui.notify("Input after Escape");
+    if (event.text === "During Stop" && event.streamingBehavior) ctx.ui.notify("Desk submission during Stop");
     if (event.text === "Combined desk submission") {
       checkCleanup = true;
       ctx.ui.setStatus("combined", "Combined input started");
@@ -201,6 +202,9 @@ export default function fixture(pi: ExtensionAPI) {
     ctx.ui.notify("Leaving settlement");
   });
   pi.on("message_end", async ({ message }, ctx) => {
+    if (message.role === "assistant" && message.stopReason === "aborted" && message.content.some(block => block.type === "text" && block.text === "Holding turn")) {
+      await pause(ctx, "Holding Stop cleanup");
+    }
     if (!testEscape || message.role !== "custom" || message.customType !== "inky-prompt" || !ctx.signal?.aborted) return;
     testEscape = false;
     if (checkCleanup) await pause(ctx, "Combined cancellation", "\x1b");
@@ -213,7 +217,7 @@ export default function fixture(pi: ExtensionAPI) {
       ctx.ui.notify("Unexpected phone input hook");
       await sleep(800);
     }
-    if (event.source === "interactive" && ["Keep desk submission", "Combined desk submission"].includes(event.text)) {
+    if (event.source === "interactive" && ["Keep desk submission", "Combined desk submission", "During Stop"].includes(event.text)) {
       ctx.ui.setStatus("combined", undefined);
       const ready = event.text !== "Combined desk submission" || cleanupDone;
       ctx.ui.notify(ready && ctx.isIdle() && event.streamingBehavior ? `Resumed safely: ${event.text}` : "Desk resumed too soon");

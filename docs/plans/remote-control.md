@@ -25,7 +25,7 @@
 
 ## Progress
 
-Active: 5 · 11/13 tasks
+Active: 5 · 13/13 tasks
 
 ### Slice 1 — See which terminals are shared
 
@@ -99,8 +99,8 @@ Answer or cancel a live Ask User form from the approved phone or the desk.
 
 **Blocked by:** 4
 
-- [ ] Port the optional Ask User integration. Keep unsupported or oversized forms at the desk. Preserve local control withdrawal even when a form owns the editor (services/inky-pi).
-- [ ] Support batches, multiple selections, previews, custom answers, notes and cancellation. Clear closed forms and document the full workflow (services/inky-web, docs).
+- [x] Port the optional Ask User integration. Keep unsupported or oversized forms at the desk. Preserve local control withdrawal even when a form owns the editor (services/inky-pi).
+- [x] Support batches, multiple selections, previews, custom answers, notes and cancellation. Clear closed forms and document the full workflow (services/inky-web, docs).
 
 **Verify:** `make -C services/inky-server test-remote CASE=questions` — Answer a multi-select form from the phone. Answer the next one at the desk first. Pi receives one result per form. A late phone response cannot answer the next form.
 

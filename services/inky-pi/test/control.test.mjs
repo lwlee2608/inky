@@ -64,7 +64,7 @@ function fixture(defer = false, inline = false) {
     if (check) checks.push(check);
     return true;
   };
-  const remote = control(pi, send);
+  const remote = control(pi, send, () => ctx.ask);
   const grant = { id: "grant", until: Date.now() + controlLifetime };
   remote.observe(ctx);
   remote.bind("share", grant);
@@ -86,6 +86,45 @@ function fixture(defer = false, inline = false) {
 const turn = { outcome: "completed", entries: [{ type: "custom", customType: "earlier" }], context: { pendingMessages: [] } };
 const stop = { action: "stop", text: undefined };
 const steer = { action: "steer" };
+
+test("a response needs the exact live form, approval and run after confirmation; no replay or editor input", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: 100000 });
+  for (const event of ["accepted", "invalid", "desk", "replacement", "withdraw", "expired", "abort", "disconnect", "timeout"]) {
+    const f = fixture();
+    f.start();
+    f.emit("ui_prompt_start");
+    f.ctx.draft = "Keep this draft";
+    const delivered = [];
+    const questionnaire = crypto.randomUUID();
+    f.ctx.ask = { view: { id: questionnaire }, respond(id, value) {
+      delivered.push([id, value]);
+      return event !== "invalid";
+    } };
+    const request = { id: crypto.randomUUID(), action: "answer", questionnaire, text: undefined, response: { cancelled: true } };
+    for (const change of [{ text: "prompt" }, { questionnaire: crypto.randomUUID() }, { response: null },
+      { response: { answers: [{ custom: "🦊".repeat(250) }] } }]) {
+      await f.execute({ ...request, ...change, id: crypto.randomUUID() });
+      assert.equal(f.receipts.pop().status, "rejected");
+    }
+    const done = f.execute(request);
+    assert.deepEqual(f.checks, [request.id]);
+    if (event === "desk") f.emit("ui_prompt_end");
+    if (event === "replacement") f.ctx.ask.view.id = crypto.randomUUID();
+    if (event === "withdraw") f.remote.bind();
+    if (event === "expired") f.grant.until = Date.now();
+    if (event === "abort") f.ctx.abort();
+    if (event === "disconnect") f.remote.reply(request.id, "grant", false);
+    if (event === "timeout") t.mock.timers.setTime(Date.now() + commandLifetime);
+    f.remote.reply(request.id, "grant", true);
+    await done;
+    assert.equal(f.receipts[0].status === "answered", event === "accepted", event);
+    await f.execute(request);
+    assert.equal(f.receipts.at(-1).status, "rejected");
+    assert.deepEqual(delivered, ["accepted", "invalid"].includes(event) ? [[questionnaire, request.response]] : [], event);
+    assert.equal(f.ctx.draft, "Keep this draft");
+    assert.deepEqual(f.tickets, []);
+  }
+});
 
 test("steer joins the next completed turn once, preserving earlier boundary proposals", async () => {
   const f = fixture();

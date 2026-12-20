@@ -28,7 +28,7 @@ function fixture() {
       leaf = id;
     },
     emit: (name, event = {}) => events.emit(name, event, ctx),
-    read: () => snapshot(ctx),
+    read: form => snapshot(ctx, form),
   };
 }
 
@@ -260,6 +260,22 @@ test("a child completing after navigation cannot appear on another branch", () =
   f.emit("session_tree");
   f.emit("tool_execution_end", child);
   assert.deepEqual(f.read().tools, []);
+});
+
+test("only a waiting chat reserves room for the entire live questionnaire", () => {
+  const f = fixture();
+  const preview = "🦊".repeat(2400);
+  const form = { id: crypto.randomUUID(), questions: [{ question: "Which?", options: [{ label: "A", preview }, { label: "B" }] }] };
+  f.add({ role: "user", content: "x".repeat(11000) });
+  for (let i = 0; i < 8; i++) f.emit("tool_execution_start", { toolCallId: String(i), toolName: "\0".repeat(40) });
+  f.emit("ui_prompt_start");
+  const chat = f.read(form);
+  assert.deepEqual(chat.questionnaire, form);
+  assert(chat.truncated);
+  assert(Buffer.byteLength(JSON.stringify(chat)) <= 12800);
+  f.emit("ui_prompt_end");
+  assert.equal(f.read(form).questionnaire, undefined);
+  assert(f.read().messages[0].text.length > 10000);
 });
 
 test("oversized text and tool names stay bounded and preserve the latest reply", () => {

@@ -45,6 +45,9 @@ importers:
       '@types/ws':
         specifier: 8.18.2
         version: 8.18.2
+      pi-extensions:
+        specifier: github:lwlee2608/pi-extensions#11cd173dbdceda6efeda663d333381b1d32908c7
+        version: pi-extensions@https://codeload.github.com/lwlee2608/pi-extensions/tar.gz/11cd173dbdceda6efeda663d333381b1d32908c7
       typescript:
         specifier: ~6.0.2
         version: 6.0.3
@@ -654,6 +657,11 @@ packages:
 
   pause-stream@0.0.11:
     resolution: {integrity: sha512-e3FBlXLmN/D1S+zHzanP4E/4Z60oFAa3O051qt1pxa7DEJWKAyil6upYVXCWadEnuoqa4Pkc9oUx9zsxYeRv8A==}
+
+  pi-extensions@https://codeload.github.com/lwlee2608/pi-extensions/tar.gz/11cd173dbdceda6efeda663d333381b1d32908c7:
+    resolution: {gitHosted: true, integrity: sha512-z/9e0QA5yFAbBhwt/lnesLcIfk4DUUsGrEzz0eDHeIMWNEDimLVA36gcyNWkSKeQXZWxKT+lkWhUsInsd0PoYQ==, tarball: https://codeload.github.com/lwlee2608/pi-extensions/tar.gz/11cd173dbdceda6efeda663d333381b1d32908c7}
+    version: 0.0.0
+    engines: {node: '>=22.19.0'}
 
   pngjs@5.0.0:
     resolution: {integrity: sha512-40QW5YalBNfQo5yRYmiw7Yz6TKKVr3h6970B2YE+3fQpsWcrbj1PzJgxeJ19DRQjhMbKPIuMY8rFaXc8moolVw==}
@@ -1524,6 +1532,8 @@ snapshots:
   pause-stream@0.0.11:
     dependencies:
       through: 2.3.8
+
+  pi-extensions@https://codeload.github.com/lwlee2608/pi-extensions/tar.gz/11cd173dbdceda6efeda663d333381b1d32908c7: {}
 
   pngjs@5.0.0: {}
 

@@ -3,7 +3,13 @@ import { decode, encode, remoteProof, type Link } from "./devices";
 import type { Session } from "./scan";
 import { promptResult, type Action, type Outcome, type Receipt } from "./prompt-result";
 
+export type Questionnaire = { id: string; questions: { header?: string; question: string; multiSelect?: boolean;
+  options: { label: string; description?: string; preview?: string }[] }[] };
+export type Response = { cancelled: true } | {
+  answers: { selected: number[]; custom?: string; notes?: string }[]; globalNote?: string;
+};
 export type Conversation = {
+  questionnaire?: Questionnaire;
   messages: { role: "user" | "assistant"; text: string }[];
   tools: { name: string; status: "Running" | "Done" | "Failed" | "Unfinished" }[];
   waiting: boolean;
@@ -12,14 +18,27 @@ export type Conversation = {
 export type Control = { id: string; until: number; run: string; issued: number; pending?: string; challenge?: string;
   active?: boolean; pendingAction?: Action; receipt?: Receipt };
 export type Share = { id: string; name: string; busy: boolean; conversation?: Conversation; control?: Control };
-type Command = { action: "prompt" | "steer"; text: string } | { action: "stop" };
+type Command = { action: "prompt" | "steer"; text: string } | { action: "stop" } |
+  { action: "answer"; questionnaire: string; response: Response };
 export type Submit = (grant: Control, command: Command) => Promise<string | undefined>;
 export function validText(value: string) {
   // oxlint-disable-next-line no-control-regex -- never send terminal control characters
   return !!value.trim() && !/[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(value) && new TextEncoder().encode(JSON.stringify(value)).length <= 1000;
 }
 
+export function fitsResponse(response: Response) {
+  return new TextEncoder().encode(JSON.stringify(response)).length <= 1000 && ("cancelled" in response ||
+    [response.globalNote, ...response.answers.flatMap(a => [a.custom, a.notes])].every(s => s === undefined || validText(s)));
+}
+
 function valid(chat: Conversation) {
+  const form = chat.questionnaire;
+  const optional = (s?: string) => s === undefined || typeof s === "string";
+  if (form !== undefined && !(chat.waiting && typeof form.id === "string" && Array.isArray(form.questions) &&
+      form.questions.length && form.questions.length <= 8 && form.questions.every(q => typeof q.question === "string" &&
+        optional(q.header) && (q.multiSelect === undefined || typeof q.multiSelect === "boolean") && Array.isArray(q.options) &&
+        q.options.length >= 2 && q.options.length <= 8 && q.options.every(o => typeof o.label === "string" &&
+          optional(o.description) && optional(o.preview))))) return false;
   return typeof chat.waiting === "boolean" && typeof chat.truncated === "boolean" &&
     Array.isArray(chat.messages) && chat.messages.length <= 24 && chat.messages.every(m =>
       (m.role === "user" || m.role === "assistant") && typeof m.text === "string") &&
@@ -140,7 +159,10 @@ export function follow(session: Session, link: Link, show: (list?: Share[], subm
     }
     async function submit(control: Control, command: Command) {
       const { action } = command;
-      if (ended || request || !result || (action !== "stop" && !validText(command.text))) return;
+      if (ended || request || !result) return;
+      if (action === "answer") {
+        if (command.questionnaire !== list?.find(s => s.id === selected)?.conversation?.questionnaire?.id || !fitsResponse(command.response)) return;
+      } else if (action !== "stop" && !validText(command.text)) return;
       const id = crypto.randomUUID();
       request = { id, grant: control.id, action, timeout: window.setTimeout(end, action === "steer" ? 27000 : 12000) };
       show(list, submit, "sending", action);

@@ -89,7 +89,7 @@ export function serve(open: OpenStore) {
             const receipt = message.receipt as Receipt;
             if (!control.pending || receipt.id !== control.pending.id) return;
             clearTimeout(control.pending.timer);
-            control.receipt = { ...receipt, action: control.pending.action };
+            control.receipt = { ...receipt, action: control.pending.action, questionnaire: control.pending.questionnaire };
             control.pending = undefined;
           }
         } else {

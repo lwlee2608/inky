@@ -220,6 +220,29 @@ test("helper binds commands and final checks to one reader, approval, share and 
     assert.deepEqual(control.receipt, { id: current.id, action, status: "uncertain" });
     assert.deepEqual(frames.shift(), { id });
   }
+  const answerer = await connect("L".repeat(26));
+  const questionnaire = crypto.randomUUID();
+  const answer = () => ({ ...prompt(), action: "answer", questionnaire, text: undefined, response: { cancelled: true } });
+  Object.assign(share, { busy: true, active: false, conversation: { waiting: true, questionnaire: { id: questionnaire } } });
+  for (const change of [{ questionnaire: crypto.randomUUID() }, { text: "ambiguous" }, { response: { custom: "x".repeat(1000) } }]) {
+    const stale = { ...answer(), ...change };
+    await stream.receive(await answerer.seal(stale));
+    assert.deepEqual(control.receipt, { id: stale.id, action: "answer", status: "rejected" });
+    assert.deepEqual(dispatched, []);
+  }
+  const response = answer();
+  await stream.receive(await answerer.seal(response));
+  assert.deepEqual(dispatched.shift().prompt.response, response.response);
+  stream.check(share, response.id);
+  share.conversation.questionnaire.id = crypto.randomUUID();
+  await stream.receive(await answerer.seal({ id: response.id, confirm: control.pending.challenge }));
+  assert.deepEqual(dispatched.splice(0), [{ cancel: response.id, grant: grant.id }]);
+  assert.deepEqual(frames.shift(), { id: "L".repeat(26) });
+  const again = await connect("M".repeat(26));
+  await stream.receive(await again.seal({ ...response, questionnaire: share.conversation.questionnaire.id }));
+  assert.deepEqual(frames.shift(), { id: "M".repeat(26) });
+  assert.deepEqual(dispatched, []);
+  share.conversation = undefined;
   share.busy = share.active = false;
   const final = await connect("I".repeat(26));
   const delayed = prompt();

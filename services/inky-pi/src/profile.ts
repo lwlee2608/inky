@@ -30,13 +30,20 @@ export async function hasSecretService(bus: MessageBus) {
   } finally { bus.connection.stream.destroy(); }
 }
 
+// Both the probe and the native keyring run in this private helper.
+export function sessionBusAddress(env: NodeJS.ProcessEnv, socket: string) {
+  if (env.DBUS_SESSION_BUS_ADDRESS) return env.DBUS_SESSION_BUS_ADDRESS;
+  if (!lstatSync(socket, { throwIfNoEntry: false })) return null;
+  env.DBUS_SESSION_BUS_ADDRESS = `unix:path=${socket}`;
+  return env.DBUS_SESSION_BUS_ADDRESS;
+}
+
 async function keyring(id: string) {
   // An isolated HOME (including the fixture) must not touch the login keychain.
   if (process.env.HOME !== userInfo().homedir) return null;
   if (process.platform === "linux") {
-    const socket = `/run/user/${process.getuid?.()}/bus`;
-    if (!process.env.DBUS_SESSION_BUS_ADDRESS && !lstatSync(socket, { throwIfNoEntry: false })) return null;
-    const address = process.env.DBUS_SESSION_BUS_ADDRESS || `unix:path=${socket}`;
+    const address = sessionBusAddress(process.env, `/run/user/${process.getuid?.()}/bus`);
+    if (!address) return null;
     const match = /^unix:(path|abstract)=([^;,]+)(?:,guid=[a-f0-9]+)?$/i.exec(address);
     if (!match) throw new Error("Unsupported session bus");
     const path = (match[1] === "abstract" ? "\0" : "") + decodeURIComponent(match[2]);

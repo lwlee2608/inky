@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
-import { EventEmitter } from "node:events";
-import { Socket } from "node:net";
+import { EventEmitter, once } from "node:events";
+import { createServer, Socket } from "node:net";
 import { join } from "node:path";
 import test from "node:test";
-import { approved, hasSecretService, profile, recoverAccount } from "../src/profile.ts";
+import { approved, hasSecretService, profile, recoverAccount, sessionBusAddress } from "../src/profile.ts";
 
 const origin = "https://inky.test";
 function fixture(t) {
@@ -12,6 +12,22 @@ function fixture(t) {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
+
+test("native keyring and probe share the same Linux session bus", async t => {
+  const path = join(fixture(t), "bus");
+  const env = {};
+  assert.equal(sessionBusAddress(env, path), null);
+  assert.equal(env.DBUS_SESSION_BUS_ADDRESS, undefined);
+  const bus = createServer();
+  bus.listen(path);
+  await once(bus, "listening");
+  t.after(() => bus.close());
+  assert.equal(sessionBusAddress(env, path), `unix:path=${path}`);
+  assert.equal(env.DBUS_SESSION_BUS_ADDRESS, `unix:path=${path}`);
+  env.DBUS_SESSION_BUS_ADDRESS = "unix:abstract=custom";
+  assert.equal(sessionBusAddress(env, path), "unix:abstract=custom");
+  assert.equal(env.DBUS_SESSION_BUS_ADDRESS, "unix:abstract=custom");
+});
 
 test("a live session bus without Secret Service permits fallback, but access errors do not", async t => {
   const dir = fixture(t);

@@ -8,6 +8,7 @@ import (
 )
 
 var ErrDevice = errors.New("device unavailable")
+var ErrPhoneChanged = errors.New("browser key changed")
 
 type Link struct {
 	Computer   string `json:"computer"`
@@ -42,11 +43,14 @@ func (s *Service) commit(ctx context.Context, tx *sql.Tx, login SignIn, phone st
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if login.View == "" || b.viewID != login.View || b.githubID != login.Account {
+	if login.View == "" || b.viewID != login.View || b.githubID != login.Account || !b.authenticated(login.Key, s.now()) {
 		return ErrSignedOut
 	}
 	if phone != "" && b.phone != "" && b.phone != phone {
-		return ErrDevice
+		// End only this sign-in. Never transfer device trust or erase the
+		// previous phone's revocation handle when browser storage is lost.
+		b.key = ""
+		return ErrPhoneChanged
 	}
 	if phone != "" && b.marker != "" && phone != b.remembered {
 		_, err := tx.ExecContext(ctx, `INSERT INTO phone_browsers(marker,origin,github_id,phone)

@@ -64,6 +64,21 @@ func TestPairCommitAndRevocation(t *testing.T) {
 	if err = s.Link(ctx, a, link, v, live); err != nil {
 		t.Fatal(err)
 	}
+	changed := login("changed", 42)
+	if _, err := s.Devices(ctx, changed, "original", ""); err != nil {
+		t.Fatal(err)
+	}
+	stale := changed
+	stale.Key = "stale"
+	if _, err := s.Devices(ctx, stale, "replacement", ""); !errors.Is(err, ErrSignedOut) || s.View(changed.Browser, changed.Key, 42) == "" {
+		t.Fatal("a stale request signed out a newer session")
+	}
+	if err := s.Link(ctx, changed, Link{Phone: "replacement", Computer: "another", Invitation: "new"}, "", live); !errors.Is(err, ErrPhoneChanged) {
+		t.Fatal("new pairing accepted a changed key without a fresh login")
+	}
+	if got, err := s.Devices(ctx, spare, "", ""); err != nil || len(got.Links) != 1 || len(got.Devices) != 2 || s.View(changed.Browser, changed.Key, 42) != "" {
+		t.Fatal("changed key kept a session or left a partial link")
+	}
 	another := login("four", 42)
 	if _, err = s.Devices(ctx, another, link.Phone, ""); err != nil {
 		t.Fatal(err)

@@ -52,6 +52,7 @@ export async function inventory(session: Session, signal: AbortSignal, remove = 
     method: "POST", signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
     headers: { "Content-Type": "application/json" }, body: JSON.stringify({ view, phone, signature, remove }),
   });
+  if (response.status === 409) location.replace("/login?error=device");
   if (response.status === 401) location.replace("/login");
   if (!response.ok) throw new Error();
   const result: Inventory = await response.json();

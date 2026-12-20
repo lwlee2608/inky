@@ -66,6 +66,10 @@ func (s *Invites) Devices(c *gin.Context) {
 		return
 	}
 	result, err := s.Auth.Devices(ctx, login, request.Phone, request.Remove)
+	if err == auth.ErrPhoneChanged {
+		c.Status(http.StatusConflict)
+		return
+	}
 	if err == auth.ErrDevice {
 		c.Status(http.StatusForbidden)
 		return

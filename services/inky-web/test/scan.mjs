@@ -9,9 +9,10 @@ try {
   const pi = terminal(origin);
   browser = await chromium.launch({ channel: "chrome", args: ["--use-fake-device-for-media-stream"] });
   async function login(username) {
-    const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true });
-    phone.setDefaultTimeout(8000);
-    await phone.route("**/*", route => [origin, provider].includes(new URL(route.request().url()).origin) ? route.continue() : route.abort());
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true });
+    context.setDefaultTimeout(8000);
+    const phone = await context.newPage();
+    await context.route("**/*", route => [origin, provider].includes(new URL(route.request().url()).origin) ? route.continue() : route.abort());
     await phone.goto(`${origin}/login`);
     await phone.getByRole("link", { name: "Sign in with GitHub" }).click();
     await phone.getByText(`@${username}`, { exact: true }).waitFor();
@@ -76,8 +77,10 @@ try {
         });
       }
       if (prompt === "switch") {
-        await phone.context().clearCookies();
-        await phone.context().addCookies(await other.context().cookies());
+        const tab = await phone.context().newPage();
+        assert((await tab.request.post(`${origin}/api/v1/auth/logout`, { headers: { Origin: origin } })).ok());
+        await signIn(tab);
+        await tab.close();
         await phone.evaluate(() => window.dispatchEvent(new FocusEvent("focus")));
         await phone.getByRole("button", { name: "Scan QR code" }).waitFor();
         await phone.evaluate(() => window.grant());
@@ -105,13 +108,10 @@ try {
   await page.getByText("@before-rename (#42)").waitFor();
   assert(screen.includes(await page.getByText(/^Computer .* • Phone /).innerText()));
   console.log("Real Pi and Chrome matched account #42, device names and eight digits after camera recovery");
-  assert((await fetch(`${provider}/admin`, { method: "POST", signal: AbortSignal.timeout(3000) })).ok);
+  const switched = await login("before-rename");
+  await fixture("admin");
   const other = await login("operator");
-  const switched = await login("operator");
-  await switched.context().clearCookies();
-  await switched.context().addCookies(await page.context().cookies());
-  await switched.reload();
-  await switched.getByText("@before-rename", { exact: true }).waitFor();
+  const stale = await login("operator");
   await camera([], switched, "switch");
   await switched.getByText("@operator", { exact: true }).waitFor();
   await camera(first, other);
@@ -178,9 +178,8 @@ try {
   await pi.wait(/Scan ended/);
   await pi.cancel();
   console.log("A competing account saw no comparison; signing out closed both previews");
-  const stale = await login("operator");
-  await camera([], stale, "switch");
-  await stale.getByRole("button", { name: "Scan QR code" }).waitFor();
+  await camera([], switched, "switch");
+  await switched.getByRole("button", { name: "Scan QR code" }).waitFor();
   console.log("Late camera grants discarded on page exit and session replacement");
   let altered = false;
   await other.routeWebSocket("**/api/v1/pair/phone", socket => {
@@ -386,6 +385,26 @@ try {
   assert.equal(await linked(a).count(), 0);
   assert.equal((await list(second)).links.length, 1);
   console.log("Pi and server restart preserved pins; forget removed one pair. Revocation blocked stale approval, signed out the phone and survived restart");
+
+  const oldPhone = await second.getByText("This browser", { exact: true }).locator("..").locator("p").first().innerText();
+  await second.evaluate(() => new Promise((resolve, reject) => {
+    const request = indexedDB.deleteDatabase("inky");
+    request.onsuccess = () => resolve();
+    request.onerror = () => reject(request.error);
+  }));
+  await second.reload();
+  await second.getByText(/device key changed/).waitFor();
+  assert.equal((await second.request.get(`${origin}/api/v1/auth/session`)).status(), 401);
+  await signIn(second);
+  assert.equal(await linked(second).count(), 0);
+  await second.getByText(oldPhone, { exact: true }).waitFor();
+  await revoke(oldPhone);
+  await second.reload();
+  await second.waitForURL("**/login");
+  await signIn(second);
+  await pair(second, pi, 1);
+  assert.equal((await list(second)).links.length, 1);
+  console.log("Clearing IndexedDB required a new login; the old phone remained revocable and no link transferred");
 } finally {
   await browser?.close();
   await stop();

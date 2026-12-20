@@ -1,6 +1,6 @@
 # GitHub sign-in and admin user list
 
-**The Job** — Add GitHub sign-in to Shellfinch and a read-only admin console for all registered users.
+**The Job** — Add GitHub sign-in to Inky and a read-only admin console for all registered users.
 **The Why** — Admins need to see who returns. A user can come back the next day without another GitHub login.
 **The Guardrail** — Only configured admins can read the list. Sign-in grants no device trust or terminal access.
 **Done means** — A user can sign in and out. An admin sees one row per account with its GitHub username, signup date, last visit and lifetime active days. A return the next UTC day counts even with the same session.
@@ -24,8 +24,8 @@ Active: none · 6/6 tasks
 Users can open the app with a GitHub account and end the session.
 
 **Blocked by:** none
-- [x] Add GitHub sign-in, registration and session checks to shellfinch-server. Protect secrets in all log modes.
-- [x] Add the login page, account view and sign-out action to shellfinch-web.
+- [x] Add GitHub sign-in, registration and session checks to inky-server. Protect secrets in all log modes.
+- [x] Add the login page, account view and sign-out action to inky-web.
 - [x] Document the OAuth callback through the web proxy. Add a simulated provider and clock for local browser tests only.
 
 **Verify:** In the local sign-in browser check, sign in and reload. Confirm the account persists. Sign out and reopen the app. Expect the login page. Sign in after a username change. Confirm one account with the new name and original signup date.
@@ -34,9 +34,9 @@ Users can open the app with a GitHub account and end the session.
 Admins can check adoption across all registered users. Recheck the account on foreground return so a tab reflects sign-out or an account change in another tab (slice 1 review).
 
 **Blocked by:** 1
-- [x] Record authenticated app visits in shellfinch-web and shellfinch-server. Preserve existing accounts and their signup dates.
-- [x] Restrict the user list to configured admins in shellfinch-server and document local admin setup.
-- [x] Add the admin link and read-only console to shellfinch-web. Extend the local browser check to cover visits and admin access.
+- [x] Record authenticated app visits in inky-web and inky-server. Preserve existing accounts and their signup dates.
+- [x] Restrict the user list to configured admins in inky-server and document local admin setup.
+- [x] Add the admin link and read-only console to inky-web. Extend the local browser check to cover visits and admin access.
 
 **Verify:** In the local console browser check, confirm the admin sees both accounts. Two same-day visits count once. A return the next UTC day updates the last visit and count to two. Direct list requests without a session or as a non-admin must fail without user data.
 

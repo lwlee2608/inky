@@ -1,0 +1,11 @@
+log:
+  level: debug
+http:
+  port: 8080
+db:
+  path: data/inky.db
+auth:
+  webOrigin: http://localhost:3000
+  clientID: ""
+  clientSecret: ""
+  adminIDs: ""

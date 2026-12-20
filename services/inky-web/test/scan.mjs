@@ -443,8 +443,7 @@ try {
   pi.send("Enter");
   await pi.wait(/Phone forgotten/);
   await pi.cancel();
-  await a.reload();
-  await linked(a).first().waitFor();
+  await linked(a).nth(1).waitFor({ state: "hidden", timeout: 12000 });
   assert.equal(await linked(a).count(), 1);
   assert.equal((await list(a)).links.length, 3);
   assert.equal((await approvals(a)).length, 1);
@@ -459,10 +458,10 @@ try {
   await a.goto(`${origin}/app`);
   await a.getByText(/Could not check devices/).waitFor();
   await approve(a, pi);
-  async function revoke(name) {
-    await second.getByRole("button", { name: `Remove ${name}`, exact: true }).click();
-    await second.getByRole("button", { name: "Remove device" }).click();
-    await second.getByText(name, { exact: true }).waitFor({ state: "hidden" });
+  async function revoke(name, phone = second) {
+    await phone.getByRole("button", { name: `Remove ${name}`, exact: true }).click();
+    await phone.getByRole("button", { name: "Remove device" }).click();
+    await phone.getByText(name, { exact: true }).waitFor({ state: "hidden" });
   }
   await revoke(lost);
   pi.send("Enter");
@@ -649,9 +648,15 @@ try {
   await online.waitFor();
   assert.equal(await linked(second).count(), 1);
   const name = await linked(second).locator("..").locator("p").first().innerText();
+  const owner = await login("after-rename");
   const beforeRevoke = await connections(1);
-  await revoke(name);
+  await revoke(name, owner);
   await connections(0, beforeRevoke);
+  await second.getByText(name, { exact: true }).waitFor({ state: "hidden", timeout: 12000 });
+  await second.getByText("Account devices").waitFor();
+  assert.equal(await linked(second).count(), 0);
+  assert.deepEqual(await approvals(second), []);
+  console.log("The open phone removed forgotten links and a computer revoked from another browser without reloading");
   pi.close();
   await sleep(500);
   await fixture("restart");

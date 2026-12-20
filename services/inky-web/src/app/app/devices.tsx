@@ -39,13 +39,29 @@ export default function Devices({ session }: { session: Session }) {
   const [error, setError] = useState(false);
   const [busy, setBusy] = useState(false);
   const online = usePresence(session, !busy && !error && !!list?.devices.some(d => d.kind === "computer"));
+  // Online keys alone cannot distinguish disconnection from revocation or
+  // forgetting a phone. Recheck receipts less often, even while Pi is offline.
+  const loaded = !!list;
   useEffect(() => {
+    if (busy) return;
     const controller = new AbortController();
-    inventory(session, controller.signal).then(setList).catch(() => {
-      if (!controller.signal.aborted) setError(true);
-    });
-    return () => controller.abort();
-  }, [session]);
+    const { signal } = controller;
+    let timer: number;
+    async function refresh() {
+      try {
+        const next = await inventory(session, signal);
+        if (signal.aborted) return;
+        setList(next);
+        setError(false);
+      } catch {
+        if (!signal.aborted) setError(true);
+      }
+      if (!signal.aborted) timer = window.setTimeout(refresh, 5000);
+    }
+    if (loaded) timer = window.setTimeout(refresh, 5000);
+    else void refresh();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [session, busy, loaded]);
 
   async function reset() {
     setBusy(true);

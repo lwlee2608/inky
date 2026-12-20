@@ -11,7 +11,14 @@ function fixture(defer = false) {
   const ctx = {
     get signal() { return run?.signal; }, isIdle: () => !run,
     hasPendingMessages: () => !!ctx.pending,
-    ui: { getEditorText: () => ctx.draft ?? "", notify() {} },
+    ui: {
+      getEditorText: () => ctx.draft ?? "", notify() {},
+      onTerminalInput(fn) {
+        assert(!ctx.terminal);
+        ctx.terminal = fn;
+        return () => { ctx.terminal = undefined; };
+      },
+    },
     abort() {
       if (ctx.pending) ctx.draft = [ctx.pending, ctx.draft].filter(Boolean).join("\n\n");
       ctx.pending = undefined;
@@ -71,6 +78,7 @@ test("only the matching live confirmation releases text once", async () => {
   f.remote.reply(id, "grant", true);
   assert.equal(await delivery, "private request");
   assert.deepEqual(f.receipts, [{ id, status: "started" }]);
+  assert.equal(f.ctx.terminal, undefined);
   f.settle();
   await f.execute({ id });
   assert.equal(f.receipts.at(-1).status, "rejected");
@@ -78,13 +86,14 @@ test("only the matching live confirmation releases text once", async () => {
 });
 
 test("cancellation or desk activity during admission cannot release a delayed probe", async () => {
-  for (const reason of ["disconnect", "desk", "draft", "busy", "replace", "failure"]) {
+  for (const reason of ["disconnect", "desk", "keys", "draft", "busy", "replace", "failure"]) {
     const f = fixture();
     const probe = Promise.withResolvers();
     const id = crypto.randomUUID();
     const pending = f.execute({ id }, () => probe.promise);
     if (reason === "disconnect") f.remote.reply(id, "grant", false);
     if (reason === "desk") f.emit("input", { source: "interactive", text: "desk" });
+    if (reason === "keys") assert.equal(f.ctx.terminal("\r"), undefined);
     if (reason === "draft") f.ctx.draft = "local";
     if (reason === "busy") f.start();
     if (reason === "replace") f.remote.bind("share", { ...f.grant, id: "new" });
@@ -92,6 +101,7 @@ test("cancellation or desk activity during admission cannot release a delayed pr
     else probe.resolve(true);
     await pending;
     assert.deepEqual(f.tickets, [], reason);
+    assert.equal(f.ctx.terminal, undefined);
     assert.equal(f.receipts.length, 1);
     assert(!f.ctx.signal?.aborted);
   }
@@ -130,7 +140,7 @@ test("deferred input outside the submission and reload without Inky can only res
 for (const stage of ["before startup", "during final delivery"]) {
   test(`loss of authority or competing input ${stage} cannot release text or touch later runs`, async t => {
     t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 100000 });
-    for (const reason of ["disconnect", "grant", "stale", "timeout", "sleep", "replacement", "desk", "queue", "draft", "both", "reload", "tree", "dialog", "compaction", "unshare"]) {
+    for (const reason of ["disconnect", "grant", "stale", "timeout", "sleep", "replacement", "desk", "keys", "queue", "draft", "both", "reload", "tree", "dialog", "compaction", "unshare"]) {
       const f = fixture();
       const id = await f.execute();
       const delivery = stage === "during final delivery" && f.release();
@@ -149,6 +159,7 @@ for (const stage of ["before startup", "during final delivery"]) {
       }
       if (draft) f.ctx.draft = "desk draft";
       if (reason === "desk") f.emit("input", { source: "interactive", text: "private request" });
+      if (reason === "keys") assert.equal(f.ctx.terminal("\r"), undefined);
       if (reason === "tree") f.emit("session_tree");
       if (reason === "dialog") f.emit("ui_prompt_start");
       if (reason === "compaction") f.emit("session_before_compact");
@@ -156,6 +167,7 @@ for (const stage of ["before startup", "during final delivery"]) {
       f.remote.reply(id, "grant", true);
       assert.equal(await (delivery || f.release()), "[Remote prompt cancelled]", reason);
       assert(f.ctx.signal.aborted, reason);
+      assert.equal(f.ctx.terminal, undefined);
       assert.equal(f.ctx.hasPendingMessages(), false);
       assert.equal(f.ctx.ui.getEditorText(), [queued && "queued", draft && "desk draft"].filter(Boolean).join("\n\n"));
       assert.equal(f.receipts.length, 1);

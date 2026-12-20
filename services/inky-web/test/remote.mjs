@@ -254,6 +254,7 @@ async function prompt(browser) {
   await desk.wait(/Untouched desk draft/);
   await submit("Not with a draft");
   await a.getByText(/Prompt rejected/).waitFor();
+  assert.equal(await editor(a).inputValue(), "Not with a draft");
   await desk.wait(/Untouched desk draft/);
   desk.send("C-u");
   await submit("First phone prompt");
@@ -268,6 +269,7 @@ async function prompt(browser) {
   await b.getByText("No messages yet.").waitFor();
   console.log("prompt: approved an offline phone, kept the other reader out, protected a desk draft and started once on Target only");
   await desk.wait(/Settled 1 · Model requests 1/);
+  assert.equal(await editor(a).inputValue(), "");
   for (const failure of ["stale", "send"]) {
     const draft = `Unsent on ${failure}`;
     await editor(a).fill(draft);
@@ -292,7 +294,7 @@ async function prompt(browser) {
   console.log("prompt: stale and failed sends retained the draft without showing an earlier success");
   // Hold final confirmation until a real draft (and then a queued message)
   // arrives. Aborting must restore the editor without invoking the provider.
-  for (const queued of [false, true]) {
+  async function holdConfirmation(text) {
     await a.evaluate(() => {
       const send = WebSocket.prototype.send;
       let inputs = 0;
@@ -306,9 +308,14 @@ async function prompt(browser) {
         send.call(this, data);
       };
     });
-    await submit("Cancelled before model");
+    await submit(text);
     await a.waitForFunction(() => !!window.confirmDelivery);
+    assert.equal(await editor(a).inputValue(), "");
+  }
+  for (const queued of [false, true]) {
+    await holdConfirmation("Cancelled before model");
     if (queued) {
+      await editor(a).fill("Newer phone edit");
       await desk.type("Local queued message");
       await desk.wait(/Steering: Local queued message/);
     }
@@ -323,7 +330,8 @@ async function prompt(browser) {
     }
     await a.getByText(/Prompt rejected/).waitFor();
     await a.getByRole("button", { name: /Target.*Idle/ }).waitFor();
-    assert.equal(await a.getByText("Cancelled before model").count(), 0);
+    assert.equal(await editor(a).inputValue(), queued ? "Newer phone edit" : "Cancelled before model");
+    assert.equal(await a.getByRole("region", { name: "Conversation" }).getByText("Cancelled before model").count(), 0);
     desk.send(queued ? "C-c" : "C-u");
   }
   console.log("prompt: a racing draft and queue stayed editable; neither cancelled startup reached the model");
@@ -361,6 +369,7 @@ async function prompt(browser) {
   await a.getByRole("button", { name: /Target.*Idle/ }).waitFor();
   await desk.wait(/Settled 6 · Model requests 2/);
   assert.equal(await a.getByText("Lost at final delivery").count(), 0);
+  assert.equal(await editor(a).inputValue(), "");
   assert.equal(await deadline(), original);
   console.log("prompt: loss of the phone at final confirmation left an uncertain result and no replay");
   await desk.type("/fixture-admission");
@@ -371,13 +380,26 @@ async function prompt(browser) {
   await a.getByText(/Prompt rejected/).waitFor({ timeout: 2000 });
   await desk.wait(/Settled 7 · Model requests 3/);
   await a.getByText("Prepare at desk", { exact: true }).waitFor();
-  assert.equal(await a.getByText("Cannot displace the desk").count(), 0);
+  assert.equal(await editor(a).inputValue(), "Cannot displace the desk");
+  assert.equal(await a.getByRole("region", { name: "Conversation" }).getByText("Cannot displace the desk").count(), 0);
   await desk.type("Handle locally");
   await desk.wait(/Desk input handled without run/);
   await submit("After handled desk input");
   await a.getByText("Prompt started.").waitFor();
   await desk.wait(/Settled 8 · Model requests 4/);
   console.log("prompt: async desk preparation won admission without navigation; handled input released admission without a run");
+  await holdConfirmation("No phone run during desk input");
+  await desk.type("Desk during confirmation");
+  await desk.wait(/Desk preflight during confirmation/);
+  await a.evaluate(() => window.confirmDelivery());
+  await a.getByText(/Prompt rejected/).waitFor({ timeout: 2000 });
+  await desk.wait(/Settled 9 · Model requests 4/);
+  assert.equal(await editor(a).inputValue(), "No phone run during desk input");
+  await desk.wait(/Settled 10 · Model requests 5/);
+  const chat = a.getByRole("region", { name: "Conversation" });
+  await chat.getByText("Desk during confirmation", { exact: true }).waitFor();
+  assert.equal(await chat.getByText("No phone run during desk input").count(), 0);
+  console.log("prompt: desk input during held confirmation won before async hooks; rejection restored only untouched phone drafts");
   const poll = "**/api/v1/pair/presence";
   async function losePresence(draft) {
     await editor(a).fill(draft);
@@ -426,6 +448,18 @@ async function prompt(browser) {
   await readOnly(b);
   assert.equal(await a.getByText("Former controller").count(), 0);
   console.log("prompt: the helper rejected the second phone's encrypted command after local replacement");
+  const priorDeadline = await deadline();
+  await holdConfirmation("Do not restore across renewal");
+  await approve();
+  await desk.wait(/Settled 11 · Model requests 5/);
+  await a.waitForFunction(prior => {
+    const current = document.querySelector("form time")?.dateTime;
+    return current && current !== prior;
+  }, priorDeadline);
+  await a.getByRole("button", { name: /Target.*Idle/ }).waitFor();
+  await editor(a).waitFor();
+  assert.equal(await editor(a).inputValue(), "");
+  assert.equal(await chat.getByText("Do not restore across renewal").count(), 0);
   await desk.command(" forget");
   assert((await desk.wait(/Forget a phone/)).includes(id));
   desk.send("Enter");

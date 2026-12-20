@@ -12,7 +12,7 @@ type Result = "started" | "rejected" | "uncertain";
 export type Control = { id: string; until: number; run: string; issued: number; pending?: string; challenge?: string;
   receipt?: { id: string; status: Result } };
 export type Share = { id: string; name: string; busy: boolean; conversation?: Conversation; control?: Control };
-export type Submit = (grant: Control, text: string) => Promise<boolean>;
+export type Submit = (grant: Control, text: string) => Promise<string | undefined>;
 export function validText(value: string) {
   // oxlint-disable-next-line no-control-regex -- never send terminal control characters
   return !!value.trim() && !/[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(value) && new TextEncoder().encode(JSON.stringify(value)).length <= 1000;
@@ -136,7 +136,7 @@ export function follow(session: Session, link: Link, show: (list?: Share[], subm
       return false;
     }
     async function submit(control: Control, text: string) {
-      if (request || !validText(text)) return false;
+      if (request || !validText(text)) return;
       const id = crypto.randomUUID();
       if (!ended) {
         request = { id, grant: control.id, timeout: window.setTimeout(end, 12000) };
@@ -146,8 +146,8 @@ export function follow(session: Session, link: Link, show: (list?: Share[], subm
       if (sent) {
         if (outstanding.size >= 32) outstanding.delete(outstanding.keys().next().value!);
         outstanding.set(control.id, id);
+        return id;
       }
-      return sent;
     }
     function display(next: Share[]) {
       list = next;

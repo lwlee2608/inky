@@ -111,8 +111,8 @@ export default function fixture(pi: ExtensionAPI) {
   // Register before Inky: an earlier input handler can be awaiting work
   // while the terminal is apparently idle and the core editor is empty.
   pi.on("input", async (event, ctx) => {
-    if (event.source !== "interactive" || event.text !== "Prepare at desk") return;
-    ctx.ui.notify("Preparing desk input");
+    if (event.source !== "interactive" || !["Prepare at desk", "Desk during confirmation"].includes(event.text)) return;
+    ctx.ui.notify(event.text === "Prepare at desk" ? "Preparing desk input" : "Desk preflight during confirmation");
     await sleep(2500);
   });
   registerInky(pi, new URL("./helper.mjs", import.meta.url));

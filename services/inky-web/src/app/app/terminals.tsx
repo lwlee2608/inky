@@ -37,23 +37,23 @@ const outcomes = {
   rejected: "Prompt rejected. Check for desk input or a change of run.",
   uncertain: "Prompt outcome uncertain. Check chat before sending again.",
 };
-export type Draft = { grant: string; text: string; unsent?: boolean };
+export type Draft = { grant: string; text: string; unsent?: boolean; request?: string };
 function Prompt({ share, submit, result, value, change }: {
   share: Share; submit: Submit; result?: keyof typeof outcomes; value?: Draft;
   change: React.Dispatch<React.SetStateAction<Draft | undefined>>;
 }) {
-  const draft = value?.text ?? "";
+  const draft = value?.request ? "" : value?.text ?? "";
   const control = share.control!;
   const disabled = share.busy || share.conversation?.waiting || !!control.pending || result === "sending";
   const status = value?.unsent && result !== "sending" ? "unsent" : result;
   return <form className="space-y-2 pt-3" onSubmit={async event => {
     event.preventDefault();
     if (disabled || !value || !validText(draft)) return;
-    const sent = await submit(control, draft);
-    change(previous => previous !== value ? previous : sent ? undefined : { ...value, unsent: true });
+    const request = await submit(control, draft);
+    change(previous => previous !== value ? previous : { ...value, request, unsent: !request });
   }}>
     <label className="block">Prompt Pi
-      <textarea value={draft} readOnly={result === "sending"} onChange={event => change({ ...value, grant: control.id, text: event.target.value })} maxLength={998} rows={3}
+      <textarea value={draft} onChange={event => change({ grant: control.id, text: event.target.value, unsent: value?.unsent })} maxLength={998} rows={3}
         className="mt-1 block w-full rounded-md border bg-background p-2 text-base" />
     </label>
     {!!draft.trim() && !validText(draft) && <p>Use a shorter prompt without control characters.</p>}
@@ -75,8 +75,17 @@ export default function Terminals({ session, link, selected, select, draft, setD
   useEffect(() => follow({ account, view, username }, { computer, phone, invitation, signature },
     (shares, submit, result) => {
       if (selected && shares) {
-        const grant = shares.find(s => s.id === selected)?.control?.id;
-        setDraft(previous => previous?.grant === grant ? previous : undefined);
+        const control = shares.find(s => s.id === selected)?.control;
+        setDraft(previous => {
+          if (!previous || previous.grant !== control?.id) return undefined;
+          // New editing replaces the pending draft. Only its own confirmed
+          // rejection can put the old text back in an untouched editor.
+          if (!previous.request || result === "sending" || control.pending === previous.request) return previous;
+          if (control.receipt?.id === previous.request && control.receipt.status === "rejected") {
+            return { grant: previous.grant, text: previous.text };
+          }
+          return undefined;
+        });
       }
       setState({ shares, submit, result });
     }, selected), [account, view, username, computer, phone, invitation, signature, selected, setDraft]);

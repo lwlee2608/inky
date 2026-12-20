@@ -33,12 +33,13 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
   let run = randomUUID();
   let waiting = false, compacting = false;
   let input: { prompt: Prompt; source: Submission; timer: NodeJS.Timeout; deadline: number;
-    competing?: boolean; confirm?: (ok: boolean) => void } | undefined;
+    unwatch?: () => void; competing?: boolean; confirm?: (ok: boolean) => void } | undefined;
   const seen = new Set<string>();
   function finish(status: Receipt["status"]) {
     if (!input) return;
-    const { prompt, timer, confirm } = input;
+    const { prompt, timer, confirm, unwatch } = input;
     input = undefined;
+    unwatch?.();
     clearTimeout(timer);
     confirm?.(false);
     send({ receipt: { id: prompt.id, status }, grant: prompt.grant });
@@ -47,7 +48,7 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
     return !waiting && !compacting && !ctx.hasPendingMessages() && ctx.ui.getEditorText() === "";
   }
   function valid(prompt: Prompt, ctx: ExtensionContext) {
-    return !!share && !!grant && validPrompt(prompt, share, run, grant) && safe(ctx);
+    return !input?.competing && !!share && !!grant && validPrompt(prompt, share, run, grant) && safe(ctx);
   }
   async function execute(prompt: Prompt, ctx: ExtensionContext, deskReady: () => Promise<boolean>) {
     if (input || !valid(prompt, ctx) || !ctx.isIdle() || seen.has(prompt.id) || seen.size >= 4096) {
@@ -60,6 +61,12 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
     // Reserve first so a cancellation during admission cannot be lost. No
     // await between the last check and entering Pi's own prompt preflight.
     try {
+      // The TUI clears the editor before async input hooks. Yield to any
+      // desk activity before that gap without consuming or storing keystrokes.
+      input.unwatch = ctx.ui.onTerminalInput(() => {
+        if (input?.source === source) input.competing = true;
+        return undefined;
+      });
       const ready = await deskReady();
       if (input?.source !== source) return;
       if (!ready || !valid(prompt, ctx) || !ctx.isIdle() || Date.now() >= input.deadline) return finish("rejected");
@@ -92,7 +99,7 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
     try {
       const live = source.signal && source.signal === ctx.signal && !source.signal.aborted;
       if (source === input?.source) {
-        if (ok && live && !input.competing && Date.now() < input.deadline && valid(input.prompt, ctx)) return input;
+        if (ok && live && Date.now() < input.deadline && valid(input.prompt, ctx)) return input;
         finish("rejected");
       }
       // Only our own startup can be aborted. Pre-existing input failed

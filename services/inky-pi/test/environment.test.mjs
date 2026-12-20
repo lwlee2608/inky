@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import inky, { helperOptions } from "../src/index.ts";
+import inky, { helperOptions, registerInky } from "../src/index.ts";
 
 const origin = "https://inky.test";
 const { env, execArgv } = process;
@@ -17,6 +17,52 @@ test("refuse invitations before opening the UI or spawning a helper if Pi record
     let warning;
     await command("", { mode: "tui", ui: { notify(message) { warning = message; } } });
     assert.match(warning, /restart Pi before scanning/);
+  }
+});
+
+test("compaction and branch summaries update shared status without agent events", async t => {
+  process.env = { INKY_ORIGIN: origin };
+  const hooks = {}, frames = [];
+  let command, lost;
+  registerInky({
+    on(event, handler) { hooks[event] = handler; },
+    registerCommand(_, options) { command = options.handler; },
+    getSessionName: () => "Desk",
+  }, import.meta.url, (origin, _, onLost) => {
+    lost = onLost;
+    return { origin, ready: true, send: frame => frames.push(frame), close() {} };
+  });
+  hooks.session_start();
+  let compacting = true, summarizing = false, samples = 0;
+  const ctx = {
+    mode: "tui", ui: { setWidget() {}, notify() {} },
+    isIdle() { samples++; return !compacting && !summarizing; },
+  };
+  // Share mid-compaction. Neither operation below emits an agent event.
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  await command("share", ctx);
+  assert.equal(samples, 1);
+  t.mock.timers.tick(1000);
+  compacting = false;
+  t.mock.timers.tick(500);
+  summarizing = true;
+  t.mock.timers.tick(500);
+  summarizing = false;
+  t.mock.timers.tick(500);
+  await command("unshare", ctx);
+  const before = samples;
+  t.mock.timers.tick(1000);
+  assert.equal(samples, before);
+  assert.deepEqual(frames, [
+    ...[true, false, true, false].map(busy => ({ name: "Desk", busy })),
+    { unshare: true },
+  ]);
+  for (const end of [lost, hooks.session_shutdown]) {
+    await command("share", ctx);
+    const count = samples;
+    end();
+    t.mock.timers.tick(1000);
+    assert.equal(samples, count);
   }
 });
 

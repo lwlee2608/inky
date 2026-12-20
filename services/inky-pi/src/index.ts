@@ -84,26 +84,32 @@ export default function inky(pi: ExtensionAPI) {
   registerInky(pi, new URL("./helper.ts", import.meta.url));
 }
 
-export function registerInky(pi: ExtensionAPI, helper: URL) {
+export function registerInky(pi: ExtensionAPI, helper: URL, connect = attach) {
   let cancel: (() => void) | undefined;
   let session: ReturnType<typeof attach> | undefined;
-  let shared: ExtensionContext | undefined;
+  let shared: { ctx: ExtensionContext; timer: NodeJS.Timeout; name?: string; busy?: boolean } | undefined;
   function end(lost = false) {
     if (!shared) return;
-    shared.ui.setWidget("inky", undefined);
-    if (lost) shared.ui.notify("Sharing stopped. Check the Inky helper.", "warning");
+    const { ctx, timer } = shared;
     shared = undefined;
+    clearInterval(timer);
+    ctx.ui.setWidget("inky", undefined);
+    if (lost) ctx.ui.notify("Sharing stopped. Check the Inky helper.", "warning");
   }
   function update() {
     if (!shared) return;
     const name = (pi.getSessionName() || "Untitled").slice(0, 128);
-    if (!session?.send({ name, busy: !shared.isIdle() })) end(true);
+    const busy = !shared.ctx.isIdle();
+    if (shared.name === name && shared.busy === busy) return;
+    shared.name = name;
+    shared.busy = busy;
+    if (!session?.send({ name, busy })) end(true);
   }
   pi.on("session_info_changed", update);
   pi.on("agent_start", update);
   pi.on("agent_settled", update);
   pi.on("session_start", () => {
-    if (!session && process.env.INKY_ORIGIN) session = attach(process.env.INKY_ORIGIN, helper, () => end(true));
+    if (!session && process.env.INKY_ORIGIN) session = connect(process.env.INKY_ORIGIN, helper, () => end(true));
   });
   pi.on("session_shutdown", () => {
     end();
@@ -136,7 +142,8 @@ export function registerInky(pi: ExtensionAPI, helper: URL) {
       if (action === "share") {
         if (shared) return ctx.ui.notify("Already sharing this terminal.", "info");
         if (!active.ready) return ctx.ui.notify("Helper unavailable. Retry /inky share.", "warning");
-        shared = ctx;
+        // Manual compaction and branch summaries can change isIdle without agent events.
+        shared = { ctx, timer: setInterval(update, 500).unref() };
         ctx.ui.setWidget("inky", ["● Shared with linked phones · Read-only · /inky unshare"]);
         update();
         return;

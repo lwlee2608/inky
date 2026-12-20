@@ -39,6 +39,8 @@ A linked phone sees live terminal names and busy status, not private terminals.
 
 **Verify:** `make -C services/inky-server test-remote CASE=list` — Share one of two terminals. Only linked profiles see its name and status. Unshare removes it. Disconnect only the phone. Forget it from Pi. After reconnect, only the other linked phone sees a new share.
 
+**Follow-up (slice 1 review, medium effort):** Distinguish presence-only helpers from temporary disconnects so linked phones keep showing Online without retrying unsupported terminal lists. Preserve the existing presence response for older clients.
+
 ### Slice 2 — Follow a live conversation
 
 Switch between shared terminals and see recent chat, live replies, tool status and when Pi needs input.

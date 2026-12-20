@@ -77,21 +77,40 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
       if (ctx.isIdle() && input?.source === source) finish("rejected"); // deferred by agent_settled
     } catch { if (input?.source === source) finish("rejected"); }
   }
-  pi.on("input", () => {
-    // Only desk/other extension input goes through this path. Pi queues it
-    // after the hooks, so do not abort in the middle of those hooks.
+  let cancelledRun: AbortSignal | undefined;
+  let settled: Promise<void> | undefined, resume: (() => void) | undefined;
+  let omit: (() => void) | undefined;
+  pi.on("input", (event, ctx) => {
     if (input) input.competing = true;
+    // Escape can be followed immediately by Enter while Pi still reports
+    // streaming. Let the TUI submission resume after the aborted run settles
+    // instead of entering its dying queue. Never hold extension input here.
+    if (event.source === "interactive" && event.streamingBehavior && cancelledRun && ctx.signal === cancelledRun) {
+      settled ??= new Promise<void>(resolve => { resume = resolve; });
+      return settled;
+    }
   });
+  // Hidden custom messages still become user messages in Pi's model context.
+  // Also filter old sessions and branches that predate cancellation cleanup.
+  pi.on("context", ({ messages }) => {
+    const filtered = messages.filter(m => m.role !== "custom" || m.customType !== promptType || m.details === "accepted");
+    if (filtered.length !== messages.length) return { messages: filtered };
+  });
+  function discard() { omit?.(); omit = undefined; }
   function startup(source: Submission, ctx: ExtensionContext, ok = true) {
     try {
-      const live = source.signal && source.signal === ctx.signal && !source.signal.aborted;
+      const owner = source.signal && source.signal === ctx.signal ? source.signal : undefined;
+      const live = owner && !owner.aborted;
       if (source === input?.source) {
         if (ok && live && Date.now() < input.deadline && valid(input.prompt, ctx)) return input;
         finish("rejected");
       }
       // Only our own startup can be aborted. Pre-existing input failed
       // admission; Pi restores racing queued text ahead of the current draft.
-      if (live) ctx.abort();
+      if (owner) {
+        cancelledRun = owner;
+        if (live || ctx.hasPendingMessages()) ctx.abort();
+      }
     } catch { /* Reload invalidated the runner. Keep the ticket redacted. */ }
   }
   pi.on("before_agent_start", (event, ctx) => {
@@ -131,10 +150,17 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
     if (request) {
       // Require a fresh encrypted reply on the *same* phone connection after
       // Pi's async startup. Logout, loss of either socket or timeout fails closed.
+      const signal = source.signal!;
+      const cancel = () => {
+        cancelledRun = signal;
+        request.confirm?.(false);
+      };
       const ok = await new Promise<boolean>(resolve => {
         request.confirm = resolve;
-        if (!send({ check: request.prompt.id, grant: request.prompt.grant })) resolve(false);
+        signal.addEventListener("abort", cancel, { once: true });
+        if (signal.aborted || !send({ check: request.prompt.id, grant: request.prompt.grant })) resolve(false);
       });
+      signal.removeEventListener("abort", cancel);
       if (startup(source, ctx, ok)) {
         run = randomUUID();
         const text = request.prompt.text;
@@ -144,11 +170,32 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
         return { message: { ...message, content: text, details: "accepted", display: true } };
       }
     }
-    return { message: { ...message, content: cancelled, details: undefined } };
+    // Persist the omission on this branch as well, so later compactions
+    // and sessions without Inky do not inherit a synthetic user prompt.
+    discard();
+    omit = pi.on("turn_end", ({ entries, context }, current) => {
+      discard();
+      if (!source.signal || current.signal !== source.signal) return;
+      const target = context.contextEntries.findLast(({ sourceEntry: entry }) =>
+        entry.type === "custom_message" && entry.customType === promptType && entry.details === source.ticket);
+      if (target) return { entries: [...entries, { type: "context_edit", targetId: target.sourceEntry.id, replacement: null }] };
+    });
+    return { message: { ...message, content: cancelled, details: source.ticket } };
   });
   function reset() { run = randomUUID(); finish("rejected"); }
-  pi.on("agent_end", reset);
-  pi.on("agent_settled", reset);
+  pi.on("agent_end", (_, ctx) => {
+    discard();
+    if (cancelledRun && ctx.signal === cancelledRun && ctx.hasPendingMessages()) ctx.abort();
+    reset();
+  });
+  function releaseDesk() {
+    discard();
+    cancelledRun = undefined;
+    resume?.();
+    resume = settled = undefined;
+  }
+  pi.on("agent_settled", () => { releaseDesk(); reset(); });
+  pi.on("session_shutdown", releaseDesk);
   pi.on("session_tree", reset);
   pi.on("ui_prompt_start", () => { waiting = true; finish("rejected"); });
   pi.on("ui_prompt_end", () => { waiting = false; });

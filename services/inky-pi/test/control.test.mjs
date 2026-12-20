@@ -35,7 +35,7 @@ function fixture(defer = false) {
   };
   const user = text => deliver({ role: "user", content: text });
   const pi = {
-    on(name, fn) { events[name] = fn; },
+    on(name, fn) { events[name] = fn; return () => { delete events[name]; }; },
     sendMessage(value, options) {
       assert.deepEqual(options, { triggerTurn: true });
       tickets.push(value);
@@ -93,6 +93,42 @@ test("only the matching live confirmation releases text once", async () => {
   await f.execute({ id });
   assert.equal(f.receipts.at(-1).status, "rejected");
   assert.equal(f.tickets.length, 1);
+});
+
+test("Escape ends confirmation without a phone reply; late desk input waits for settlement", async () => {
+  for (const streamingBehavior of ["steer", "followUp"]) {
+    const f = fixture();
+    const id = await f.execute();
+    const delivery = f.release();
+    f.ctx.abort();
+    const late = f.emit("input", { source: "interactive", streamingBehavior, text: "late desk input" });
+    assert(late instanceof Promise);
+    f.ctx.pending = "already queued";
+    f.ctx.draft = "draft";
+    assert.equal(await delivery, "[Remote prompt cancelled]");
+    assert.equal(f.ctx.draft, "already queued\n\ndraft");
+    const accepted = { type: "custom_message", customType: "inky-prompt", details: "accepted", id: "keep" };
+    const target = { ...accepted, id: "discard", details: f.tickets[0].details };
+    const context = { contextEntries: [accepted, target].map(sourceEntry => ({ sourceEntry })) };
+    assert.deepEqual(f.emit("turn_end", { entries: [], context }).entries,
+      [{ type: "context_edit", targetId: "discard", replacement: null }]);
+    f.settle();
+    await late;
+    f.start();
+    f.remote.reply(id, "grant", true);
+    assert.equal(await f.user("late desk input"), "late desk input");
+    assert(!f.ctx.signal.aborted);
+    assert.deepEqual(f.receipts, [{ id, status: "rejected" }]);
+  }
+});
+
+test("only accepted Inky messages enter later model requests", () => {
+  const f = fixture();
+  const desk = { role: "user", content: "[Remote prompt cancelled]" };
+  const other = { role: "custom", customType: "other", content: "text" };
+  const phone = { ...other, customType: "inky-prompt", details: "accepted" };
+  const messages = [desk, other, phone, { ...phone, details: undefined }, { ...phone, details: crypto.randomUUID() }];
+  assert.deepEqual(f.emit("context", { messages }).messages, [desk, other, phone]);
 });
 
 test("cancellation or desk activity during admission cannot release a delayed probe", async () => {

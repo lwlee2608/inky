@@ -85,7 +85,7 @@ export default function Devices({ session, choice, setChoice, draft, setDraft }:
   }
 
   useEffect(() => {
-    if (list && !Array.from(list.linked.values()).some(link => link.invitation === choice?.invitation)) setDraft(undefined);
+    if (list && choice && !list.invitations.has(choice.invitation)) setDraft(undefined);
   }, [list, choice, setDraft]);
   if (error) return <ErrorAlert message="Could not check devices. Reload to try again." retry="/app" />;
   if (!list) return <p role="status">Checking devices…</p>;

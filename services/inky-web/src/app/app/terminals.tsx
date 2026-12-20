@@ -53,7 +53,7 @@ function Prompt({ share, submit, result, value, change }: {
     change(previous => previous !== value ? previous : { ...value, request, unsent: !request });
   }}>
     <label className="block">Prompt Pi
-      <textarea value={draft} onChange={event => change({ grant: control.id, text: event.target.value, unsent: value?.unsent })} maxLength={998} rows={3}
+      <textarea value={draft} onChange={event => change({ grant: control.id, text: event.target.value, unsent: value?.unsent })} rows={3}
         className="mt-1 block w-full rounded-md border bg-background p-2 text-base" />
     </label>
     {!!draft.trim() && !validText(draft) && <p>Use a shorter prompt without control characters.</p>}

@@ -47,6 +47,9 @@ export default function fixture(pi: ExtensionAPI) {
   let requests = 0, settled = 0;
   pi.on("agent_settled", (_, ctx) => {
     ctx.ui.setStatus("models", `Settled ${++settled} · Model requests ${requests}`);
+    const prompts = ctx.sessionManager.buildSessionProjection().messages.filter(m => m.role === "custom" && m.customType === "inky-prompt");
+    ctx.ui.setStatus("projection", prompts.length && prompts.every(m => m.role === "custom" && m.details === "accepted")
+      ? "Only accepted prompts" : undefined);
   });
   pi.registerProvider("offline", {
     api: "offline", apiKey: "test-only",
@@ -66,7 +69,10 @@ export default function fixture(pi: ExtensionAPI) {
         const check = prompt.includes("Check Alpha");
         const exact = last?.role === "user" && Array.isArray(last.content) && last.content.length === 1 &&
           last.content[0].type === "text" && last.content[0].text === "First phone prompt";
-        const reply = exact ? ["Received exact phone text"] : check ? ["First fragment", " and second fragment"] : last?.role === "toolResult" ? ["Alpha complete"]
+        const history = context.messages.filter(m => m.role === "user").map(m => JSON.stringify(m.content));
+        const clean = history.some(text => text.includes("First phone prompt")) && !history.some(text => text.includes("[Remote prompt"));
+        const reply = prompt.includes("After Escape") ? [clean ? "Clean model history" : "Unexpected model history"]
+          : exact ? ["Received exact phone text"] : check ? ["First fragment", " and second fragment"] : last?.role === "toolResult" ? ["Alpha complete"]
           : prompt.includes("Long history") ? ["a".repeat(12000) + "History ends"] : ["Done"];
         stream.push({ type: "start", partial: message });
         const thinking = { type: "thinking" as const, thinking: "Private thinking" };
@@ -121,7 +127,18 @@ export default function fixture(pi: ExtensionAPI) {
     ctx.ui.notify(event.text === "Prepare at desk" ? "Preparing desk input" : "Desk preflight during confirmation");
     await sleep(2500);
   });
+  let testEscape = false;
+  pi.registerCommand("fixture-escape", {
+    description: "Hold cancellation cleanup so late input arrives before settlement",
+    async handler(_, ctx) { testEscape = true; ctx.ui.notify("Escape test ready"); },
+  });
   registerInky(pi, new URL("./helper.mjs", import.meta.url));
+  pi.on("message_end", async ({ message }, ctx) => {
+    if (!testEscape || message.role !== "custom" || message.customType !== "inky-prompt" || !ctx.signal?.aborted) return;
+    testEscape = false;
+    ctx.ui.notify("Finishing cancelled startup");
+    await sleep(1200);
+  });
   // These handlers run *after* Inky. Phone messages must skip the first
   // hook and reserve their run before entering the slow startup hook.
   pi.on("input", async (event, ctx) => {

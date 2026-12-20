@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"errors"
 	"path/filepath"
 	"testing"
@@ -102,8 +103,40 @@ func TestPairCommitAndRevocation(t *testing.T) {
 	if err := s.Link(ctx, spare, link, v, live); !errors.Is(err, ErrDevice) {
 		t.Fatal("revoked credential returned")
 	}
+	for _, key := range []string{link.Phone, "unknown"} {
+		if _, err := s.Connect(ctx, a.Origin, key, 42, func() {}); !errors.Is(err, ErrDevice) {
+			t.Fatal("non-computer connected")
+		}
+	}
+	if _, err := s.Connect(ctx, a.Origin, link.Computer, 43, func() {}); !errors.Is(err, ErrDevice) {
+		t.Fatal("wrong account connected")
+	}
+	first, stopFirst := context.WithCancel(ctx)
+	defer stopFirst()
+	leave, err := s.Connect(ctx, a.Origin, link.Computer, 42, stopFirst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, stopSecond := context.WithCancel(ctx)
+	defer stopSecond()
+	if _, err := s.Connect(ctx, a.Origin, link.Computer, 42, stopSecond); err != nil || first.Err() == nil {
+		t.Fatal("replacement did not stop the old connection")
+	}
+	leave()
+	if got, err := s.Online(spare); err != nil || len(got) != 1 || got[0] != link.Computer || second.Err() != nil {
+		t.Fatal("old connection cleanup removed its replacement")
+	}
+	if got, err := s.Online(b); err != nil || len(got) != 0 {
+		t.Fatal("cross-account presence")
+	}
+	if _, err := s.Online(a); !errors.Is(err, ErrSignedOut) {
+		t.Fatal("revoked phone saw presence")
+	}
 	if _, err = s.Devices(ctx, spare, "", link.Computer); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := s.Connect(ctx, a.Origin, link.Computer, 42, func() {}); !errors.Is(err, ErrDevice) || second.Err() == nil {
+		t.Fatal("revoked computer stayed connected or reconnected")
 	}
 	receipt, err := s.Computer(ctx, a.Origin, link.Computer, "")
 	if err != nil || !receipt.Revoked || receipt.Account != "42" || receipt.FirstInvite != "first" || len(receipt.Links) != 0 {

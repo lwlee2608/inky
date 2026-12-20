@@ -40,6 +40,8 @@ func SetupRoute(engine *gin.Engine, srvs *Services) {
 	if srvs.Pairing {
 		invites := handler.NewInvites(h, srvs.Now)
 		api.GET("/pair/computer", invites.Computer)
+		api.GET("/pair/presence", invites.Presence)
+		api.POST("/pair/presence", invites.Online)
 		api.GET("/pair/phone", invites.Phone)
 		api.POST("/pair/devices", invites.Devices)
 		api.POST("/pair/confirm", invites.Confirm)

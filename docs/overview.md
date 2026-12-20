@@ -4,7 +4,7 @@ Inky gives you access to the Pi sessions you already use at your desk. For examp
 
 ## Project status
 
-This repository holds the design for Inky. The working implementation is [Pi Remote in pi-extensions](https://github.com/lwlee2608/pi-extensions/tree/main/packages/remote). We will use it first and let daily use guide the move to this repository.
+Inky supports [local device pairing and online status](device-pairing.md). For live terminal sharing, use [Pi Remote in pi-extensions](https://github.com/lwlee2608/pi-extensions/tree/main/packages/remote). The terminal features below describe the design for Inky.
 
 Keep Inky private during this trial. The first release targets a self-hosted service, not a public deployment. A private GitHub repository does **not** restrict who can sign in to a deployed relay.
 

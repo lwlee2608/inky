@@ -1,4 +1,4 @@
-import { run } from "../src/command.ts";
+import { serve } from "../src/runtime.ts";
 
 // Both the expiry test and the Pi demo use disposable owner-only files.
-await run(async () => null);
+serve(async () => null).once("listening", () => process.send?.("ready"));

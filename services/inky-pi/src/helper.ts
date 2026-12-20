@@ -1,4 +1,4 @@
-import { run } from "./command.ts";
 import { keyring } from "./profile.ts";
+import { serve } from "./runtime.ts";
 
-await run(keyring);
+serve(keyring);

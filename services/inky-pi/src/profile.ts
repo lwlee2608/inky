@@ -56,8 +56,10 @@ export async function keyring(id: string) {
 
 export type OpenStore = (id: string) => Promise<{ getPassword(): string | null; setPassword(value: string): void; deleteCredential(): boolean } | null>;
 
+export const profilePath = (dir: string, origin: string) => join(dir, createHash("sha256").update(origin).digest("hex") + ".json");
+
 export async function profile(dir: string, origin: string, replace: Profile | undefined, open: OpenStore) {
-  const file = join(dir, createHash("sha256").update(origin).digest("hex") + ".json");
+  const file = profilePath(dir, origin);
   let state: Profile;
   function save() {
     const tmp = file + randomUUID();

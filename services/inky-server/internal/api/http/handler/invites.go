@@ -44,6 +44,8 @@ type Invites struct {
 	now               func() time.Time
 	requests          *rate.Limiter
 	computers, phones chan struct{}
+	presence          chan struct{}
+	polls             *rate.Limiter
 	mu                sync.Mutex
 	pending           map[string]*invitation
 	checks            map[string]check
@@ -53,7 +55,7 @@ type Invites struct {
 func NewInvites(h AuthHandler, now func() time.Time) *Invites {
 	return &Invites{AuthHandler: h, now: now, requests: rate.NewLimiter(8, 32),
 		computers: make(chan struct{}, 32), phones: make(chan struct{}, 32), pending: make(map[string]*invitation), checks: make(map[string]check),
-		approving: make(map[string]approval)}
+		presence: make(chan struct{}, 128), polls: rate.NewLimiter(64, 128), approving: make(map[string]approval)}
 }
 
 type approval struct {
@@ -101,22 +103,30 @@ func (s *Invites) admit(c *gin.Context, slots chan struct{}) bool {
 	return false
 }
 
+func (s *Invites) native(c *gin.Context) *websocket.Conn {
+	// Native helper only. No ambient browser credentials.
+	if c.GetHeader("Origin") != "" || c.GetHeader("Cookie") != "" || c.GetHeader("X-Inky-Origin") != s.WebOrigin {
+		c.Status(http.StatusForbidden)
+		return nil
+	}
+	conn, err := websocket.Accept(c.Writer, c.Request, nil)
+	if err != nil {
+		return nil
+	}
+	conn.SetReadLimit(1024)
+	return conn
+}
+
 func (s *Invites) Computer(c *gin.Context) {
 	if !s.admit(c, s.computers) {
 		return
 	}
 	defer func() { <-s.computers }()
-	// Native helper only. No ambient browser credentials.
-	if c.GetHeader("Origin") != "" || c.GetHeader("Cookie") != "" || c.GetHeader("X-Inky-Origin") != s.WebOrigin {
-		c.Status(http.StatusForbidden)
-		return
-	}
-	conn, err := websocket.Accept(c.Writer, c.Request, nil)
-	if err != nil {
+	conn := s.native(c)
+	if conn == nil {
 		return
 	}
 	defer conn.CloseNow()
-	conn.SetReadLimit(1024)
 	start, stop := context.WithTimeout(context.Background(), 5*time.Second)
 	defer stop()
 	var hello struct {

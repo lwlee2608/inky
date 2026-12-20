@@ -17,11 +17,11 @@ func TestScanAdmission(t *testing.T) {
 		router.ServeHTTP(w, r)
 		return w.Code
 	}
-	if request("phone", origin) != 404 || request("computer", "") != 404 {
+	if request("phone", origin) != 404 || request("computer", "") != 404 || request("presence", "") != 404 {
 		t.Fatal("pairing routes must be absent by default")
 	}
 	router = fixtureRouter(testDB(t), origin, "", time.Now, true)
-	if request("phone", "https://other.test") != 403 || request("phone", origin) != 401 || request("computer", origin) != 403 {
+	if request("phone", "https://other.test") != 403 || request("phone", origin) != 401 || request("computer", origin) != 403 || request("presence", origin) != 403 {
 		t.Fatal("expected exact browser origin, phone login and native-only computer socket")
 	}
 	for range 64 {

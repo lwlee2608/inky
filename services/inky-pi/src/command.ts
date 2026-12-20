@@ -1,51 +1,61 @@
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { lstatSync, mkdirSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
+import type { Socket } from "node:net";
 import { Aes128Gcm, CipherSuite, DhkemP256HkdfSha256, HkdfSha256 } from "@hpke/core";
-import lockfile from "proper-lockfile";
 import WebSocket from "ws";
 import { approved, profile, recoverAccount, type OpenStore } from "./profile.ts";
 
-// One command-scoped helper. The only local channel is Pi's inherited IPC pipe.
-export async function run(open: OpenStore) {
-  const dir = join(homedir(), ".inky");
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const stat = lstatSync(dir);
-  if (!stat.isDirectory() || stat.uid !== process.getuid?.() || stat.mode & 0o077) process.exit(1);
-  lockfile.lockSync(dir, { lockfilePath: join(dir, "scan.lock"), stale: 125000 });
-  process.on("disconnect", () => process.exit());
+export async function run(dir: string, origin: string, open: OpenStore, client: Socket, forget: boolean) {
+  const controller = new AbortController();
+  const { signal } = controller;
+  const abort = () => controller.abort();
+  client.once("close", abort);
   // Timers can pause across suspend. Recheck both clocks on wake and before output.
   const wallEnd = Date.now() + 120000;
   const end = performance.now() + 120000;
   function checkExpiry() {
-    if (Date.now() >= wallEnd || performance.now() >= end) process.exit(1);
+    if (Date.now() >= wallEnd || performance.now() >= end) abort();
+    signal.throwIfAborted();
   }
-  setTimeout(() => process.exit(1), 120000);
-  setInterval(checkExpiry, 500);
+  const timer = setInterval(() => {
+    if (Date.now() >= wallEnd || performance.now() >= end) abort();
+  }, 500);
+  try {
+    await command(dir, origin, open, client, forget, controller, checkExpiry);
+  } finally {
+    clearInterval(timer);
+    abort();
+    client.end();
+  }
+}
 
-  const origin = process.env.INKY_ORIGIN!;
-  const url = new URL(origin);
-  if (origin !== url.origin || !(url.protocol === "https:" || (url.protocol === "http:" && url.hostname === "localhost"))) process.exit(1);
+async function command(dir: string, origin: string, open: OpenStore, client: Socket, forget: boolean,
+    controller: AbortController, checkExpiry: () => void) {
+  const { signal } = controller;
+  function send(message: object) {
+    checkExpiry();
+    client.write(JSON.stringify(message) + "\n");
+  }
   let device = await profile(dir, origin, undefined, open);
   function connect(manage: boolean) {
-    const ws = new WebSocket(new URL("/api/v1/pair/computer", url), {
+    checkExpiry();
+    const ws = new WebSocket(new URL("/api/v1/pair/computer", origin), {
       headers: { "X-Inky-Origin": origin }, handshakeTimeout: 5000, perMessageDeflate: false, maxPayload: manage ? 1024 * 1024 : 2048,
     });
-    ws.on("error", () => process.exit(1));
-    ws.on("close", () => process.exit());
+    ws.on("error", () => controller.abort());
+    ws.on("close", () => controller.abort());
+    signal.addEventListener("abort", () => ws.terminate(), { once: true });
     return ws;
   }
   async function read(ws: WebSocket) {
-    const [data] = await once(ws, "message");
+    const [data] = await once(ws, "message", { signal });
     checkExpiry();
     return JSON.parse(data.toString());
   }
   async function manage(forget = "") {
     const { state, save, sign } = device;
     const ws = connect(true);
-    await once(ws, "open");
+    await once(ws, "open", { signal });
     ws.send(JSON.stringify({ computer: state.computer, manage: true }));
     const nonce = await read(ws);
     // This profile has a single writer. Only its last approval can still commit.
@@ -56,8 +66,8 @@ export async function run(open: OpenStore) {
     ws.removeAllListeners("close");
     ws.close();
     if (result.pending) {
-      process.send!({ result: "Approval still pending. Check your phone and run /inky again." });
-      process.exit();
+      send({ result: "Approval still pending. Check your phone and run /inky again." });
+      throw new Error("Pending approval");
     }
     recoverAccount(state, result);
     if (result.revoked) {
@@ -72,16 +82,15 @@ export async function run(open: OpenStore) {
   }
 
   if (device.state.pins.length || device.state.account) await manage();
-  if (process.argv[2] === "forget") {
+  if (forget) {
     const { pins } = device.state;
     if (pins.length) {
-      process.send!({ phones: pins.map(pin => pin.phone.slice(2, 10)) });
-      const [index] = await once(process, "message");
-      if (!Number.isInteger(index) || !pins[index]) process.exit(1);
+      send({ phones: pins.map(pin => pin.phone.slice(2, 10)) });
+      const [index] = await once(client, "action", { signal });
+      if (!Number.isInteger(index) || !pins[index]) throw new Error();
       await manage(pins[index].invitation);
     }
-    process.send!({ result: pins.length ? "Phone forgotten on this computer." : "No linked phones." });
-    process.exit();
+    return send({ result: pins.length ? "Phone forgotten on this computer." : "No linked phones." });
   }
 
   const { state, save, sign } = device;
@@ -91,16 +100,16 @@ export async function run(open: OpenStore) {
   const exchange = Buffer.from(await suite.kem.serializePublicKey(keys.publicKey)).toString("base64");
   const secret = randomBytes(32);
   const ws = connect(false);
-  await once(ws, "open");
+  await once(ws, "open", { signal });
   ws.send(JSON.stringify({ computer, exchange }));
   const id = await read(ws);
-  if (typeof id !== "string" || !/^[A-Z2-7]{26}$/.test(id)) process.exit(1);
-  process.send!({ qr: `INKY1 ${id} ${secret.toString("base64url")}` });
+  if (typeof id !== "string" || !/^[A-Z2-7]{26}$/.test(id)) throw new Error();
+  send({ qr: `INKY1 ${id} ${secret.toString("base64url")}` });
   const { account, username, view, phone, exchange: remote, enc, ct } = await read(ws);
   if (typeof account !== "string" || !/^[1-9]\d{0,18}$/.test(account) || (state.account && state.account !== account) ||
-      typeof username !== "string" || !/^[a-zA-Z0-9_-]{1,100}$/.test(username)) process.exit(1);
+      typeof username !== "string" || !/^[a-zA-Z0-9_-]{1,100}$/.test(username)) throw new Error();
   const raw = Buffer.from(phone, "base64");
-  if (raw.length !== 65 || raw[0] !== 4 || raw.toString("base64") !== phone) process.exit(1);
+  if (raw.length !== 65 || raw[0] !== 4 || raw.toString("base64") !== phone) throw new Error();
   const peer = await suite.kem.deserializePublicKey(Buffer.from(remote, "base64"));
   // RFC 9180 AuthPSK in both directions. Bind both long-lived signing keys too.
   const psk = { id: Buffer.from(id), key: secret };
@@ -115,22 +124,20 @@ export async function run(open: OpenStore) {
   checkExpiry();
   ws.send(JSON.stringify({ enc: Buffer.from(reply.enc).toString("base64"), ct: Buffer.from(sealed).toString("base64") }));
   const comparison = { username, account, computer: computer.slice(2, 10), phone: phone.slice(2, 10), digits: String(digits).padStart(8, "0") };
-  process.send!(comparison);
+  send(comparison);
   const approval = await read(ws);
-  if (!await approved(phone, fields, approval)) process.exit(1);
-  checkExpiry();
-  process.send!({ ...comparison, confirm: true });
-  if ((await once(process, "message"))[0] !== "approve") process.exit(1);
+  if (!await approved(phone, fields, approval)) throw new Error();
+  send({ ...comparison, confirm: true });
+  if ((await once(client, "action", { signal }))[0] !== "approve") throw new Error();
   checkExpiry();
   state.pins.push({ phone, account, invitation: id });
   save();
   const signature = await sign([...fields, approval]);
   checkExpiry();
   ws.send(JSON.stringify(signature));
-  if (await read(ws) !== "linked") process.exit(1);
+  if (await read(ws) !== "linked") throw new Error();
   state.account = account;
   state.pins = state.pins.filter(pin => pin.phone !== phone || pin.invitation === id);
   save();
-  process.send!({ result: "Phone linked. Use /inky forget to remove it here." });
-  process.exit();
+  send({ result: "Phone linked. Use /inky forget to remove it here." });
 }

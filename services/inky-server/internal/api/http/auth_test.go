@@ -33,13 +33,17 @@ func testDB(t *testing.T) *sql.DB {
 }
 
 func testRouter(pool *sql.DB, origin, provider string, now func() time.Time, adminIDs ...int64) *gin.Engine {
+	return fixtureRouter(pool, origin, provider, now, false, adminIDs...)
+}
+
+func fixtureRouter(pool *sql.DB, origin, provider string, now func() time.Time, pairing bool, adminIDs ...int64) *gin.Engine {
 	github := auth.NewGitHub(auth.Config{WebOrigin: origin, ClientID: "test-client", ClientSecret: "test-secret"})
 	github.OAuth.Endpoint.AuthURL = provider + "/authorize"
 	github.OAuth.Endpoint.TokenURL = provider + "/token"
 	github.UserURL = provider + "/user"
 	gin.SetMode(gin.ReleaseMode)
 	router := gin.New()
-	SetupRoute(router, &Services{Auth: auth.New(github, pool, now, adminIDs), WebOrigin: origin})
+	SetupRoute(router, &Services{Auth: auth.New(github, pool, now, adminIDs), WebOrigin: origin, Pairing: pairing, Now: now})
 	return router
 }
 

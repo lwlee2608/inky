@@ -9,6 +9,8 @@ const description =
 
 export const metadata: Metadata = {
   icons: { icon: "/inky.svg" },
+  manifest: "/manifest.webmanifest",
+  appleWebApp: { capable: true, title: "Inky" },
   title: { default: title, template: "%s | Inky" },
   description,
   openGraph: { title, description, siteName: "Inky", type: "website" },

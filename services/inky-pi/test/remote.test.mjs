@@ -180,6 +180,8 @@ test("helper binds prompts and final checks to one reader, approval, share and i
   const confirm = { id: command.id, confirm: control.pending.challenge };
   const another = await connect("G".repeat(26));
   assert.equal(another.row.control.challenge, undefined);
+  assert.equal(another.row.control.pending, command.id);
+  assert.equal(another.row.control.receipt, undefined);
   await stream.receive(await another.seal(confirm));
   assert.deepEqual(frames.shift(), { id: "G".repeat(26) });
   assert.deepEqual(dispatched, []);

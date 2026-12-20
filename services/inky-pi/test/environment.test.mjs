@@ -52,12 +52,13 @@ test("compaction and branch summaries update shared status without agent events"
   const ctx = {
     mode: "tui", ui: { setWidget() {}, notify() {}, select: () => "Read-only" },
     sessionManager: { getLeafId: () => null, getLeafEntry: () => undefined },
+    waitForIdle: async () => {},
     isIdle() { samples++; return !compacting && !summarizing; },
   };
   // Share mid-compaction. Neither operation below emits an agent event.
   t.mock.timers.enable({ apis: ["setInterval"] });
   await command("share", ctx);
-  assert.equal(samples, 1);
+  assert.equal(samples, 2);
   t.mock.timers.tick(1000);
   compacting = false;
   t.mock.timers.tick(500);
@@ -97,7 +98,7 @@ test("streaming hooks never read history or queue helper writes and unshare canc
   }, import.meta.url, origin => ({ origin, ready: true, send: frame => frames.push(frame) }));
   hooks.session_start();
   const ctx = {
-    mode: "tui", ui: { setWidget() {}, select: () => "Read-only" }, isIdle: () => false,
+    mode: "tui", ui: { setWidget() {}, select: () => "Read-only" }, isIdle: () => false, waitForIdle: async () => {},
     sessionManager: { getLeafId: () => null, getLeafEntry() { reads++; } },
   };
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });

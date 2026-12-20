@@ -204,6 +204,9 @@ export function registerInky(pi: ExtensionAPI, helper: URL, connect = attach) {
       }
       if (action === "share") {
         if (!active.ready) return ctx.ui.notify("Helper unavailable. Retry /inky share.", "warning");
+        // Start observing before the UI yields: a desk run may start or
+        // enter settlement during the local decision.
+        prompts.observe(ctx);
         const attempt = ++epoch;
         const options = supportsAdmission ? phones.map(p => `Approve Phone ${p.phone.slice(2, 10)} for 12 hours`) : [];
         const choices = [shared?.approval ? "Read-only (withdraw control)" : "Read-only", ...options];

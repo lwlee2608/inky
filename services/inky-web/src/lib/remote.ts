@@ -163,8 +163,11 @@ export function follow(session: Session, link: Link, show: (list?: Share[], subm
         request.confirmed = true;
         void transmit({ id: pending, confirm: challenge }, current);
       }
+      // Reloads and other tabs have no local request ID. Never display a
+      // previous receipt while the helper still has an unresolved prompt.
+      if (request || pending) return show(next, submit, "sending");
       if (last && receipt?.id === last) outstanding.delete(id);
-      show(next, submit, request ? "sending" : last && last !== receipt?.id ? "uncertain" : receipt?.status);
+      show(next, submit, last && last !== receipt?.id ? "uncertain" : receipt?.status);
     }
     close = end;
     socket.onclose = end;

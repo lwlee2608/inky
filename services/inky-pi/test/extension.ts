@@ -128,7 +128,13 @@ export default function fixture(pi: ExtensionAPI) {
     ctx.ui.notify(event.text === "Prepare at desk" ? "Preparing desk input" : "Desk preflight during confirmation");
     await sleep(2500);
   });
-  let testEscape = false, defer = false;
+  let testEscape = false, defer = false, settlementProbe = false;
+  pi.on("before_agent_start", async (event, ctx) => {
+    if (!settlementProbe) return;
+    settlementProbe = false;
+    ctx.ui.notify(event.messageType === "custom" ? "Unexpected deferred trigger" : "Preparing regular desk run");
+    await sleep(900);
+  });
   pi.registerCommand("fixture-defer", {
     description: "Let the phone submit inside settlement",
     async handler(_, ctx) { defer = true; ctx.ui.notify("Settlement test ready"); },
@@ -143,6 +149,8 @@ export default function fixture(pi: ExtensionAPI) {
     defer = false;
     ctx.ui.notify("Holding settlement");
     await sleep(3000);
+    settlementProbe = true;
+    ctx.ui.notify("Leaving settlement");
   });
   pi.on("message_end", async ({ message }, ctx) => {
     if (!testEscape || message.role !== "custom" || message.customType !== "inky-prompt" || !ctx.signal?.aborted) return;

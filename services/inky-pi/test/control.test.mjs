@@ -28,7 +28,9 @@ function fixture(defer = false) {
   };
   const emit = (name, event = {}) => events[name]?.(event, ctx);
   const start = () => { preparing = false; run = new AbortController(); emit("agent_start"); };
-  const settle = () => { emit("agent_end"); run = undefined; emit("agent_settled"); idle?.resolve(); idle = undefined; };
+  const beginSettlement = () => { emit("agent_end"); run = undefined; emit("agent_settled"); };
+  const finishSettlement = () => { idle?.resolve(); idle = undefined; };
+  const settle = () => { beginSettlement(); finishSettlement(); };
   const deliver = async message => {
     emit("message_start", { message });
     const final = await emit("message_end", { message });
@@ -59,15 +61,16 @@ function fixture(defer = false) {
   };
   const remote = control(pi, send);
   const grant = { id: "grant", until: Date.now() + controlLifetime };
+  remote.observe(ctx);
   remote.bind("share", grant);
   const execute = async (change = {}, ready = async () => true) => {
     const id = crypto.randomUUID();
     await remote.execute({ id, share: "share", run: remote.run, text: "private request", grant: grant.id, issued: Date.now(), ...change }, ctx, ready);
     return id;
   };
-  return { execute, start, settle, emit, user, tickets, receipts, checks, remote, grant, ctx,
+  return { execute, start, settle, beginSettlement, finishSettlement, emit, user, tickets, receipts, checks, remote, grant, ctx,
     release: () => release(),
-    failPreparation() { preparing = false; idle.resolve(); },
+    failPreparation() { preparing = false; finishSettlement(); },
     reload(reinstall = true) {
       remote.bind();
       for (const key of Object.keys(events)) delete events[key];
@@ -150,6 +153,30 @@ test("interactive submissions stay outside the phone run from reservation throug
     assert.equal(f.receipts.length, 1);
     assert.notEqual(f.receipts[0].status, "started");
   }
+});
+
+test("no phone trigger can be deferred while desk settlement or its cleanup is pending", async () => {
+  const f = fixture();
+  f.start();
+  f.beginSettlement();
+  assert(f.ctx.isIdle());
+  await f.execute();
+  assert.deepEqual(f.tickets, []);
+  assert.equal(f.receipts[0].status, "rejected");
+  assert.equal(f.emit("input", { source: "interactive", streamingBehavior: "steer" }), undefined);
+  f.finishSettlement();
+  await Promise.resolve();
+  await f.execute();
+  assert.equal(f.tickets.length, 1);
+  f.failPreparation();
+  await Promise.resolve();
+  assert.equal(f.receipts[1].status, "rejected");
+  assert.equal(f.emit("input", { source: "interactive", streamingBehavior: "steer" }), undefined);
+  const id = await f.execute();
+  const delivery = f.release();
+  f.remote.reply(id, "grant", true);
+  assert.equal(await delivery, "private request");
+  f.settle();
 });
 
 test("only accepted Inky messages enter later model requests", () => {

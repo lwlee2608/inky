@@ -136,6 +136,7 @@ export function remote(origin: string, account: string, device: Device, nonce: s
       control.receipt = { id: prompt.id, status: "rejected" };
     } else {
       const timer = setTimeout(() => { cancelPending(share); publish(); }, 11000);
+      control.receipt = undefined;
       control.pending = { id: prompt.id, reader, timer, run: prompt.run, issued: prompt.issued };
       share.send?.({ prompt });
     }

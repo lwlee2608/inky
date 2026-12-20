@@ -62,8 +62,19 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
     reservation?.release();
     reservation = undefined;
   }
+  // Pi sets isIdle before it calls agent_settled handlers, and defers any
+  // trigger sent inside them. Register waitForIdle while still busy: that
+  // promise resolves only after those handlers and deferred actions return.
+  let command: ExtensionCommandContext | undefined;
+  let settling: Promise<void> | undefined;
+  function trackRun() {
+    if (!command || settling || command.isIdle()) return settling;
+    const done = settling = command.waitForIdle();
+    void done.then(() => { if (settling === done) settling = undefined; });
+    return done;
+  }
   async function execute(prompt: Prompt, ctx: ExtensionCommandContext, deskReady: () => Promise<boolean>) {
-    if (input || !valid(prompt, ctx) || !ctx.isIdle() || seen.has(prompt.id) || seen.size >= 4096) {
+    if (settling || input || !valid(prompt, ctx) || !ctx.isIdle() || seen.has(prompt.id) || seen.size >= 4096) {
       send({ receipt: { id: prompt.id, status: "rejected" }, grant: prompt.grant });
       return;
     }
@@ -80,7 +91,7 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
       });
       const ready = await deskReady();
       if (input?.source !== source) return;
-      if (!ready || !valid(prompt, ctx) || !ctx.isIdle() || Date.now() >= input.deadline) return finish("rejected");
+      if (!ready || settling || !valid(prompt, ctx) || !ctx.isIdle() || Date.now() >= input.deadline) return finish("rejected");
       // Unlike sendUserMessage, triggerTurn claims the idle run synchronously
       // before any hooks. A later desk submission always has a queue mode.
       const claim = reservation = reserve(source.ticket);
@@ -91,7 +102,8 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
         releaseDesk();
         if (input?.source === source) finish("rejected"); // deferred by agent_settled
       } else {
-        void ctx.waitForIdle().then(() => {
+        command = ctx;
+        void trackRun()?.then(() => {
           if (reservation === claim) releaseDesk();
           if (input?.source === source) finish("rejected");
         });
@@ -136,15 +148,12 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
   }
   pi.on("before_agent_start", (event, ctx) => {
     if (event.messageType !== "custom" || event.message.customType !== promptType) return;
-    // Pi may defer a trigger issued during agent_settled and call it outside
-    // our async scope. Abort that exact startup before it reaches the model.
+    // Never release an orphaned ticket (for example after a reload).
     const source = submission.getStore();
-    if (source?.phase !== "sent" || source.ticket !== event.message.details) {
-      if (uuid(event.message.details)) reservation ??= reserve(event.message.details);
-      ctx.abort();
-    }
+    if (source?.phase !== "sent" || source.ticket !== event.message.details) ctx.abort();
   });
   pi.on("agent_start", (_, ctx) => {
+    trackRun();
     const source = submission.getStore();
     if (source?.phase === "sent") {
       source.phase = "starting";
@@ -221,7 +230,7 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
     reset();
   }
   pi.on("agent_settled", settled);
-  pi.on("session_shutdown", settled);
+  pi.on("session_shutdown", () => { command = undefined; settling = undefined; settled(); });
   pi.on("session_tree", reset);
   pi.on("ui_prompt_start", () => { waiting = true; finish("rejected"); });
   pi.on("ui_prompt_end", () => { waiting = false; });
@@ -230,6 +239,10 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
   pi.on("session_compact_failed", () => { compacting = false; });
   return {
     get run() { return run; }, execute,
+    observe(ctx: ExtensionCommandContext) {
+      command = ctx;
+      trackRun();
+    },
     bind(id?: string, approval?: Grant) {
       finish("uncertain");
       share = id;

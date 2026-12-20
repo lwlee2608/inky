@@ -26,6 +26,7 @@ type Devices struct {
 	Devices     []Device `json:"devices"`
 	Links       []Link   `json:"links"`
 	Revoked     bool     `json:"revoked"`
+	SignedOut   bool     `json:"signedOut,omitempty"`
 	Account     string   `json:"account,omitempty"`
 	FirstInvite string   `json:"firstInvite,omitempty"`
 }
@@ -228,9 +229,12 @@ func (s *Service) Devices(ctx context.Context, login SignIn, phone, remove strin
 	if remove != "" {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		for _, b := range s.browsers {
+		for id, b := range s.browsers {
 			b.mu.Lock()
 			if b.githubID == login.Account && (b.phone == remove || b.remembered == remove) {
+				if id == login.Browser && b.key == login.Key {
+					result = Devices{SignedOut: true}
+				}
 				b.key = ""
 			}
 			b.mu.Unlock()

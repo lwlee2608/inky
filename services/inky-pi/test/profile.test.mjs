@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { EventEmitter, once } from "node:events";
 import { createServer, Socket } from "node:net";
 import { join } from "node:path";
 import test from "node:test";
-import { approved, hasSecretService, profile, recoverAccount, sessionBusAddress } from "../src/profile.ts";
+import { approved, hasSecretService, loginHome, profile, recoverAccount, sessionBusAddress } from "../src/profile.ts";
 
 const origin = "https://inky.test";
 function fixture(t) {
@@ -12,6 +12,26 @@ function fixture(t) {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
+
+test("home aliases and missing HOME select login storage, not fixture fallback", t => {
+  const home = fixture(t);
+  const other = fixture(t);
+  const alias = join(other, "alias");
+  symlinkSync(home, alias);
+  assert.equal(loginHome(alias, home), true);
+  assert.equal(loginHome(`${home}/`, home), true);
+  assert.equal(loginHome(other, home), false);
+  const saved = process.env.HOME;
+  try {
+    delete process.env.HOME;
+    assert.equal(loginHome(), true);
+    process.env.HOME = other;
+    assert.equal(loginHome(), false);
+  } finally {
+    if (saved === undefined) delete process.env.HOME;
+    else process.env.HOME = saved;
+  }
+});
 
 test("native keyring and probe share the same Linux session bus", async t => {
   const path = join(fixture(t), "bus");
@@ -71,7 +91,7 @@ test("fallback retries keychain storage and keeps the same credential", async t 
   assert.ok(state.local);
   const store = new Map();
   const open = async id => ({ setPassword: value => store.set(id, value), getPassword: () => store.get(id) });
-  await assert.rejects(profile(dir, origin, undefined, async () => ({ setPassword() {}, getPassword: () => null })));
+  await assert.rejects(profile(dir, origin, undefined, async () => ({ setPassword() {}, getPassword: () => null, deleteCredential() {} })));
   assert.equal((await profile(dir, origin, undefined, absent)).state.computer, state.computer);
   await profile(dir, origin, undefined, open);
   assert.equal(JSON.parse(readFileSync(file)).local, undefined);
@@ -79,6 +99,39 @@ test("fallback retries keychain storage and keeps the same credential", async t 
   const migrated = await profile(dir, origin, undefined, open);
   assert.equal(migrated.state.computer, state.computer);
   assert(await approved(state.computer, ["test"], await migrated.sign(["test"])));
+});
+
+test("rotation persists the new credential before deleting the old one and retries cleanup", async t => {
+  const dir = fixture(t);
+  const store = new Map();
+  let failDelete = true;
+  const open = async id => ({
+    setPassword: value => store.set(id, value),
+    getPassword: () => store.get(id),
+    deleteCredential() {
+      const disk = JSON.parse(readFileSync(join(dir, readdirSync(dir)[0])));
+      assert.equal(disk.retired, id);
+      assert.notEqual(disk.entry, id);
+      assert(store.has(disk.entry));
+      if (failDelete) throw new Error("locked");
+      return store.delete(id);
+    },
+  });
+  const old = await profile(dir, origin, undefined, open);
+  old.state.account = "42";
+  old.save();
+  await assert.rejects(profile(dir, origin, old.state, async () => null), /unavailable/);
+  assert.equal((await profile(dir, origin, undefined, open)).state.entry, old.state.entry);
+  await assert.rejects(profile(dir, origin, old.state, open), /locked/);
+  assert.equal(store.size, 2);
+  failDelete = false;
+  const next = await profile(dir, origin, undefined, open);
+  assert.equal(next.state.account, "42");
+  assert.equal(next.state.retired, undefined);
+  assert.deepEqual([...store.keys()], [next.state.entry]);
+  const again = await profile(dir, origin, next.state, open);
+  assert.deepEqual([...store.keys()], [again.state.entry]);
+  assert(await approved(again.state.computer, ["test"], await again.sign(["test"])));
 });
 
 test("a lost receipt followed by revocation rotates only the key, not the account", async t => {
@@ -95,7 +148,7 @@ test("a lost receipt followed by revocation rotates only the key, not the accoun
   assert.throws(() => recoverAccount(state, { ...receipt, account: "99" }));
   assert.throws(() => recoverAccount(state, { ...receipt, firstInvite: "other" }));
   recoverAccount(state, receipt);
-  await profile(dir, origin, state.account, absent);
+  await profile(dir, origin, state, absent);
   const rotated = await profile(dir, origin, undefined, absent);
   assert.equal(rotated.state.account, "42");
   assert.notEqual(rotated.state.computer, device.state.computer);

@@ -12,7 +12,7 @@ const storage = () => openDB("inky", 1, { upgrade(db) { db.createObjectStore("de
 type Identity = { phone: string; key: CryptoKey };
 type Device = { kind: "phone" | "computer"; public: string };
 type Link = { phone: string; computer: string; invitation: string; signature: string };
-type Inventory = { devices: Device[]; links: Link[]; revoked: boolean };
+type Inventory = { devices: Device[]; links: Link[]; revoked: boolean; signedOut?: boolean };
 
 export async function identity(account: string): Promise<Identity> {
   const db = await storage();
@@ -56,14 +56,17 @@ export async function inventory(session: Session, signal: AbortSignal, remove = 
   if (response.status === 401) location.replace("/login");
   if (!response.ok) throw new Error();
   const result: Inventory = await response.json();
+  if (result.signedOut) {
+    location.replace("/login");
+    throw new Error("Signed out");
+  }
   const db = await storage();
   const linked = new Set<string>();
   try {
-    if (result.revoked || remove === phone) {
+    if (result.revoked) {
       const tx = db.transaction("devices", "readwrite");
       if ((await tx.store.get(account))?.phone === phone) await tx.store.delete(account);
       await tx.done;
-      if (remove === phone) location.replace("/login");
     }
     for (const link of result.links) {
       if (link.phone !== phone) continue;

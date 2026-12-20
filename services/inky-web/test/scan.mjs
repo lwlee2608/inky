@@ -399,12 +399,15 @@ try {
   assert.equal(await linked(second).count(), 0);
   await second.getByText(oldPhone, { exact: true }).waitFor();
   await revoke(oldPhone);
-  await second.reload();
   await second.waitForURL("**/login");
   await signIn(second);
   await pair(second, pi, 1);
   assert.equal((await list(second)).links.length, 1);
-  console.log("Clearing IndexedDB required a new login; the old phone remained revocable and no link transferred");
+  const currentPhone = await second.getByText("This browser", { exact: true }).locator("..").locator("p").first().innerText();
+  await revoke(currentPhone);
+  await second.waitForURL("**/login");
+  assert.equal((await second.request.get(`${origin}/api/v1/auth/session`)).status(), 401);
+  console.log("Clearing IndexedDB transferred no links; removing the remembered or current phone immediately signed out this browser");
 } finally {
   await browser?.close();
   await stop();

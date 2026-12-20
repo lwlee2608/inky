@@ -1,11 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, lstatSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { userInfo } from "node:os";
+import { closeSync, existsSync, fsyncSync, lstatSync, openSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
 import type { MessageBus } from "@homebridge/dbus-native";
 
 type Pin = { phone: string; invitation: string; account: string };
-type Profile = { computer: string; entry?: string; local?: JsonWebKey; account?: string; pins: Pin[] };
+type Profile = { computer: string; entry?: string; retired?: string; local?: JsonWebKey; account?: string; pins: Pin[] };
 const algorithm = { name: "ECDSA", namedCurve: "P-256" };
 const signing = { name: "ECDSA", hash: "SHA-256" };
 const encode = (data: ArrayBuffer) => Buffer.from(data).toString("base64");
@@ -38,9 +38,15 @@ export function sessionBusAddress(env: NodeJS.ProcessEnv, socket: string) {
   return env.DBUS_SESSION_BUS_ADDRESS;
 }
 
+// Match the actual profile directory, including aliases and an unset HOME.
+export function loginHome(home = homedir(), login = userInfo().homedir) {
+  const current = statSync(join(home, "."), { bigint: true });
+  const expected = statSync(login, { bigint: true });
+  return current.dev === expected.dev && current.ino === expected.ino;
+}
+
 async function keyring(id: string) {
-  // An isolated HOME (including the fixture) must not touch the login keychain.
-  if (process.env.HOME !== userInfo().homedir) return null;
+  if (!loginHome()) return null;
   if (process.platform === "linux") {
     const address = sessionBusAddress(process.env, `/run/user/${process.getuid?.()}/bus`);
     if (!address) return null;
@@ -57,18 +63,20 @@ async function keyring(id: string) {
   return new Entry("inky.device", id, { linux: { store: "secret-service" } });
 }
 
-type OpenStore = (id: string) => Promise<{ getPassword(): string | null; setPassword(value: string): void } | null>;
+type OpenStore = (id: string) => Promise<{ getPassword(): string | null; setPassword(value: string): void; deleteCredential(): boolean } | null>;
 
-export async function profile(dir: string, origin: string, resetAccount?: string, open: OpenStore = keyring) {
+export async function profile(dir: string, origin: string, replace?: Profile, open: OpenStore = keyring) {
   const file = join(dir, createHash("sha256").update(origin).digest("hex") + ".json");
   let state: Profile;
   function save() {
     const tmp = file + randomUUID();
     writeFileSync(tmp, JSON.stringify(state), { flag: "wx", mode: 0o600, flush: true });
     renameSync(tmp, file);
+    const fd = openSync(dir, "r");
+    try { fsyncSync(fd); } finally { closeSync(fd); }
   }
   let jwk: JsonWebKey;
-  const existing = resetAccount === undefined && existsSync(file);
+  const existing = !replace && existsSync(file);
   if (existing) {
     const stat = lstatSync(file);
     if (!stat.isFile() || stat.uid !== process.getuid?.() || stat.mode & 0o077) throw new Error();
@@ -82,7 +90,7 @@ export async function profile(dir: string, origin: string, resetAccount?: string
   } else {
     const keys = await crypto.subtle.generateKey(algorithm, true, ["sign", "verify"]);
     jwk = await crypto.subtle.exportKey("jwk", keys.privateKey);
-    state = { computer: encode(await crypto.subtle.exportKey("raw", keys.publicKey)), account: resetAccount || undefined, pins: [] };
+    state = { computer: encode(await crypto.subtle.exportKey("raw", keys.publicKey)), account: replace?.account, retired: replace?.entry, pins: [] };
   }
   const key = await crypto.subtle.importKey("jwk", jwk, algorithm, false, ["sign"]);
   if (!state.entry) {
@@ -91,14 +99,30 @@ export async function profile(dir: string, origin: string, resetAccount?: string
     if (entry) {
       const value = JSON.stringify(jwk);
       entry.setPassword(value);
-      if (entry.getPassword() !== value) throw new Error("Inky keychain write failed");
+      try {
+        if (entry.getPassword() !== value) throw new Error("Inky keychain write failed");
+      } catch (error) {
+        entry.deleteCredential();
+        throw error;
+      }
       state.entry = id;
       delete state.local;
       save();
+    } else if (state.retired) {
+      throw new Error("Inky keychain unavailable during rotation");
     } else if (!existing) {
       state.local = jwk;
       save();
     }
+  }
+  // Save the replacement first. If interrupted, retry cleanup on next open.
+  if (state.retired) {
+    if (!state.entry || state.retired === state.entry) throw new Error("Invalid key rotation");
+    const retired = await open(state.retired);
+    if (!retired) throw new Error("Inky keychain unavailable during cleanup");
+    retired.deleteCredential();
+    delete state.retired;
+    save();
   }
   return {
     state, save,

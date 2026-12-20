@@ -61,7 +61,7 @@ async function manage(forget = "") {
   recoverAccount(state, result);
   if (result.revoked) {
     // The old credential can never return. Even a new key must pair afresh.
-    device = await profile(dir, origin, state.account!);
+    device = await profile(dir, origin, state);
     return;
   }
   // A receipt only confirms a pair we durably approved, never a server-supplied key.

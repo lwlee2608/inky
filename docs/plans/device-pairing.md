@@ -24,7 +24,7 @@
 - **Runtime** — One private TypeScript helper per OS user on macOS and Linux. Use the Go server and web origin, including the local proxy. Leave pi-extensions unchanged. `agent`
 
 ## Progress
-Active: 3 · 8/8 tasks
+Active: none · 8/8 tasks
 
 ### Slice 1 — Scan and verify the computer
 This preview cannot grant trust.
@@ -56,6 +56,8 @@ This preview cannot grant trust.
 - [x] Complete the automated demo and document local setup, recovery and the difference from Pi Remote (services/inky-pi, docs).
 
 **Verify:** In the local presence check, start two Pi sessions without a scan. Observe without page reloads. Expect one online computer. Close one, then the last. Expect online, then offline. Restart Pi and interrupt the connection. Expect offline then automatic recovery. Revoke the computer and restart Pi. Expect no reconnect.
+
+**Deferred (review 2):** An unanswered keychain prompt can block later `/inky` commands. Resolve the prompt or close all Pi sessions. A safe timeout must prevent concurrent profile writes.
 
 ## Demo
 Run the automated local check after each slice for the flow available so far. Use isolated profiles, temporary storage, simulated GitHub accounts, real Pi, Chrome and a test camera. Scan the terminal QR as A, compare, tap and confirm. Verify B sees nothing. Restart Pi and the server, sign back in without a new scan, then revoke and verify denial after restart. No personal credentials or deployment.

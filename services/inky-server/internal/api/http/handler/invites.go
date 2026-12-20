@@ -44,7 +44,9 @@ type Invites struct {
 	now               func() time.Time
 	requests          *rate.Limiter
 	computers, phones chan struct{}
-	presence          chan struct{}
+	presence, readers chan struct{}
+	relays            sync.Map // presence nonce -> *relay
+	remoteRequests    *rate.Limiter
 	polls             *rate.Limiter
 	mu                sync.Mutex
 	pending           map[string]*invitation
@@ -55,7 +57,7 @@ type Invites struct {
 func NewInvites(h AuthHandler, now func() time.Time) *Invites {
 	return &Invites{AuthHandler: h, now: now, requests: rate.NewLimiter(8, 32),
 		computers: make(chan struct{}, 32), phones: make(chan struct{}, 32), pending: make(map[string]*invitation), checks: make(map[string]check),
-		presence: make(chan struct{}, 128), polls: rate.NewLimiter(64, 128), approving: make(map[string]approval)}
+		presence: make(chan struct{}, 128), readers: make(chan struct{}, 256), remoteRequests: rate.NewLimiter(32, 64), polls: rate.NewLimiter(64, 128), approving: make(map[string]approval)}
 }
 
 type approval struct {

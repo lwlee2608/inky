@@ -24,6 +24,7 @@ import (
 // Keep the simulated provider and clock out of the application binary.
 func TestSignInBrowser(t *testing.T) { browserCheck(t, "sign-in") }
 func TestScanBrowser(t *testing.T)   { browserCheck(t, "scan") }
+func TestRemoteBrowser(t *testing.T) { browserCheck(t, "remote") }
 
 // Own the detached server outside Node: CommandContext can kill the runner
 // without running its finally block. Keep the Unix socket path short on macOS.
@@ -35,10 +36,13 @@ func piHome(t *testing.T) string {
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
-		cmd := exec.CommandContext(ctx, "tmux", "-f", "/dev/null", "-S", filepath.Join(home, "tmux"), "kill-server")
-		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home}
-		if err := cmd.Run(); err != nil {
-			t.Errorf("stop fixture tmux: %v", err)
+		socket := filepath.Join(home, "tmux")
+		if _, err := os.Stat(socket); err == nil {
+			cmd := exec.CommandContext(ctx, "tmux", "-f", "/dev/null", "-S", socket, "kill-server")
+			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home}
+			if err := cmd.Run(); err != nil {
+				t.Errorf("stop fixture tmux: %v", err)
+			}
 		}
 		if err := os.RemoveAll(home); err != nil {
 			t.Error(err)
@@ -158,7 +162,8 @@ func browserCheck(t *testing.T, script string) {
 		}
 	}))
 	defer provider.Close()
-	app = fixtureRouter(pool, origin, provider.URL, clock, script == "scan", 99)
+	pairing := script == "scan" || script == "remote"
+	app = fixtureRouter(pool, origin, provider.URL, clock, pairing, 99)
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		serving.RLock()
 		current, live, blocked := app, connections, offline
@@ -182,7 +187,7 @@ func browserCheck(t *testing.T, script string) {
 	_, backendPort, _ := net.SplitHostPort(backend.Listener.Addr().String())
 
 	limit := 70 * time.Second
-	if script == "scan" {
+	if pairing {
 		limit = 115 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), limit)
@@ -193,14 +198,14 @@ func browserCheck(t *testing.T, script string) {
 		t.Fatal("run this check in a clean web checkout without .env files")
 	}
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "NEXT_TELEMETRY_DISABLED=1"}
-	if script == "scan" {
-		cmd.Env = append(cmd.Env, "INKY_TEST_HOME="+piHome(t))
+	if pairing {
+		cmd.Env = append(cmd.Env, "INKY_TEST_HOME="+piHome(t), "CASE="+os.Getenv("CASE"))
 	}
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
 		t.Fatal(err)
 	}
-	if script == "scan" {
+	if pairing {
 		return
 	}
 	var count int

@@ -121,7 +121,11 @@ func (s *Service) Link(ctx context.Context, login SignIn, link Link, previous st
 	if err != nil {
 		return err
 	}
-	return s.commit(ctx, tx, login, link.Phone, live)
+	if err := s.commit(ctx, tx, login, link.Phone, live); err != nil {
+		return err
+	}
+	s.cutReaders(func(r *Reader) bool { return r.link.Computer == link.Computer && r.link.Phone == link.Phone })
+	return nil
 }
 
 func listLinks(ctx context.Context, tx *sql.Tx, origin string, account int64, computer string) ([]Link, error) {
@@ -144,6 +148,8 @@ func listLinks(ctx context.Context, tx *sql.Tx, origin string, account int64, co
 
 // Only the signed computer can inspect its own receipts or forget one of them.
 func (s *Service) Computer(ctx context.Context, origin, computer, forget string) (Devices, error) {
+	s.deviceMu.Lock()
+	defer s.deviceMu.Unlock()
 	tx, err := s.pool.BeginTx(ctx, nil)
 	if err != nil {
 		return Devices{}, err
@@ -172,7 +178,13 @@ func (s *Service) Computer(ctx context.Context, origin, computer, forget string)
 	if err != nil {
 		return Devices{}, err
 	}
-	return result, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return Devices{}, err
+	}
+	if forget != "" {
+		s.cutReaders(func(r *Reader) bool { return r.link.Invitation == forget })
+	}
+	return result, nil
 }
 
 func (s *Service) Devices(ctx context.Context, login SignIn, phone, remove string) (Devices, error) {
@@ -229,6 +241,7 @@ func (s *Service) Devices(ctx context.Context, login SignIn, phone, remove strin
 	}
 	if remove != "" {
 		s.disconnect(remove)
+		s.cutReaders(func(r *Reader) bool { return r.link.Phone == remove })
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		for id, b := range s.browsers {

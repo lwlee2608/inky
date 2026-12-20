@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { Monitor, Smartphone } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ErrorAlert } from "@/components/error-alert";
-import { inventory, resetIdentity } from "@/lib/devices";
+import { inventory, resetIdentity, type Link } from "@/lib/devices";
+import { follow, type Share } from "@/lib/remote";
 import type { Session } from "@/lib/scan";
 
 function usePresence({ account, view }: Session, enabled: boolean) {
@@ -32,6 +33,26 @@ function usePresence({ account, view }: Session, enabled: boolean) {
     return () => { controller.abort(); clearTimeout(timer); };
   }, [account, view, enabled]);
   return online;
+}
+
+function Terminals({ session, link }: { session: Session; link: Link }) {
+  const [shares, setShares] = useState<Share[]>();
+  const { account, view, username } = session;
+  const { computer, phone, invitation, signature } = link;
+  useEffect(() => follow({ account, view, username }, { computer, phone, invitation, signature }, setShares),
+    [account, view, username, computer, phone, invitation, signature]);
+  return <section aria-label="Shared terminals" className="ml-6 space-y-1 text-sm">
+    {!shares ? <p role="status">Checking shared terminals…</p> : !shares.length ? <p>No shared terminals.</p> : <>
+      <h3 className="font-medium">Shared terminals · Read-only</h3>
+      <ul className="space-y-1">{shares.map(share => <li key={share.id} className="flex justify-between gap-2">
+        <div className="min-w-0">
+          <bdi className="wrap-anywhere">{share.name}</bdi>{" "}
+          <span className="font-mono text-xs text-muted-foreground">#{share.id.slice(0, 8)}</span>
+        </div>
+        <span className={share.busy ? "text-primary" : "text-muted-foreground"}>{share.busy ? "Busy" : "Idle"}</span>
+      </li>)}</ul>
+    </>}
+  </section>;
 }
 
 export default function Devices({ session }: { session: Session }) {
@@ -91,6 +112,7 @@ export default function Devices({ session }: { session: Session }) {
     {list.devices.map(device => {
       const id = device.public;
       const name = `${device.kind === "computer" ? "Computer" : "Phone"} ${id.slice(2, 10)}`;
+      const link = list.linked.get(id);
       const Icon = device.kind === "computer" ? Monitor : Smartphone;
       return <div key={id} className="space-y-2 border-t pt-3">
         <div className="flex items-start gap-2">
@@ -106,6 +128,7 @@ export default function Devices({ session }: { session: Session }) {
           </div>
           {remove !== id && <Button variant="ghost" className="h-11 px-2 text-muted-foreground" disabled={busy} aria-label={`Remove ${name}`} onClick={() => setRemove(id)}>Remove</Button>}
         </div>
+        {!busy && link && online?.has(id) && <Terminals key={link.invitation} session={session} link={link} />}
         {remove === id && <>
           <p>Remove all links for this device? {device.kind === "phone" && "This signs it out of Inky."}</p>
           <div className="flex gap-2">

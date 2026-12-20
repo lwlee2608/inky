@@ -10,20 +10,96 @@ import (
 	"github.com/lwlee2608/inky/internal/db"
 )
 
-func TestPairCommitAndRevocation(t *testing.T) {
+func deviceService(t *testing.T) *Service {
 	ctx := t.Context()
 	pool, err := db.InitDB(ctx, db.Config{Path: filepath.Join(t.TempDir(), "devices.db")})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer pool.Close()
+	t.Cleanup(func() { pool.Close() })
 	if err = db.RunMigrations(pool); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = pool.Exec(`INSERT INTO users(github_id,username) VALUES(42,'A'),(43,'B')`); err != nil {
 		t.Fatal(err)
 	}
-	s := New(GitHub{}, pool, time.Now, nil)
+	return New(GitHub{}, pool, time.Now, nil)
+}
+
+func TestRemoteReaderLifetime(t *testing.T) {
+	for _, event := range []string{"logout", "expiry", "forget", "replace link", "replace helper", "remove phone", "remove computer"} {
+		t.Run(event, func(t *testing.T) {
+			s := deviceService(t)
+			ctx := t.Context()
+			now := time.Now()
+			s.now = func() time.Time { return now }
+			login := SignIn{Browser: "browser", Account: 42, Key: "session", View: "view", Origin: "https://inky.test"}
+			s.browsers[login.Browser] = &browser{key: login.Key, viewID: login.View, githubID: login.Account,
+				expires: now.Add(SessionTTL), sessionWallEnd: now.UTC().Add(SessionTTL)}
+			link := Link{Computer: "computer", Phone: "phone", Invitation: "first"}
+			live := func() bool { return true }
+			if err := s.Link(ctx, login, link, "", live); err != nil {
+				t.Fatal(err)
+			}
+			leave, err := s.ConnectRemote(ctx, login.Origin, link.Computer, login.Account, func() {}, "connection")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer leave()
+			for _, field := range []string{"origin", "account", "view", "phone", "invitation"} {
+				l, pair := login, link
+				switch field {
+				case "origin":
+					l.Origin = "https://other.test"
+				case "account":
+					l.Account++
+				case "view":
+					l.View = "prior"
+				case "phone":
+					pair.Phone = "other"
+				case "invitation":
+					pair.Invitation = "pending"
+				}
+				if _, err = s.Follow(ctx, l, pair); err == nil {
+					t.Fatal("accepted wrong", field)
+				}
+			}
+			r, err := s.Follow(ctx, login, link)
+			if err != nil || !s.Live(r) || r.Remote != "connection" {
+				t.Fatal("reader denied", err)
+			}
+			defer s.Leave(r)
+			switch event {
+			case "logout":
+				s.SignOut(login.Browser, login.Key, login.View)
+			case "expiry":
+				now = now.Add(SessionTTL)
+			case "forget":
+				_, err = s.Computer(ctx, login.Origin, link.Computer, link.Invitation)
+			case "replace link":
+				replacement := link
+				replacement.Invitation = "second"
+				err = s.Link(ctx, login, replacement, "first:0", live)
+			case "replace helper":
+				_, err = s.Connect(ctx, login.Origin, link.Computer, login.Account, func() {})
+			case "remove phone":
+				_, err = s.Devices(ctx, login, link.Phone, link.Phone)
+			case "remove computer":
+				_, err = s.Devices(ctx, login, link.Phone, link.Computer)
+			}
+			if err != nil || s.Live(r) {
+				t.Fatal("old stream survived", err)
+			}
+			if _, err = s.Follow(ctx, login, link); err == nil {
+				t.Fatal("reopened stale reader")
+			}
+		})
+	}
+}
+
+func TestPairCommitAndRevocation(t *testing.T) {
+	ctx := t.Context()
+	s := deviceService(t)
 	login := func(id string, account int64) SignIn {
 		s.browsers[id] = &browser{key: id, viewID: id, githubID: account,
 			expires: time.Now().Add(SessionTTL), sessionWallEnd: time.Now().Add(SessionTTL)}

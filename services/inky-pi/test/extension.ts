@@ -123,16 +123,27 @@ export default function fixture(pi: ExtensionAPI) {
   // Register before Inky: an earlier input handler can be awaiting work
   // while the terminal is apparently idle and the core editor is empty.
   pi.on("input", async (event, ctx) => {
+    if (event.text === "Combined desk submission") ctx.ui.setStatus("combined", "Combined input started");
     if (event.source !== "interactive" || !["Prepare at desk", "Desk during confirmation"].includes(event.text)) return;
     ctx.ui.notify(event.text === "Prepare at desk" ? "Preparing desk input" : "Desk preflight during confirmation");
     await sleep(2500);
   });
-  let testEscape = false;
+  let testEscape = false, defer = false;
+  pi.registerCommand("fixture-defer", {
+    description: "Let the phone submit inside settlement",
+    async handler(_, ctx) { defer = true; ctx.ui.notify("Settlement test ready"); },
+  });
   pi.registerCommand("fixture-escape", {
     description: "Hold cancellation cleanup so late input arrives before settlement",
     async handler(_, ctx) { testEscape = true; ctx.ui.notify("Escape test ready"); },
   });
   registerInky(pi, new URL("./helper.mjs", import.meta.url));
+  pi.on("agent_settled", async (_, ctx) => {
+    if (!defer) return;
+    defer = false;
+    ctx.ui.notify("Holding settlement");
+    await sleep(3000);
+  });
   pi.on("message_end", async ({ message }, ctx) => {
     if (!testEscape || message.role !== "custom" || message.customType !== "inky-prompt" || !ctx.signal?.aborted) return;
     testEscape = false;
@@ -146,8 +157,9 @@ export default function fixture(pi: ExtensionAPI) {
       ctx.ui.notify("Unexpected phone input hook");
       await sleep(800);
     }
-    if (race && event.source === "interactive" && event.text === "Keep desk submission") {
-      ctx.ui.notify(event.streamingBehavior ? "Desk has queue mode" : "Desk has no queue mode");
+    if (event.source === "interactive" && ["Keep desk submission", "Combined desk submission"].includes(event.text)) {
+      ctx.ui.setStatus("combined", undefined);
+      ctx.ui.notify(ctx.isIdle() && event.streamingBehavior ? `Resumed safely: ${event.text}` : "Desk resumed too soon");
       await sleep(500);
     }
     if (event.source === "interactive" && event.text === "Handle locally") {

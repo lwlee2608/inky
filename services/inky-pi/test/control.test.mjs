@@ -7,10 +7,11 @@ import { commandLifetime, controlLifetime, control } from "../src/control.ts";
 // Inky's live connection check. Only a ticket can enter either pause.
 function fixture(defer = false) {
   const events = {}, receipts = [], tickets = [], checks = [];
-  let run, release, preparing = false;
+  let run, release, idle, preparing = false;
   const ctx = {
     get signal() { return run?.signal; }, isIdle: () => !run && !preparing,
     hasPendingMessages: () => !!ctx.pending,
+    waitForIdle: () => (idle ??= Promise.withResolvers()).promise,
     ui: {
       getEditorText: () => ctx.draft ?? "", notify() {},
       onTerminalInput(fn) {
@@ -27,7 +28,7 @@ function fixture(defer = false) {
   };
   const emit = (name, event = {}) => events[name]?.(event, ctx);
   const start = () => { preparing = false; run = new AbortController(); emit("agent_start"); };
-  const settle = () => { emit("agent_end"); run = undefined; emit("agent_settled"); };
+  const settle = () => { emit("agent_end"); run = undefined; emit("agent_settled"); idle?.resolve(); idle = undefined; };
   const deliver = async message => {
     emit("message_start", { message });
     const final = await emit("message_end", { message });
@@ -66,6 +67,7 @@ function fixture(defer = false) {
   };
   return { execute, start, settle, emit, user, tickets, receipts, checks, remote, grant, ctx,
     release: () => release(),
+    failPreparation() { preparing = false; idle.resolve(); },
     reload(reinstall = true) {
       remote.bind();
       for (const key of Object.keys(events)) delete events[key];
@@ -119,6 +121,34 @@ test("Escape ends confirmation without a phone reply; late desk input waits for 
     assert.equal(await f.user("late desk input"), "late desk input");
     assert(!f.ctx.signal.aborted);
     assert.deepEqual(f.receipts, [{ id, status: "rejected" }]);
+  }
+});
+
+test("interactive submissions stay outside the phone run from reservation through cancellation cleanup", async () => {
+  for (const phase of ["preparing", "confirming", "revoked", "shutdown", "failed preparation"]) {
+    const f = fixture();
+    const id = await f.execute();
+    const confirming = phase === "confirming" || phase === "revoked";
+    const delivery = confirming && f.release();
+    if (phase === "revoked") f.remote.bind();
+    const desk = f.emit("input", { source: "interactive", streamingBehavior: "steer", text: "desk" });
+    assert(desk instanceof Promise, phase);
+    let resumed = false;
+    desk.then(() => { resumed = true; });
+    assert.equal(f.emit("input", { source: "extension", streamingBehavior: "steer" }), undefined);
+    if (phase === "shutdown") f.emit("session_shutdown");
+    else if (phase === "failed preparation") f.failPreparation();
+    else {
+      assert.equal(await (delivery || f.release()), "[Remote prompt cancelled]");
+      assert(f.ctx.signal.aborted);
+      assert(!resumed, phase);
+      f.settle();
+    }
+    await desk;
+    assert(resumed);
+    f.remote.reply(id, "grant", true);
+    assert.equal(f.receipts.length, 1);
+    assert.notEqual(f.receipts[0].status, "started");
   }
 });
 
@@ -176,6 +206,11 @@ test("deferred input outside the submission and reload without Inky can only res
   assert.equal(await deferred.release(), "[Remote prompt cancelled]");
   assert(deferred.ctx.signal.aborted);
   assert.equal(deferred.receipts[0].status, "rejected");
+  const target = { type: "custom_message", customType: "inky-prompt", details: deferred.tickets[0].details, id: "deferred" };
+  const other = { ...target, details: "accepted", id: "keep" };
+  const context = { contextEntries: [target, other].map(sourceEntry => ({ sourceEntry })) };
+  assert.deepEqual(deferred.emit("turn_end", { entries: [], context }).entries,
+    [{ type: "context_edit", targetId: "deferred", replacement: null }]);
   const f = fixture();
   await f.execute();
   f.reload(false);

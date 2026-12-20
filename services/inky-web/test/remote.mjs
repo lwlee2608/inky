@@ -301,8 +301,7 @@ async function prompt(browser) {
     assert.equal(await a.getByRole("region", { name: "Conversation" }).getByText(draft).count(), 0);
   }
   console.log("prompt: stale and failed sends retained the draft without showing an earlier success");
-  // Hold final confirmation until a real draft (and then a queued message)
-  // arrives. Aborting must restore the editor without invoking the provider.
+  // Pause the final frame so the desk can interrupt startup.
   async function holdConfirmation(text) {
     await a.evaluate(() => {
       const send = WebSocket.prototype.send;
@@ -321,29 +320,21 @@ async function prompt(browser) {
     await a.waitForFunction(() => !!window.confirmDelivery);
     assert.equal(await editor(a).inputValue(), "");
   }
-  for (const queued of [false, true]) {
+  for (const edited of [false, true]) {
     await holdConfirmation("Cancelled before model");
-    if (queued) {
-      await editor(a).fill("Newer phone edit");
-      await desk.type("Local queued message");
-      await desk.wait(/Steering: Local queued message/);
-    }
+    if (edited) await editor(a).fill("Newer phone edit");
     desk.send("-l", "Local editor text");
     await desk.wait(/Local editor text/);
     await a.evaluate(() => window.confirmDelivery());
-    const screen = await desk.wait(queued ? /Settled 3 · Model requests 1/ : /Settled 2 · Model requests 1/);
+    const screen = await desk.wait(edited ? /Settled 3 · Model requests 1/ : /Settled 2 · Model requests 1/);
     assert(screen.includes("Local editor text"));
-    if (queued) {
-      assert(!screen.includes("Steering: Local queued message"));
-      assert.match(screen, /Local queued message[\s\S]*Local editor text/);
-    }
     await a.getByText(/Prompt rejected/).waitFor();
     await a.getByRole("button", { name: /Target.*Idle/ }).waitFor();
-    assert.equal(await editor(a).inputValue(), queued ? "Newer phone edit" : "Cancelled before model");
+    assert.equal(await editor(a).inputValue(), edited ? "Newer phone edit" : "Cancelled before model");
     assert.equal(await a.getByRole("region", { name: "Conversation" }).getByText("Cancelled before model").count(), 0);
-    desk.send(queued ? "C-c" : "C-u");
+    desk.send("C-u");
   }
-  console.log("prompt: a racing draft and queue stayed editable; neither cancelled startup reached the model");
+  console.log("prompt: racing drafts stayed editable; neither cancelled startup reached the model");
   await desk.type("/fixture-delay");
   await desk.wait(/Fixture delay ready/);
   await submit("Must not survive logout");
@@ -414,18 +405,17 @@ async function prompt(browser) {
   await submit("Reject before confirmation");
   assert(!(await desk.wait(/Holding Inky startup/)).includes("Unexpected phone input hook"));
   await desk.type("Keep desk submission");
-  await desk.wait(/Desk has queue mode/);
-  await desk.wait(/Steering: Keep desk submission/);
-  const restored = await desk.wait(/Settled 11 · Model requests 5/);
-  assert(restored.includes("Keep desk submission") && !restored.includes("Steering: Keep desk submission"));
+  desk.send("-l", "Separate unsent draft");
+  const restored = await desk.wait(/Resumed safely: Keep desk submission/);
+  assert(restored.includes("Separate unsent draft") && !restored.includes("Steering: Keep desk submission"));
   await a.getByText(/Prompt rejected/).waitFor();
   assert.equal(await editor(a).inputValue(), "Reject before confirmation");
   assert.equal(await chat.getByText(/Reject before confirmation|Remote prompt/).count(), 0);
-  desk.send("Enter");
-  await desk.wait(/Settled 12 · Model requests 6/);
+  assert((await desk.wait(/Settled 12 · Model requests 6/)).includes("Separate unsent draft"));
+  desk.send("C-u");
   await chat.getByText("Keep desk submission", { exact: true }).waitFor();
   assert.equal(await chat.getByText("Keep desk submission", { exact: true }).count(), 1);
-  console.log("prompt: slow startup and a later async input hook restored both drafts, then desk input ran exactly once");
+  console.log("prompt: desk input ran once after slow startup and a later async hook; both drafts survived");
   const blur = async () => {
     await a.evaluate(() => window.dispatchEvent(new FocusEvent("blur")));
     assert.equal(await editor(a).count(), 0);
@@ -552,6 +542,35 @@ async function prompt(browser) {
   await chat.getByText("Clean model history", { exact: true }).waitFor();
   assert.equal(await chat.getByText("Cancelled by Escape", { exact: true }).count(), 0);
   console.log("prompt: Escape released the desk without awaiting the phone; later context kept only accepted prompts");
+  await desk.type("/fixture-escape");
+  await desk.wait(/Escape test ready/);
+  await holdConfirmation("No aborted turn input");
+  await desk.type("Combined desk submission");
+  await desk.wait(/Combined input started/);
+  desk.send("Escape");
+  await desk.wait(/Resumed safely: Combined desk submission/);
+  await desk.wait(/Settled 17 · Model requests 8/);
+  await chat.getByText("Combined desk submission", { exact: true }).waitFor();
+  assert.equal(await chat.getByText("Combined desk submission", { exact: true }).count(), 1);
+  assert.equal(await chat.getByText("No aborted turn input").count(), 0);
+  await a.getByText(/Prompt rejected/).waitFor();
+  assert.equal(await editor(a).inputValue(), "No aborted turn input");
+  await a.evaluate(() => window.confirmDelivery());
+  await chat.waitFor({ state: "hidden" });
+  await chat.waitFor();
+  console.log("prompt: a desk submission before Escape survived both delayed input and cancellation cleanup");
+  await desk.type("/fixture-defer");
+  await desk.wait(/Settlement test ready/);
+  await desk.type("Trigger delayed settlement");
+  await desk.wait(/Holding settlement/);
+  await chat.getByText("Trigger delayed settlement", { exact: true }).waitFor();
+  await a.getByRole("button", { name: /Target.*Idle/ }).waitFor();
+  await submit("Deferred phone prompt");
+  await a.getByText(/Prompt rejected/).waitFor({ timeout: 2000 });
+  assert.equal(await editor(a).inputValue(), "Deferred phone prompt");
+  assert((await desk.wait(/Settled 19 · Model requests 9/)).includes("Only accepted prompts"));
+  assert.equal(await chat.getByText("Deferred phone prompt").count(), 0);
+  console.log("prompt: a trigger deferred by Pi settlement was omitted from the saved projection without a model call");
   await desk.command(" forget");
   assert((await desk.wait(/Forget a phone/)).includes(id));
   desk.send("Enter");

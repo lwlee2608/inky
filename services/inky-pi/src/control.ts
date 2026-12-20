@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 export const commandLifetime = 25000;
 export const controlLifetime = 12 * 60 * 60 * 1000;
@@ -50,7 +50,19 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
   function valid(prompt: Prompt, ctx: ExtensionContext) {
     return !input?.competing && !!share && !!grant && validPrompt(prompt, share, run, grant) && safe(ctx);
   }
-  async function execute(prompt: Prompt, ctx: ExtensionContext, deskReady: () => Promise<boolean>) {
+  // The reservation outlives the phone request on cancellation. Pi's idle
+  // promise also resolves if preparation fails without agent_settled.
+  function reserve(ticket: string) {
+    let release!: () => void;
+    const settled = new Promise<void>(resolve => { release = resolve; });
+    return { ticket, settled, release };
+  }
+  let reservation: ReturnType<typeof reserve> | undefined;
+  function releaseDesk() {
+    reservation?.release();
+    reservation = undefined;
+  }
+  async function execute(prompt: Prompt, ctx: ExtensionCommandContext, deskReady: () => Promise<boolean>) {
     if (input || !valid(prompt, ctx) || !ctx.isIdle() || seen.has(prompt.id) || seen.size >= 4096) {
       send({ receipt: { id: prompt.id, status: "rejected" }, grant: prompt.grant });
       return;
@@ -71,24 +83,33 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
       if (!ready || !valid(prompt, ctx) || !ctx.isIdle() || Date.now() >= input.deadline) return finish("rejected");
       // Unlike sendUserMessage, triggerTurn claims the idle run synchronously
       // before any hooks. A later desk submission always has a queue mode.
+      const claim = reservation = reserve(source.ticket);
       submission.run(source, () => pi.sendMessage({
         customType: promptType, display: false, content: "[Remote prompt]", details: source.ticket,
       }, { triggerTurn: true }));
-      if (ctx.isIdle() && input?.source === source) finish("rejected"); // deferred by agent_settled
-    } catch { if (input?.source === source) finish("rejected"); }
+      if (ctx.isIdle()) {
+        releaseDesk();
+        if (input?.source === source) finish("rejected"); // deferred by agent_settled
+      } else {
+        void ctx.waitForIdle().then(() => {
+          if (reservation === claim) releaseDesk();
+          if (input?.source === source) finish("rejected");
+        });
+      }
+    } catch {
+      if (reservation?.ticket === source.ticket) releaseDesk();
+      if (input?.source === source) finish("rejected");
+    }
   }
   let cancelledRun: AbortSignal | undefined;
-  let settled: Promise<void> | undefined, resume: (() => void) | undefined;
   let omit: (() => void) | undefined;
-  pi.on("input", (event, ctx) => {
+  pi.on("input", event => {
     if (input) input.competing = true;
-    // Escape can be followed immediately by Enter while Pi still reports
-    // streaming. Let the TUI submission resume after the aborted run settles
-    // instead of entering its dying queue. Never hold extension input here.
-    if (event.source === "interactive" && event.streamingBehavior && cancelledRun && ctx.signal === cancelledRun) {
-      settled ??= new Promise<void>(resolve => { resume = resolve; });
-      return settled;
-    }
+    // Hold the original submission before later input hooks can yield into
+    // the cancelled run. Never wait on extension input from Pi's own hooks.
+    if (event.source !== "interactive" || !event.streamingBehavior || !reservation) return;
+    finish("rejected"); // unblock confirmation before waiting for settlement
+    return reservation.settled;
   });
   // Hidden custom messages still become user messages in Pi's model context.
   // Also filter old sessions and branches that predate cancellation cleanup.
@@ -118,7 +139,10 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
     // Pi may defer a trigger issued during agent_settled and call it outside
     // our async scope. Abort that exact startup before it reaches the model.
     const source = submission.getStore();
-    if (source?.phase !== "sent" || source.ticket !== event.message.details) ctx.abort();
+    if (source?.phase !== "sent" || source.ticket !== event.message.details) {
+      if (uuid(event.message.details)) reservation ??= reserve(event.message.details);
+      ctx.abort();
+    }
   });
   pi.on("agent_start", (_, ctx) => {
     const source = submission.getStore();
@@ -144,10 +168,11 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
   pi.on("message_end", async ({ message }, ctx) => {
     const source = submission.getStore();
     if (message.role !== "custom" || message.customType !== promptType) return;
-    if (source?.phase !== "message") return { message: { ...message, content: cancelled, details: undefined } };
-    source.phase = "done";
-    const request = startup(source, ctx, message.details === source.ticket && message.content === "[Remote prompt]");
-    if (request) {
+    const ticket = source?.phase === "message" ? source.ticket : message.details;
+    const owner = ctx.signal;
+    const request = source?.phase === "message" && startup(source, ctx, message.details === source.ticket && message.content === "[Remote prompt]");
+    if (source?.phase === "message") source.phase = "done";
+    if (request && source) {
       // Require a fresh encrypted reply on the *same* phone connection after
       // Pi's async startup. Logout, loss of either socket or timeout fails closed.
       const signal = source.signal!;
@@ -166,6 +191,7 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
         const text = request.prompt.text;
         try { ctx.ui.notify(`Phone: ${text}`, "info"); }
         catch { /* A failed notification must not change the receipt. */ }
+        releaseDesk();
         finish("started");
         return { message: { ...message, content: text, details: "accepted", display: true } };
       }
@@ -175,12 +201,12 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
     discard();
     omit = pi.on("turn_end", ({ entries, context }, current) => {
       discard();
-      if (!source.signal || current.signal !== source.signal) return;
+      if (!owner || current.signal !== owner || !uuid(ticket)) return;
       const target = context.contextEntries.findLast(({ sourceEntry: entry }) =>
-        entry.type === "custom_message" && entry.customType === promptType && entry.details === source.ticket);
+        entry.type === "custom_message" && entry.customType === promptType && entry.details === ticket);
       if (target) return { entries: [...entries, { type: "context_edit", targetId: target.sourceEntry.id, replacement: null }] };
     });
-    return { message: { ...message, content: cancelled, details: source.ticket } };
+    return { message: { ...message, content: cancelled, details: ticket } };
   });
   function reset() { run = randomUUID(); finish("rejected"); }
   pi.on("agent_end", (_, ctx) => {
@@ -188,14 +214,14 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
     if (cancelledRun && ctx.signal === cancelledRun && ctx.hasPendingMessages()) ctx.abort();
     reset();
   });
-  function releaseDesk() {
+  function settled() {
     discard();
     cancelledRun = undefined;
-    resume?.();
-    resume = settled = undefined;
+    releaseDesk();
+    reset();
   }
-  pi.on("agent_settled", () => { releaseDesk(); reset(); });
-  pi.on("session_shutdown", releaseDesk);
+  pi.on("agent_settled", settled);
+  pi.on("session_shutdown", settled);
   pi.on("session_tree", reset);
   pi.on("ui_prompt_start", () => { waiting = true; finish("rejected"); });
   pi.on("ui_prompt_end", () => { waiting = false; });

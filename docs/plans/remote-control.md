@@ -69,7 +69,7 @@ Approve one phone at the desk before departure. Only that phone can send prompts
 
 **Pi compatibility:** Phone prompts require Pi 1.10.0. Its idle flag omits desk input preparation. Inky checks Pi’s navigation guard with a missing entry ID before admission. The check never changes the branch. Other versions keep read-only sharing until the guard is verified.
 
-**Prompt cancellation:** A desk draft or queue blocks a phone prompt. If desk input arrives after Pi starts preparing the prompt, Inky aborts only that startup. Pi restores queued text ahead of the draft in the editor. Desk submissions still in input hooks can start their own run after cancellation. Pi never sends the rejected phone text to the model.
+**Prompt cancellation:** A desk draft or queue blocks a phone prompt. If desk input arrives after Pi starts preparing the prompt, Inky aborts only that startup. An explicit desk submission continues through Pi’s normal input hooks once the cancelled startup settles. Inky does not replay it or clear a separate unsent draft. Pi never sends the rejected phone text to the model.
 
 ### Slice 4 — Redirect or stop a run
 

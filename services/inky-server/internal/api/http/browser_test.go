@@ -21,7 +21,10 @@ import (
 )
 
 // Keep the simulated provider and clock out of the application binary.
-func TestSignInBrowser(t *testing.T) {
+func TestSignInBrowser(t *testing.T) { browserCheck(t, "sign-in") }
+func TestScanBrowser(t *testing.T)   { browserCheck(t, "scan") }
+
+func browserCheck(t *testing.T, script string) {
 	pool := testDB(t)
 	listener, err := net.Listen("tcp", "localhost:0")
 	if err != nil {
@@ -72,6 +75,9 @@ func TestSignInBrowser(t *testing.T) {
 				return
 			}
 			json.NewEncoder(w).Encode(map[string]any{"id": githubID, "login": username})
+		case "/expire":
+			now = now.Add(2 * time.Minute)
+			w.WriteHeader(204)
 		case "/tuesday":
 			u, err := sqlc.New(pool).GetUser(r.Context(), 42)
 			if err != nil || u.ActiveDays != 1 || !u.LastVisitMs.Valid || u.LastVisitMs.Int64 != first.UnixMilli() {
@@ -102,13 +108,13 @@ func TestSignInBrowser(t *testing.T) {
 		}
 	}))
 	defer provider.Close()
-	backend := httptest.NewServer(testRouter(pool, origin, provider.URL, clock, 99))
+	backend := httptest.NewServer(fixtureRouter(pool, origin, provider.URL, clock, script == "scan", 99))
 	defer backend.Close()
 	_, backendPort, _ := net.SplitHostPort(backend.Listener.Addr().String())
 
 	ctx, cancel := context.WithTimeout(t.Context(), 70*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "node", "test/sign-in.mjs", port, backendPort, provider.URL)
+	cmd := exec.CommandContext(ctx, "node", "test/"+script+".mjs", port, backendPort, provider.URL)
 	cmd.Dir = "../../../../inky-web"
 	if matches, err := filepath.Glob(filepath.Join(cmd.Dir, ".env*")); err != nil || len(matches) != 0 {
 		t.Fatal("run this check in a clean web checkout without .env files")
@@ -117,6 +123,9 @@ func TestSignInBrowser(t *testing.T) {
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
 		t.Fatal(err)
+	}
+	if script == "scan" {
+		return
 	}
 	var count int
 	if err := pool.QueryRow("SELECT count(*) FROM users").Scan(&count); err != nil || count != 2 {

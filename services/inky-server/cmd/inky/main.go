@@ -53,6 +53,8 @@ func main() {
 	services := &internalhttp.Services{
 		Auth:      auth.New(auth.NewGitHub(config.Auth), dbPool, time.Now, adminIDs),
 		WebOrigin: config.Auth.WebOrigin,
+		Pairing:   config.Http.Pairing,
+		Now:       time.Now,
 	}
 
 	gin.SetMode(gin.ReleaseMode)

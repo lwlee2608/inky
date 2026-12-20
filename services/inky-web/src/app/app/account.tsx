@@ -5,8 +5,9 @@ import { Button } from "@/components/ui/button";
 import { ErrorAlert } from "@/components/error-alert";
 import { useState } from "react";
 import { useForeground } from "../use-foreground";
+import Scanner from "./scanner";
 
-type User = { username: string; createdAt: string; admin: boolean };
+type User = { username: string; createdAt: string; admin: boolean; pairing?: { view: string; account: string } };
 
 export default function Account() {
   const { data: user, error: loadError } = useForeground<User>("/api/v1/auth/visit", "POST");
@@ -38,6 +39,7 @@ export default function Account() {
               Joined <time dateTime={user.createdAt}>{user.createdAt.slice(0, 10)}</time> (UTC)
             </p>
           </div>
+          {user.pairing && !signingOut && <Scanner key={user.pairing.view} session={{ ...user.pairing, username: user.username }} />}
           {user.admin && (
             <Button size="lg" className="w-full" asChild>
               <a href="/admin"><Users aria-hidden /> Admin console</a>

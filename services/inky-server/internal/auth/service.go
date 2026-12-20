@@ -154,6 +154,20 @@ func (s *Service) sessionID(id, key string) (int64, error) {
 	return b.githubID, nil
 }
 
+// View identifies a specific sign-in without exposing a session credential.
+func (s *Service) View(id, key string, githubID int64) string {
+	b := s.lookup(id)
+	if b == nil {
+		return ""
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.githubID != githubID || !b.authenticated(key, s.now()) {
+		return ""
+	}
+	return b.viewID
+}
+
 func (s *Service) Current(ctx context.Context, id, key string) (sqlc.User, error) {
 	githubID, err := s.sessionID(id, key)
 	if err != nil {

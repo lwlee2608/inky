@@ -24,15 +24,15 @@
 - **Runtime** — One private TypeScript helper per OS user on macOS and Linux. Use the Go server and web origin, including the local proxy. Leave pi-extensions unchanged. `agent`
 
 ## Progress
-Active: 1 · 0/8 tasks
+Active: 1 · 3/8 tasks
 
 ### Slice 1 — Scan and verify the computer
 This preview cannot grant trust.
 
 **Blocked by:** none
-- [ ] Add `/inky` and a private helper that shows a fresh QR and closes expired or cancelled attempts (services/inky-pi).
-- [ ] Connect the two devices through a bounded, opt-in invitation service. Add the local browser and Pi fixture (services/inky-server, services/inky-web, services/inky-pi).
-- [ ] Add the scanner, camera permission recovery and account-bound comparison on both screens. Support home-screen launch (services/inky-web, services/inky-pi).
+- [x] Add `/inky` and a private helper that shows a fresh QR and closes expired or cancelled attempts (services/inky-pi).
+- [x] Connect the two devices through a bounded, opt-in invitation service. Add the local browser and Pi fixture (services/inky-server, services/inky-web, services/inky-pi).
+- [x] Add the scanner, camera permission recovery and account-bound comparison on both screens. Support home-screen launch (services/inky-web, services/inky-pi).
 
 **Verify:** In the local scan check, run `/inky` and scan as A. Match the account and digits. Cancel and rescan. Separately, advance the clock two minutes before a fresh QR’s first scan. Both fail. Alter a device key and verify the comparison fails.
 

@@ -53,6 +53,7 @@ func TestAuthConfig(t *testing.T) {
 	}
 	defer slog.SetDefault(slog.Default())
 	t.Setenv("LOG_LEVEL", "debug")
+	t.Setenv("HTTP_PAIRING", "")
 	t.Setenv("AUTH_WEBORIGIN", "http://localhost:3000")
 	t.Setenv("AUTH_CLIENTID", "")
 	t.Setenv("AUTH_CLIENTSECRET", "")
@@ -67,6 +68,21 @@ func TestAuthConfig(t *testing.T) {
 		t.Fatal("incorrect auth defaults")
 	}
 
+	if config.Http.Pairing {
+		t.Fatal("pairing must default to off")
+	}
+	t.Logf("default http.pairing: %v", config.Http.Pairing)
+	withPairing := bytes.Replace(defaults, []byte("pairing: false"), []byte("pairing: true"), 1)
+	if err := os.WriteFile("application.yml", withPairing, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := InitConfig(); err != nil || !config.Http.Pairing {
+		t.Fatal("incorrect http.pairing YAML binding")
+	}
+	t.Setenv("HTTP_PAIRING", "false")
+	if err := InitConfig(); err != nil || config.Http.Pairing {
+		t.Fatal("incorrect http.pairing env binding")
+	}
 	t.Logf("default auth.adminIDs: %q", config.Auth.AdminIDs)
 	withAdmins := bytes.Replace(defaults, []byte(`adminIDs: ""`), []byte(`adminIDs: "42,99"`), 1)
 	if err := os.WriteFile("application.yml", withAdmins, 0600); err != nil {

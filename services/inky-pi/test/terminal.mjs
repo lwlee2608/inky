@@ -1,0 +1,45 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+
+export function terminal(origin) {
+  const home = mkdtempSync("/tmp/inky-scan-");
+  const env = { HOME: home, PATH: process.env.PATH, TERM: "xterm-256color", INKY_ORIGIN: origin };
+  const tmux = (...args) => execFileSync("tmux", ["-f", "/dev/null", "-S", `${home}/tmux`, ...args], {
+    cwd: home, env, timeout: 3000, encoding: "utf8",
+  });
+  tmux("new-session", "-d", "-x", "120", "-y", "50", resolve("../inky-pi/node_modules/.bin/pi"),
+    "--offline", "--no-approve", "--no-session", "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-themes",
+    "--no-context-files", "--no-tools", "-e", resolve("../inky-pi"));
+  async function wait(pattern) {
+    for (let i = 0; i < 100; i++) {
+      const screen = tmux("capture-pane", "-p");
+      if (pattern.test(screen)) return screen;
+      await sleep(80);
+    }
+    throw new Error(`Pi did not show ${pattern}`);
+  }
+  return {
+    wait,
+    async invite() {
+      tmux("send-keys", "-l", "/inky");
+      await sleep(150);
+      tmux("send-keys", "Enter");
+      const screen = await wait(/Scan in Inky at/);
+      // Read the rendered QR modules, never the IPC or network payload.
+      const rows = screen.split("Scan in Inky at")[1].split("Esc to cancel")[0].split("\n").filter(line => /[▄▀█]/.test(line));
+      const x = rows[0].indexOf("▄▄▄▄▄▄▄");
+      if (x < 0) throw new Error("Missing QR finder");
+      const width = rows[0].lastIndexOf("▄▄▄▄▄▄▄") + 7 - x;
+      return rows.slice(0, (width + 1) / 2).map(line => line.slice(x, x + width));
+    },
+    async cancel() {
+      tmux("send-keys", "Escape");
+      await sleep(300);
+    },
+    stop() {
+      try { tmux("kill-server"); } finally { rmSync(home, { recursive: true, force: true }); }
+    },
+  };
+}

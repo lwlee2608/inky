@@ -3,6 +3,7 @@ package handler
 import (
 	"errors"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -19,6 +20,7 @@ const (
 type AuthHandler struct {
 	Auth      *auth.Service
 	WebOrigin string
+	Pairing   bool
 }
 
 func setCookie(c *gin.Context, name, value string, ttl time.Duration) {
@@ -96,7 +98,17 @@ func (h *AuthHandler) account(c *gin.Context, user sqlc.User, err error) {
 		sessionError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"username": user.Username, "createdAt": user.CreatedAt, "admin": h.Auth.IsAdmin(user.GithubID)})
+	data := gin.H{"username": user.Username, "createdAt": user.CreatedAt, "admin": h.Auth.IsAdmin(user.GithubID)}
+	if h.Pairing {
+		browser, key := sessionCookies(c)
+		view := h.Auth.View(browser, key, user.GithubID)
+		if view == "" {
+			c.Status(http.StatusUnauthorized)
+			return
+		}
+		data["pairing"] = gin.H{"view": view, "account": strconv.FormatInt(user.GithubID, 10)}
+	}
+	c.JSON(http.StatusOK, data)
 }
 
 func (h *AuthHandler) Users(c *gin.Context) {

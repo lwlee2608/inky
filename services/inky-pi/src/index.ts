@@ -129,10 +129,14 @@ export function registerInky(pi: ExtensionAPI, helper: URL, connect = attach) {
         }
       });
     }
-    const label = approval ? `Phone ${approval.phone.slice(2, 10)} until ${new Date(approval.until).toLocaleString()}` : "Read-only";
-    const hint = approval ? "F6 withdraw control · " : "";
-    shared.ctx.ui.setWidget("inky", [`● ${hint}Shared with linked phones · ${label} · #${shared.id.slice(0, 8)}`,
-      "/inky share to change access · /inky unshare to stop"]);
+    // A tall form leaves one row. Below the editor Pi adds no leading spacer.
+    const id = `#${shared.id.slice(0, 8)}`;
+    const until = approval && new Date(approval.until).toLocaleString("en-GB", {
+      day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit",
+    });
+    shared.ctx.ui.setWidget("inky", [approval
+      ? `F6 withdraw control · Shared ${id} Phone ${approval.phone.slice(2, 10)} until ${until}`
+      : `● Shared with linked phones · Read-only · ${id}`], { placement: "belowEditor" });
     update(false, true);
   }
   function receive(frame: Record<string, unknown>) {

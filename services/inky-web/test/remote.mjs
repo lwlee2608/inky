@@ -226,7 +226,7 @@ async function prompt(browser) {
     desk.send("Down", "Enter");
     assert((await desk.wait(/run commands and change files/)).includes(`Approve ${phone}`));
     desk.send("Enter");
-    await desk.wait(new RegExp(`Shared with linked phones · ${phone.replaceAll("+", "\\+")} until`));
+    await desk.wait(new RegExp(`Shared #[0-9a-f]{8} ${phone.replaceAll("+", "\\+")} until`));
   };
   const select = (phone, name = /Target/) => phone.getByRole("button", { name }).click();
   const editor = phone => phone.getByRole("textbox", { name: "Prompt Pi" });
@@ -677,10 +677,10 @@ async function prompt(browser) {
   console.log("prompt: forgetting withdrew approval; relinking the same phone restored read access only");
 }
 
-async function withQuestions(browser, name) {
+async function withQuestions(browser, name, mode) {
   const { fixture, login, pair, linked } = pairing(browser);
   await fixture("rename");
-  const desk = terminal(origin, name, name, true);
+  const desk = terminal(origin, name, name, mode ?? "fullscreen");
   const phone = await login("after-rename");
   await pair(phone, desk, 1);
   await desk.type(`/name ${name}`);
@@ -703,10 +703,15 @@ async function withQuestions(browser, name) {
 }
 
 async function questions(browser) {
-  const { desk, phone, button, chat, form, approve } = await withQuestions(browser, "Questions");
+  for (const mode of ["regular", "fullscreen"]) await checkQuestions(browser, mode);
+}
+
+async function checkQuestions(browser, mode) {
+  const { desk, phone, button, chat, form, approve } = await withQuestions(browser, `Questions-${mode}`, mode);
   const checkController = screen => {
-    assert.match(screen, /F6 withdraw control/);
-    assert.match(screen, /Phone \S{8} until .*\d.* · #[0-9a-f]{8}/);
+    const status = screen.split("\n").find(line => line.includes("F6 withdraw control"));
+    assert(status, `Missing F6 in ${mode} mode`);
+    assert.match(status, /Shared #[0-9a-f]{8} Phone \S{8} until .*\d\d:\d\d:\d\d/);
   };
   const submit = button("Submit answers");
   await desk.type("Ask batch");
@@ -803,7 +808,7 @@ async function questions(browser) {
   await phone.getByText("Shared terminals · Read-only").waitFor();
   desk.send("Escape");
   await desk.wait(/Settled 3/);
-  console.log("questions: F6 stayed visible and withdrew control on normal and tall forms; oversized form stayed at the desk");
+  console.log(`questions: F6 stayed visible and withdrew control on normal and tall forms (${mode}, 80 columns); oversized form stayed at the desk`);
 }
 
 async function demo(browser) {

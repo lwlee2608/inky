@@ -6,18 +6,21 @@ export const commandLifetime = 25000;
 export const controlLifetime = 12 * 60 * 60 * 1000;
 export type Phone = { phone: string; invitation: string };
 export type Grant = Phone & { id: string; until: number };
-export type Prompt = { id: string; share: string; grant: string; run: string; issued: number; text: string };
-export type Receipt = { id: string; status: "started" | "rejected" | "uncertain" };
+export type Command = { id: string; share: string; grant: string; run: string; issued: number } &
+  ({ action?: "prompt" | "steer"; text: string } | { action: "stop"; text?: never });
+export type Receipt = { id: string; action?: Command["action"]; status: "started" | "steered" | "stopped" | "rejected" | "uncertain" };
 export const uuid = (s: unknown): s is string => typeof s === "string" && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(s);
-export function validPrompt(p: Prompt, share: string, run: string, grant: Grant) {
+export function validCommand(p: Command, share: string, run: string, grant: Grant) {
   const now = Date.now();
-  return uuid(p.id) && p.share === share && p.grant === grant.id && p.run === run && now < grant.until &&
-    Number.isSafeInteger(p.issued) && p.issued <= now && now - p.issued < commandLifetime &&
+  if (!uuid(p.id) || p.share !== share || p.grant !== grant.id || p.run !== run || !(now < grant.until) ||
+      !Number.isSafeInteger(p.issued) || p.issued > now || now - p.issued >= commandLifetime) return false;
+  if (p.action === "stop") return p.text === undefined;
+  return (p.action === undefined || p.action === "prompt" || p.action === "steer") &&
     typeof p.text === "string" && !!p.text.trim() && !/[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(p.text) &&
     Buffer.byteLength(JSON.stringify(p.text)) <= 1000;
 }
 
-export const promptType = "inky-prompt";
+export const promptType = "inky-prompt", steerType = "inky-steer";
 const next = { sent: "prepared", prepared: "starting", starting: "message", message: "done" } as const;
 type Submission = { ticket: string; phase: keyof typeof next | "done"; signal?: AbortSignal };
 function advance(source: Submission | undefined, phase: keyof typeof next) {
@@ -33,23 +36,51 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
   let share: string | undefined, grant: Grant | undefined;
   let run = randomUUID();
   let waiting = false, compacting = false;
-  let input: { prompt: Prompt; source: Submission; timer: NodeJS.Timeout; deadline: number;
-    unwatch?: () => void; competing?: boolean; confirm?: (ok: boolean) => void } | undefined;
+  let signal: AbortSignal | undefined;
+  type Pending = { command: Command; source?: Submission; timer: NodeJS.Timeout; deadline: number;
+    dequeue?: () => void; unwatch?: () => void; competing?: boolean; stopping?: boolean; confirm?: (ok: boolean) => void };
+  let input: Pending | undefined;
   const seen = new Set<string>();
   function finish(status: Receipt["status"]) {
     if (!input) return;
-    const { prompt, timer, confirm, unwatch } = input;
+    const { command, timer, confirm, unwatch, dequeue, stopping } = input;
     input = undefined;
+    dequeue?.();
     unwatch?.();
     clearTimeout(timer);
     confirm?.(false);
-    send({ receipt: { id: prompt.id, status }, grant: prompt.grant });
+    if (stopping && status !== "stopped") status = "uncertain";
+    send({ receipt: { id: command.id, status }, grant: command.grant });
   }
   function safe(ctx: ExtensionContext) {
     return !waiting && !compacting && !ctx.hasPendingMessages() && ctx.ui.getEditorText() === "";
   }
-  function valid(prompt: Prompt, ctx: ExtensionContext) {
-    return !input?.competing && !!share && !!grant && validPrompt(prompt, share, run, grant) && safe(ctx);
+  function valid(request: Command, ctx: ExtensionContext) {
+    return !input?.competing && !!share && !!grant && validCommand(request, share, run, grant) && safe(ctx);
+  }
+  function active(ctx: ExtensionContext) {
+    return !!signal && !signal.aborted && signal === ctx.signal && !ctx.isIdle() && !cycle?.startup && !compacting && !waiting;
+  }
+  async function confirm(request: Pending, owner: AbortSignal | undefined) {
+    if (!owner) return false;
+    // A steer may wait for the turn, but never hold the boundary longer
+    // than a prompt's delivery window.
+    if (request.command.action === "steer") {
+      request.deadline = Math.min(request.deadline, Date.now() + 10000);
+      clearTimeout(request.timer);
+      request.timer = setTimeout(() => finish("rejected"), request.deadline - Date.now()).unref();
+    }
+    const { promise, resolve } = Promise.withResolvers<boolean>();
+    request.confirm = resolve;
+    const cancel = () => {
+      if (request.source) cancelledRun = owner;
+      resolve(false);
+    };
+    owner.addEventListener("abort", cancel, { once: true });
+    if (owner.aborted || !send({ check: request.command.id, grant: request.command.grant })) resolve(false);
+    const ok = await promise;
+    owner.removeEventListener("abort", cancel);
+    return ok;
   }
   // Pi 1.10.0 clears busy before settlement hooks. Register the idle wait
   // while busy to cover those hooks, deferred work and failed preparation.
@@ -70,14 +101,51 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
     void done.then(() => complete(current));
   }
   function available(ctx: ExtensionCommandContext) { return ctx.isIdle() && !cycle; }
-  async function execute(prompt: Prompt, ctx: ExtensionCommandContext, deskReady: () => Promise<boolean>) {
-    if (!available(ctx) || input || !valid(prompt, ctx) || seen.has(prompt.id) || seen.size >= 4096) {
+  // Like Pi Remote, hold a steer outside Pi's queue until the turn ends.
+  // Pi 1.10 can append the user-role message and request the next turn
+  // together, so a cancelled steer never leaves a ticket in the session.
+  function steer(request: Pending, text: string) {
+    request.dequeue = pi.on("turn_end", async (event, ctx) => {
+      if (input !== request) return;
+      if (event.outcome !== "completed" || event.context.pendingMessages.length || !ready(request, ctx) ||
+          !await confirm(request, signal) || !ready(request, ctx)) {
+        if (input === request) finish("rejected");
+        return;
+      }
+      finish("steered");
+      return { entries: [...event.entries, { type: "custom_message", customType: steerType,
+        content: text, display: true, details: "accepted" }], continue: true };
+    });
+  }
+  function ready(request: Pending, ctx: ExtensionContext) {
+    return input === request && Date.now() < request.deadline && active(ctx) && valid(request.command, ctx);
+  }
+  async function stop(request: Pending, ctx: ExtensionContext) {
+    if (!await confirm(request, signal) || !ready(request, ctx)) {
+      if (input === request) finish("rejected");
+      return;
+    }
+    // Interactive abort drains Pi's queues into the editor before signalling.
+    // Never invoke it to cancel our own pending input.
+    request.stopping = true;
+    try {
+      ctx.abort();
+      if (!signal?.aborted) finish("uncertain");
+    } catch { finish("uncertain"); }
+  }
+  async function execute(prompt: Command, ctx: ExtensionCommandContext, deskReady: () => Promise<boolean>) {
+    const running = prompt.action === "steer" || prompt.action === "stop";
+    if (input || !(running ? active(ctx) : available(ctx)) || !valid(prompt, ctx) || seen.has(prompt.id) || seen.size >= 4096) {
       send({ receipt: { id: prompt.id, status: "rejected" }, grant: prompt.grant });
       return;
     }
     seen.add(prompt.id);
+    const deadline = prompt.action === "steer" ? prompt.issued + commandLifetime : Date.now() + 10000;
+    input = { command: prompt, deadline, timer: setTimeout(() => finish("rejected"), deadline - Date.now()).unref() };
+    if (prompt.action === "steer") return steer(input, prompt.text);
+    if (prompt.action === "stop") return stop(input, ctx);
     const source: Submission = { ticket: randomUUID(), phase: "sent" };
-    input = { prompt, source, deadline: Date.now() + 10000, timer: setTimeout(() => finish("rejected"), 10000).unref() };
+    input.source = source;
     // Reserve first so a cancellation during admission cannot be lost.
     try {
       // The TUI clears the editor before async input hooks. Yield to any
@@ -121,7 +189,7 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
       const owner = source.signal && source.signal === ctx.signal ? source.signal : undefined;
       const live = owner && !owner.aborted;
       if (source === input?.source) {
-        if (ok && live && Date.now() < input.deadline && valid(input.prompt, ctx)) return input;
+        if (ok && live && Date.now() < input.deadline && valid(input.command, ctx)) return input;
         finish("rejected");
       }
       // Limit abort to the same startup. Pi can restore queued text into the editor.
@@ -140,6 +208,7 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
   });
   pi.on("agent_start", (_, ctx) => {
     trackRun();
+    signal = ctx.signal;
     const source = advance(cycle?.startup, "prepared");
     if (source) {
       source.signal = ctx.signal;
@@ -166,18 +235,12 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
     const ticket = source?.ticket ?? message.details;
     const owner = ctx.signal;
     const request = source && startup(source, ctx, message.details === ticket && message.content === "[Remote prompt]");
-    if (request && owner) {
+    if (request && owner && source && request.command.action !== "stop") {
       // Reconfirm on the original phone connection after Pi's async startup.
-      const { promise, resolve } = Promise.withResolvers<boolean>();
-      const cancel = () => { cancelledRun = owner; resolve(false); };
-      request.confirm = resolve;
-      owner.addEventListener("abort", cancel, { once: true });
-      if (owner.aborted || !send({ check: request.prompt.id, grant: request.prompt.grant })) resolve(false);
-      const ok = await promise;
-      owner.removeEventListener("abort", cancel);
-      if (startup(request.source, ctx, ok)) {
+      const ok = await confirm(request, owner);
+      if (startup(source, ctx, ok)) {
         run = randomUUID();
-        const text = request.prompt.text;
+        const text = request.command.text;
         try { ctx.ui.notify(`Phone: ${text}`, "info"); }
         catch { /* A failed notification must not change the receipt. */ }
         if (cycle) cycle.startup = undefined; // normal Pi queue rules from here
@@ -197,13 +260,15 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
     });
     return { message: { ...message, content: cancelled, details: ticket } };
   });
-  function reset() { run = randomUUID(); finish("rejected"); }
+  function reset() { signal = undefined; run = randomUUID(); finish("rejected"); }
   pi.on("agent_end", (_, ctx) => {
     discard();
     if (cancelledRun && ctx.signal === cancelledRun && ctx.hasPendingMessages()) ctx.abort();
-    reset();
+    if (input?.stopping) signal = undefined;
+    else reset();
   });
-  pi.on("agent_settled", () => {
+  pi.on("agent_settled", ({ aborted }) => {
+    if (input?.stopping) finish(aborted ? "stopped" : "uncertain");
     discard();
     cancelledRun = undefined;
     reset();
@@ -222,7 +287,7 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
   pi.on("session_compact", () => { compacting = false; });
   pi.on("session_compact_failed", () => { compacting = false; });
   return {
-    get run() { return run; }, available, execute,
+    get run() { return run; }, active, available, execute,
     observe(ctx: ExtensionCommandContext) {
       command = ctx;
       trackRun();
@@ -234,7 +299,7 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
       seen.clear();
     },
     reply(id: unknown, approval: unknown, ok: boolean) {
-      if (!input || input.prompt.id !== id || input.prompt.grant !== approval) return;
+      if (!input || input.command.id !== id || input.command.grant !== approval) return;
       if (!ok) finish("uncertain");
       else input.confirm?.(true);
     },

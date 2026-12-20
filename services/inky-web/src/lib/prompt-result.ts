@@ -1,8 +1,9 @@
-export type Receipt = { id: string; status: "started" | "rejected" | "uncertain" };
+export type Action = "prompt" | "steer" | "stop";
+export type Receipt = { id: string; action?: Action; status: "started" | "steered" | "stopped" | "rejected" | "uncertain" };
 export type Outcome = Receipt["status"] | "unsent" | "sending" | "other" | "previous";
 
 // The helper has one replaceable receipt per grant, not a command history.
-// Only the submitting tab can attribute that receipt to its own prompt.
+// Only the submitting tab can attribute that receipt to its own command.
 // The origin scopes sessionStorage. The random view and invitation identify
 // the sign-in and the exact pair of device keys. Never store text or a token
 // that could confirm a command.

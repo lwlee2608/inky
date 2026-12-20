@@ -45,8 +45,16 @@ export default function fixture(pi: ExtensionAPI) {
     },
   });
   let requests = 0, settled = 0;
-  pi.on("agent_settled", (_, ctx) => {
-    ctx.ui.setStatus("models", `Settled ${++settled} · Model requests ${requests}`);
+  let release: (() => void) | undefined;
+  pi.on("session_start", (_, ctx) => {
+    ctx.ui.onTerminalInput(key => {
+      if (key !== "~" || !release) return;
+      release();
+      return { consume: true };
+    });
+  });
+  pi.on("agent_settled", ({ aborted }, ctx) => {
+    ctx.ui.setStatus("models", `Settled ${++settled} · Model requests ${requests}${aborted ? " · Aborted" : ""}`);
     const prompts = ctx.sessionManager.buildSessionProjection().messages.filter(m => m.role === "custom" && m.customType === "inky-prompt");
     ctx.ui.setStatus("projection", prompts.length && prompts.every(m => m.role === "custom" && m.details === "accepted")
       ? "Only accepted prompts" : undefined);
@@ -71,7 +79,10 @@ export default function fixture(pi: ExtensionAPI) {
           last.content[0].type === "text" && last.content[0].text === "First phone prompt";
         const history = context.messages.filter(m => m.role === "user").map(m => JSON.stringify(m.content));
         const clean = history.some(text => text.includes("First phone prompt")) && !history.some(text => text.includes("[Remote prompt"));
-        const reply = prompt.includes("After Escape") ? [clean ? "Clean model history" : "Unexpected model history"]
+        const hold = prompt.includes("Hold run");
+        const reply = hold ? ["Holding turn", " until released"]
+          : prompt.includes("Change direction") && history.filter(text => text.includes("Change direction")).length === 1 ? ["New direction taken"]
+          : prompt.includes("After Escape") ? [clean ? "Clean model history" : "Unexpected model history"]
           : exact ? ["Received exact phone text"] : check ? ["First fragment", " and second fragment"] : last?.role === "toolResult" ? ["Alpha complete"]
           : prompt.includes("Long history") ? ["a".repeat(12000) + "History ends"] : ["Done"];
         stream.push({ type: "start", partial: message });
@@ -84,7 +95,17 @@ export default function fixture(pi: ExtensionAPI) {
         stream.push({ type: "text_start", contentIndex: 1, partial: message });
         for (const delta of reply) {
           if (text.text || prompt.includes("Desk activity")) {
-            try { await sleep(check ? 4000 : 2000, undefined, { signal: options?.signal }); }
+            try {
+              if (hold) {
+                const gate = Promise.withResolvers<void>();
+                release = gate.resolve;
+                options?.signal?.addEventListener("abort", release, { once: true });
+                if (!options?.signal?.aborted) await gate.promise;
+                options?.signal?.removeEventListener("abort", release);
+                release = undefined;
+                options?.signal?.throwIfAborted();
+              } else await sleep(check ? 4000 : 2000, undefined, { signal: options?.signal });
+            }
             catch {
               message.stopReason = "aborted";
               message.errorMessage = "Operation aborted";

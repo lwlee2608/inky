@@ -187,7 +187,9 @@ func browserCheck(t *testing.T, script string) {
 	_, backendPort, _ := net.SplitHostPort(backend.Listener.Addr().String())
 
 	limit := 70 * time.Second
-	if pairing {
+	if script == "remote" {
+		limit = 160 * time.Second
+	} else if pairing {
 		limit = 115 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), limit)

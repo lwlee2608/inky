@@ -1,5 +1,5 @@
 import { parseSkillBlock, type ExtensionAPI, type ExtensionContext, type MessageUpdateEvent } from "@earendil-works/pi-coding-agent";
-import { promptType } from "./control.ts";
+import { promptType, steerType } from "./control.ts";
 
 export interface Conversation {
   messages: { role: "user" | "assistant"; text: string }[];
@@ -109,7 +109,7 @@ function recent(ctx: ExtensionContext, live: LiveTool[], pending: PendingResult[
   for (let i = 0; entry && i < 256; i++) {
     const { id } = entry;
     if (overlap.length) overlap = overlap.filter(item => item.before !== id);
-    if (entry.type === "custom_message" && entry.customType === promptType && entry.details === "accepted" &&
+    if (entry.type === "custom_message" && (entry.customType === promptType || entry.customType === steerType) && entry.details === "accepted" &&
         entry.display && typeof entry.content === "string") {
       if (remaining > 40 && messages.length < 24) add({ role: "user", content: entry.content, timestamp: 0 });
       else truncated = true;

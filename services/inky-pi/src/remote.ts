@@ -1,15 +1,15 @@
 import { Aes128Gcm, CipherSuite, DhkemP256HkdfSha256, HkdfSha256, type SenderContext, type RecipientContext } from "@hpke/core";
 import { createHash, randomUUID } from "node:crypto";
-import { commandLifetime, uuid, validPrompt, type Grant, type Receipt, type Prompt } from "./control.ts";
+import { commandLifetime, uuid, validCommand, type Grant, type Receipt, type Command } from "./control.ts";
 import type { Conversation } from "./conversation.ts";
 import { approved, type profile } from "./profile.ts";
 
 export type Controller = {
   grant: Grant; seen: Set<string>; timer: NodeJS.Timeout; receipt?: Receipt;
-  pending?: { id: string; reader: Reader; run: string; issued: number; challenge?: string; timer: NodeJS.Timeout };
+  pending?: { id: string; action: Command["action"]; reader: Reader; run: string; issued: number; challenge?: string; timer: NodeJS.Timeout };
 };
 export type Share = { id: string; name: string; busy: boolean; conversation?: Conversation;
-  run?: string; control?: Controller; send?: (frame: object) => void };
+  run?: string; active?: boolean; control?: Controller; send?: (frame: object) => void };
 type Device = Awaited<ReturnType<typeof profile>>;
 type Frame = { id: string; phone: string; invitation: string; view: string; exchange: string; signature: string; enc?: string; ct?: string; close?: boolean };
 type Reader = {
@@ -32,7 +32,7 @@ export function cancelPending(share: Share) {
   if (!control || !pending) return;
   clearTimeout(pending.timer);
   control.pending = undefined;
-  control.receipt = { id: pending.id, status: "uncertain" };
+  control.receipt = { id: pending.id, ...(pending.action && { action: pending.action }), status: "uncertain" };
   share.send?.({ cancel: pending.id, grant: control.grant.id });
 }
 
@@ -44,7 +44,8 @@ function payload(shares: Share[], reader: Reader, heartbeat: boolean, control?: 
   const selected = rows.find(row => row.id === reader.selected);
   if (selected && control) {
     const { grant, receipt, pending } = control;
-    Object.assign(selected, { control: { id: grant.id, until: grant.until, run: share?.run,
+    Object.assign(selected, { control: { id: grant.id, until: grant.until, run: share?.run, active: share?.active,
+      pendingAction: pending?.action,
       receipt, pending: pending?.id, challenge: pending?.reader === reader ? pending.challenge : undefined } });
   }
   // Keep fingerprints, not an extra copy of each phone's previous chat.
@@ -124,20 +125,24 @@ export function remote(origin: string, account: string, device: Device, nonce: s
     const { pending, grant, seen } = control;
     if (request.confirm) {
       if (!pending || pending.reader !== reader || request.confirm !== pending.challenge || pending.id !== request.id ||
-          pending.run !== share.run || Date.now() < pending.issued || Date.now() - pending.issued >= commandLifetime) throw new Error();
+          pending.run !== share.run || share.conversation?.waiting ||
+          (pending.action && pending.action !== "prompt" && (!share.busy || !share.active)) ||
+          Date.now() < pending.issued || Date.now() - pending.issued >= commandLifetime) throw new Error();
       pending.challenge = undefined;
       share.send?.({ confirmed: pending.id, grant: grant.id });
       return;
     }
-    const prompt: Prompt = request;
+    const prompt: Command = request;
     if (!uuid(prompt.id) || seen.has(prompt.id) || seen.size >= 4096 || pending) throw new Error();
     seen.add(prompt.id);
-    if (!validPrompt(prompt, share.id, share.run, grant) || share.busy || share.conversation?.waiting) {
-      control.receipt = { id: prompt.id, status: "rejected" };
+    const running = prompt.action === "steer" || prompt.action === "stop";
+    if (!validCommand(prompt, share.id, share.run, grant) || (running ? !share.active || !share.busy : share.busy) || share.conversation?.waiting) {
+      control.receipt = { id: prompt.id, ...(running && { action: prompt.action }), status: "rejected" };
     } else {
-      const timer = setTimeout(() => { cancelPending(share); publish(); }, 11000);
+      const timeout = prompt.action === "steer" ? prompt.issued + commandLifetime - Date.now() + 1000 : 11000;
+      const timer = setTimeout(() => { cancelPending(share); publish(); }, timeout);
       control.receipt = undefined;
-      control.pending = { id: prompt.id, reader, timer, run: prompt.run, issued: prompt.issued };
+      control.pending = { id: prompt.id, action: prompt.action, reader, timer, run: prompt.run, issued: prompt.issued };
       share.send?.({ prompt });
     }
     publish();

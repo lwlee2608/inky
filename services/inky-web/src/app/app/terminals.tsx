@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Link } from "@/lib/devices";
 import { follow, validText, type Conversation, type Share, type Submit } from "@/lib/remote";
+import type { Action, Outcome } from "@/lib/prompt-result";
 import { Button } from "@/components/ui/button";
 import type { Session } from "@/lib/scan";
 
@@ -30,39 +31,47 @@ function Chat({ chat }: { chat: Conversation }) {
   </section>;
 }
 
-const outcomes = {
-  unsent: "Prompt not sent. Check the terminal and try again.",
-  sending: "Sending prompt…",
-  other: "Another prompt is pending.",
-  previous: "A prior prompt has an uncertain outcome. Check chat before sending again.",
-  started: "Prompt started.",
-  rejected: "Prompt rejected. Check for desk input or a change of run.",
-  uncertain: "Prompt outcome uncertain. Check chat before sending again.",
-};
+function outcome(result: Outcome, action: Action = "prompt", pending?: string) {
+  const name = { prompt: "Prompt", steer: "Steer", stop: "Stop" }[action];
+  return {
+    unsent: `${name} not sent. Check the terminal and try again.`,
+    sending: pending && action === "steer" ? "Waiting for the next turn…" : `Sending ${action}…`,
+    other: `Another ${action} is pending.`,
+    previous: `A prior ${action} has an uncertain outcome. Check chat before sending again.`,
+    started: "Prompt started.",
+    steered: "Steer accepted.",
+    stopped: "Run stopped.",
+    rejected: `${name} rejected. Check for desk input or a change of run.`,
+    uncertain: "Command outcome uncertain. Check chat before sending again.",
+  }[result];
+}
 export type Draft = { grant: string; text: string; request?: string };
-function Prompt({ share, submit, result, value, change }: {
-  share: Share; submit: Submit; result?: keyof typeof outcomes; value?: Draft;
+function Controls({ share, submit, result, action, value, change }: {
+  share: Share; submit: Submit; result?: Outcome; action?: Action; value?: Draft;
   change: React.Dispatch<React.SetStateAction<Draft | undefined>>;
 }) {
   const draft = value?.request ? "" : value?.text ?? "";
   const control = share.control!;
-  const disabled = share.busy || share.conversation?.waiting || !!control.pending || result === "sending";
+  const running = share.busy && control.active;
+  const disabled = (share.busy && !running) || share.conversation?.waiting || !!control.pending || result === "sending";
   return <form className="space-y-2 pt-3" onSubmit={async event => {
     event.preventDefault();
     if (disabled || !value || !validText(draft)) return;
-    const request = await submit(control, draft);
+    const request = await submit(control, { action: running ? "steer" : "prompt", text: draft });
     if (request) change(previous => previous === value ? { ...value, request } : previous);
   }}>
-    <label className="block">Prompt Pi
+    <label className="block">{running ? "Steer Pi on the next turn" : "Prompt Pi"}
       <textarea value={draft} onChange={event => change({ grant: control.id, text: event.target.value })} rows={3}
         className="mt-1 block w-full rounded-md border bg-background p-2 text-base" />
     </label>
     {!!draft.trim() && !validText(draft) && <p>Use a shorter prompt without control characters.</p>}
-    <div className="flex items-center gap-2">
-      <Button type="submit" disabled={disabled || !validText(draft)}>Send prompt</Button>
+    <div className="flex flex-wrap items-center gap-2">
+      <Button key={control.run} type="submit" disabled={disabled || !validText(draft)}>{running ? "Steer" : "Send prompt"}</Button>
+      {running && <Button key={`stop:${control.run}`} type="button" variant="destructive" disabled={disabled}
+        onClick={() => void submit(control, { action: "stop" })}>Stop</Button>}
       <span className="text-xs text-muted-foreground">Control until <time dateTime={new Date(control.until).toISOString()}>{new Date(control.until).toLocaleString()}</time></span>
     </div>
-    {result && <p role="status">{outcomes[result]}</p>}
+    {result && <p role="status">{outcome(result, action, control.pending)}</p>}
   </form>;
 }
 
@@ -70,11 +79,11 @@ type Props = { session: Session; link: Link; selected?: string; select: (id?: st
   draft?: Draft; setDraft: React.Dispatch<React.SetStateAction<Draft | undefined>> };
 
 export default function Terminals({ session, link, selected, select, draft, setDraft }: Props) {
-  const [{ shares, submit, result }, setState] = useState<{ shares?: Share[]; submit?: Submit; result?: keyof typeof outcomes }>({});
+  const [{ shares, submit, result, action }, setState] = useState<{ shares?: Share[]; submit?: Submit; result?: Outcome; action?: Action }>({});
   const { account, view, username } = session;
   const { computer, phone, invitation, signature } = link;
   useEffect(() => follow({ account, view, username }, { computer, phone, invitation, signature },
-    (shares, submit, result) => {
+    (shares, submit, result, action) => {
       if (selected && shares) {
         const control = shares.find(s => s.id === selected)?.control;
         setDraft(previous => {
@@ -84,7 +93,7 @@ export default function Terminals({ session, link, selected, select, draft, setD
             ? { grant: control.id, text: previous.text } : undefined;
         });
       }
-      setState({ shares, submit, result });
+      setState({ shares, submit, result, action });
     }, selected), [account, view, username, computer, phone, invitation, signature, selected, setDraft]);
   const current = shares?.find(s => s.id === selected);
   return <section aria-label="Shared terminals" className="ml-6 space-y-1 text-sm">
@@ -101,7 +110,7 @@ export default function Terminals({ session, link, selected, select, draft, setD
         </button>
       </li>)}</ul>
       {current && (current.conversation ? <Chat chat={current.conversation} /> : <p role="status">Chat unavailable. Check Pi and the helper.</p>)}
-      {current?.control && submit && <Prompt key={current.control.id} share={current} submit={submit} result={result}
+      {current?.control && submit && <Controls key={current.control.id} share={current} submit={submit} result={result} action={action}
         value={draft?.grant === current.control.id ? draft : undefined} change={setDraft} />}
     </>}
   </section>;

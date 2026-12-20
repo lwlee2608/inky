@@ -4,7 +4,7 @@ import { createConnection } from "node:net";
 import { fileURLToPath } from "node:url";
 import { local, messages } from "./local.ts";
 import { conversation } from "./conversation.ts";
-import { control, controlLifetime, type Grant, type Phone, type Prompt } from "./control.ts";
+import { control, controlLifetime, type Grant, type Phone, type Command } from "./control.ts";
 import { VERSION, type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import QRCode from "qrcode";
@@ -105,7 +105,7 @@ export async function deskReady(ctx: ExtensionCommandContext) {
 export function registerInky(pi: ExtensionAPI, helper: URL, connect = attach) {
   let cancel: (() => void) | undefined;
   let session: ReturnType<typeof attach> | undefined;
-  let shared: { id: string; ctx: ExtensionCommandContext; timer: NodeJS.Timeout; flush?: NodeJS.Timeout; busy?: boolean; leaf?: string | null;
+  let shared: { id: string; ctx: ExtensionCommandContext; timer: NodeJS.Timeout; flush?: NodeJS.Timeout; busy?: boolean; active?: boolean; run?: string; leaf?: string | null;
     approval?: Grant; expires?: NodeJS.Timeout } | undefined;
   let phones: Phone[] = [];
   let epoch = 0;
@@ -126,7 +126,7 @@ export function registerInky(pi: ExtensionAPI, helper: URL, connect = attach) {
     if (frame.revoked === shared.approval.id) return approve();
     if (frame.prompt) {
       const { ctx } = shared;
-      void prompts.execute(frame.prompt as Prompt, ctx, () => deskReady(ctx)).catch(() => {
+      void prompts.execute(frame.prompt as Command, ctx, () => deskReady(ctx)).catch(() => {
         if (shared?.ctx === ctx) { session?.send({ unshare: true }); end(true); }
       });
     }
@@ -155,15 +155,18 @@ export function registerInky(pi: ExtensionAPI, helper: URL, connect = attach) {
       const { id, ctx, approval } = shared;
       if (approval && approval.until <= Date.now()) return approve();
       const busy = !prompts.available(ctx);
+      const active = !!approval && prompts.active(ctx);
       const leaf = ctx.sessionManager.getLeafId();
       // Finalization may persist after message_end (including other async hooks).
-      if (poll && shared.busy === busy && shared.leaf === leaf) return;
+      if (poll && shared.busy === busy && shared.active === active && shared.run === prompts.run && shared.leaf === leaf) return;
       clearTimeout(shared.flush);
       shared.flush = undefined;
       shared.busy = busy;
+      shared.active = active;
+      shared.run = prompts.run;
       shared.leaf = leaf;
       const name = (pi.getSessionName() || "Untitled").slice(0, 128);
-      if (!session?.send({ id, name, busy, conversation: snapshot(ctx), ...(approval && { run: prompts.run }),
+      if (!session?.send({ id, name, busy, conversation: snapshot(ctx), ...(approval && { run: prompts.run, active }),
         ...(change && { approval: approval ?? null }) })) end(true);
     } catch {
       session?.send({ unshare: true });

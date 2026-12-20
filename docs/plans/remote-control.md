@@ -25,7 +25,7 @@
 
 ## Progress
 
-Active: 4 · 9/13 tasks
+Active: 4 · 11/13 tasks
 
 ### Slice 1 — See which terminals are shared
 
@@ -84,8 +84,8 @@ Steer at the next turn boundary or stop the current run without loss of desk inp
 
 **Blocked by:** 3
 
-- [ ] Port steer and stop guards and tests. Restore accepted steers in chat. Reject unsafe actions during compaction, queued input, a blocking dialog or a change of run (services/inky-pi).
-- [ ] Expose steer and stop for the active run and show the result (services/inky-web).
+- [x] Port steer and stop guards and tests. Restore accepted steers in chat. Reject unsafe actions during compaction, queued input, a blocking dialog or a change of run (services/inky-pi).
+- [x] Expose steer and stop for the active run and show the result (services/inky-web).
 
 **Verify:** `make -C services/inky-server test-remote CASE=run` — Observe a steer on the next turn. Stop a clean run. With queued input and a desk draft, Stop must refuse and preserve both.
 

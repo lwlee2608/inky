@@ -72,6 +72,22 @@ func (h *relay) send(frame any) error {
 	return wsjson.Write(ctx, h.conn, frame)
 }
 
+// Route only opaque input on the connection which supplied the proof. Never
+// accept a destination, close, or new handshake from the phone here.
+func forwardInput(ctx context.Context, conn *websocket.Conn, id string, live func() bool, send func(any) error) {
+	budget := rate.NewLimiter(4, 8)
+	for {
+		var input struct{ CT string }
+		if wsjson.Read(ctx, conn, &input) != nil || !budget.Allow() || len(input.CT) > 1900 {
+			return
+		}
+		raw, err := base64.StdEncoding.DecodeString(input.CT)
+		if err != nil || len(raw) <= 16 || base64.StdEncoding.EncodeToString(raw) != input.CT || !live() || send(packet{ID: id, CT: input.CT}) != nil {
+			return
+		}
+	}
+}
+
 func (s *Invites) Remote(c *gin.Context) {
 	if c.GetHeader("Origin") != s.WebOrigin {
 		c.Status(http.StatusForbidden)
@@ -148,8 +164,16 @@ func (s *Invites) Remote(c *gin.Context) {
 	if h.send(proof) != nil {
 		return
 	}
-	// After key confirmation this is a read-only stream. Reject any input.
-	live := conn.CloseRead(reader.Context())
+	live := reader.Context()
+	if proof.Enc == "" {
+		live = conn.CloseRead(live)
+	} else {
+		conn.SetReadLimit(2048)
+		go func() {
+			defer stop()
+			forwardInput(live, conn, id, func() bool { return s.Auth.Live(reader) }, h.send)
+		}()
+	}
 	go func() { pingUntilClosed(live, conn, 5*time.Second); stop() }()
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()

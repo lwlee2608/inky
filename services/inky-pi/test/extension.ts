@@ -5,6 +5,26 @@ import { Type } from "typebox";
 import { registerInky } from "../src/index.ts";
 
 export default function fixture(pi: ExtensionAPI) {
+  pi.registerCommand("fixture-expire", {
+    description: "Advance only this disposable terminal past its approval deadline",
+    async handler(_, ctx) {
+      const now = Date.now;
+      Date.now = () => now() + 12 * 60 * 60 * 1000;
+      try { await sleep(1000); } finally { Date.now = now; }
+      ctx.ui.notify("Fixture clock restored");
+    },
+  });
+  let delay = false;
+  pi.registerCommand("fixture-delay", {
+    description: "Pause the next prompt before it starts",
+    async handler(_, ctx) { delay = true; ctx.ui.notify("Fixture delay ready"); },
+  });
+  pi.on("before_agent_start", async (_, ctx) => {
+    if (!delay) return;
+    delay = false;
+    ctx.ui.notify("Waiting before startup");
+    await sleep(1500);
+  });
   pi.registerCommand("fixture-branch", {
     description: "Return to the first reply",
     async handler(_, ctx) {

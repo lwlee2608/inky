@@ -13,6 +13,7 @@ type presence struct {
 	stop    context.CancelFunc
 	remote  string
 	readers map[*Reader]struct{}
+	changed chan struct{}
 }
 
 // Register only after proof of possession. Serialize the database check and
@@ -45,6 +46,46 @@ func (s *Service) ConnectRemote(ctx context.Context, origin, computer string, ac
 			s.disconnect(computer)
 		}
 	}, nil
+}
+
+// A helper needs committed invitations even when no phone has a live reader.
+// Coalesce changes; take a fresh snapshot after subscribing, including on reconnect.
+func (s *Service) WatchLinks(computer, remote string) <-chan struct{} {
+	s.deviceMu.Lock()
+	defer s.deviceMu.Unlock()
+	p := s.online[computer]
+	if p == nil || p.remote != remote || remote == "" {
+		return nil
+	}
+	p.changed = make(chan struct{}, 1)
+	p.notify()
+	return p.changed
+}
+
+func (p *presence) notify() {
+	if p != nil {
+		select {
+		case p.changed <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (s *Service) Invitations(ctx context.Context, computer string) ([]string, error) {
+	rows, err := s.pool.QueryContext(ctx, `SELECT invitation FROM links WHERE computer=? AND NOT forgotten`, computer)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
 func (s *Service) disconnect(computer string) {

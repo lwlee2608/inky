@@ -24,7 +24,7 @@
 
 ## Progress
 
-Active: 3 · 6/13 tasks
+Active: 3 · 9/13 tasks
 
 ### Slice 1 — See which terminals are shared
 
@@ -60,9 +60,9 @@ Approve one phone at the desk before departure. Only that phone can send prompts
 
 **Blocked by:** 2
 
-- [ ] Offer read-only or explicit device approval at share time. Show and manage the controller and deadline locally (services/inky-pi).
-- [ ] Port prompt safeguards and tests. Enforce delivery rules at the helper and Pi (services/inky-pi).
-- [ ] Show prompt controls and confirmed, rejected or uncertain results only to the controller (services/inky-web).
+- [x] Offer read-only or explicit device approval at share time. Show and manage the controller and deadline locally (services/inky-pi).
+- [x] Port prompt safeguards and tests. Enforce delivery rules at the helper and Pi (services/inky-pi).
+- [x] Show prompt controls and confirmed, rejected or uncertain results only to the controller (services/inky-web).
 
 **Verify:** `make -C services/inky-server test-remote CASE=prompt` — Approve before the phone connects. A prompt starts once in the right terminal. Reject a second phone’s command. Sign out, then sign in again. Control resumes until the original simulated deadline. Forget and relink an approved phone: it can only read.
 

@@ -207,10 +207,152 @@ async function chat(browser) {
   console.log("chat: reconnected to the same share, one final reply and completed tool, no private text; unshare cleared the chat");
 }
 
+async function prompt(browser) {
+  const { fixture, login, pair, signIn, linked } = pairing(browser);
+  await fixture("rename");
+  const desk = terminal(origin, "prompt");
+  const other = terminal(origin, "other", "prompt");
+  const a = await login("after-rename");
+  const b = await login("after-rename");
+  await pair(a, desk, 1);
+  await pair(b, desk, 1);
+  const id = await a.getByText("This browser", { exact: true }).locator("..").locator("p").first().innerText();
+  const otherID = await b.getByText("This browser", { exact: true }).locator("..").locator("p").first().innerText();
+  const approve = async (phone = id) => {
+    await desk.type("/inky share");
+    assert((await desk.wait(/Share recent chat/)).includes(`Approve ${phone}`));
+    if (phone === otherID) desk.send("Down");
+    desk.send("Down", "Enter");
+    assert((await desk.wait(/run commands and change files/)).includes(`Approve ${phone}`));
+    desk.send("Enter");
+    await desk.wait(new RegExp(`Shared with linked phones · ${phone.replaceAll("+", "\\+")} until`));
+  };
+  const select = (phone, name = /Target/) => phone.getByRole("button", { name }).click();
+  const editor = phone => phone.getByRole("textbox", { name: "Prompt Pi" });
+  const readOnly = async phone => {
+    await phone.getByText("Shared terminals · Read-only").waitFor();
+    assert.equal(await editor(phone).count(), 0);
+    assert.equal(await phone.getByText(/Prompt started|Prompt rejected|outcome uncertain/).count(), 0);
+  };
+  const submit = async text => {
+    await editor(a).fill(text);
+    await a.getByRole("button", { name: "Send prompt" }).click();
+  };
+  await a.goto("about:blank");
+  await desk.type("/name Target");
+  await other.type("/name Other desk");
+  await other.command(" share");
+  await approve();
+  await select(b);
+  await readOnly(b);
+  await a.goto(`${origin}/app`);
+  await select(a);
+  await editor(a).waitFor();
+  const deadline = () => a.locator("form time").getAttribute("datetime");
+  const original = await deadline();
+  desk.send("-l", "Untouched desk draft");
+  await desk.wait(/Untouched desk draft/);
+  await submit("Not with a draft");
+  await a.getByText(/Prompt rejected/).waitFor();
+  await desk.wait(/Untouched desk draft/);
+  desk.send("C-u");
+  await submit("First phone prompt");
+  await a.getByText("Prompt started.").waitFor();
+  for (const phone of [a, b]) {
+    await phone.getByText("Done", { exact: true }).waitFor();
+    assert.equal(await phone.getByText("First phone prompt", { exact: true }).count(), 1);
+    assert.equal(await phone.getByText("Not with a draft").count(), 0);
+  }
+  await readOnly(b);
+  await select(b, /Other desk/);
+  await b.getByText("No messages yet.").waitFor();
+  console.log("prompt: approved an offline phone, kept the other reader out, protected a desk draft and started once on Target only");
+  await desk.type("/fixture-delay");
+  await desk.wait(/Fixture delay ready/);
+  await submit("Must not survive logout");
+  await desk.wait(/Waiting before startup/);
+  assert((await a.request.post(`${origin}/api/v1/auth/logout`, { headers: { Origin: origin } })).ok());
+  await a.waitForURL("**/login");
+  await signIn(a);
+  await select(a);
+  await a.getByText(/outcome uncertain/).waitFor();
+  assert.equal(await deadline(), original);
+  await submit("After login");
+  await a.getByText("Prompt started.").waitFor();
+  await a.getByText("After login", { exact: true }).waitFor();
+  assert.equal(await a.getByText("Must not survive logout").count(), 0);
+  // Drop the phone on its second encrypted input, the reply to Pi's
+  // delivery challenge. A reconnect must not repeat either input.
+  await a.evaluate(() => {
+    const send = WebSocket.prototype.send;
+    let inputs = 0;
+    WebSocket.prototype.send = function (data) {
+      if (this.url.endsWith("/pair/remote") && JSON.parse(data).ct && !JSON.parse(data).enc && ++inputs === 2) {
+        WebSocket.prototype.send = send;
+        this.close();
+        return;
+      }
+      send.call(this, data);
+    };
+  });
+  await submit("Lost at final delivery");
+  await a.getByText(/outcome uncertain/).waitFor();
+  await a.getByRole("button", { name: /Target.*Idle/ }).waitFor();
+  assert.equal(await a.getByText("Lost at final delivery").count(), 0);
+  assert.equal(await deadline(), original);
+  console.log("prompt: loss of the phone at final confirmation left an uncertain result and no replay");
+  await desk.type("/fixture-expire");
+  await desk.wait(/Fixture clock restored/);
+  await readOnly(a);
+  console.log("prompt: logout during Pi startup cancelled delivery, fresh login restored control only until the original simulated deadline");
+  await select(b);
+  await approve(otherID);
+  await editor(b).waitFor();
+  // Keep B's authenticated stream open but delay its actual encrypted command
+  // until A replaces it. The helper must reject it, not merely hide the form.
+  await b.evaluate(() => {
+    const send = WebSocket.prototype.send;
+    WebSocket.prototype.send = function (data) {
+      if (this.url.endsWith("/pair/remote") && JSON.parse(data).ct && !JSON.parse(data).enc) {
+        WebSocket.prototype.send = send;
+        window.release = () => new Promise(resolve => {
+          this.addEventListener("close", () => resolve(true), { once: true });
+          send.call(this, data);
+          setTimeout(() => resolve(false), 3000);
+        });
+      } else send.call(this, data);
+    };
+  });
+  await editor(b).fill("Former controller");
+  await b.getByRole("button", { name: "Send prompt" }).click();
+  await b.waitForFunction(() => !!window.release);
+  await approve();
+  await editor(a).waitFor();
+  await readOnly(b);
+  assert(await b.evaluate(() => window.release()));
+  await readOnly(b);
+  assert.equal(await a.getByText("Former controller").count(), 0);
+  console.log("prompt: the helper rejected the second phone's encrypted command after local replacement");
+  await desk.command(" forget");
+  assert((await desk.wait(/Forget a phone/)).includes(id));
+  desk.send("Enter");
+  await desk.wait(/Enter to forget/);
+  desk.send("Enter");
+  await desk.wait(/Phone forgotten/);
+  await desk.cancel();
+  await desk.wait(/Shared with linked phones · Read-only/);
+  await linked(a).waitFor({ state: "hidden", timeout: 12000 });
+  await pair(a, desk, 1);
+  await select(a);
+  await a.getByText("After login", { exact: true }).waitFor();
+  await readOnly(a);
+  console.log("prompt: forgetting withdrew approval; relinking the same phone restored read access only");
+}
+
 let browser;
 try {
   await ready;
-  const checks = Object.entries({ list, chat }).filter(([name]) => !process.env.CASE || process.env.CASE === name);
+  const checks = Object.entries({ list, chat, prompt }).filter(([name]) => !process.env.CASE || process.env.CASE === name);
   assert(checks.length, "No remote check selected");
   browser = await chromium.launch({ channel: "chrome", args: ["--use-fake-device-for-media-stream"] });
   for (const [, check] of checks) await check(browser);

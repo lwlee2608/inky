@@ -4,6 +4,7 @@ import { createConnection } from "node:net";
 import { fileURLToPath } from "node:url";
 import { local, messages } from "./local.ts";
 import { conversation } from "./conversation.ts";
+import { control, controlLifetime, type Grant, type Phone, type Prompt } from "./control.ts";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import QRCode from "qrcode";
@@ -33,7 +34,7 @@ export function helperOptions(origin: string) {
 
 // A session socket is a lease: even SIGKILL closes it. The detached helper
 // survives the terminal that launched it, but not the last lease.
-function attach(origin: string, helper: URL, lost: () => void) {
+function attach(origin: string, helper: URL, lost: () => void, receive: (frame: Record<string, unknown>) => void) {
   const { path } = local(origin);
   let closed = false;
   let ready = false;
@@ -50,6 +51,7 @@ function attach(origin: string, helper: URL, lost: () => void) {
         publish = send;
         delay = 100;
       }
+      if (!closed && ready) receive(message);
     });
     socket.once("connect", () => send({ role: "session", origin }));
     socket.once("error", (error: NodeJS.ErrnoException) => {
@@ -72,7 +74,7 @@ function attach(origin: string, helper: URL, lost: () => void) {
   let lease = connect();
   return {
     origin, path,
-    get ready() { return ready; },
+    get ready() { return ready && lease.writable; },
     send(state: object) {
       if (!publish || !lease.writable || lease.writableLength > 8192) { lease.destroy(); return false; }
       publish(state);
@@ -89,25 +91,50 @@ export default function inky(pi: ExtensionAPI) {
 export function registerInky(pi: ExtensionAPI, helper: URL, connect = attach) {
   let cancel: (() => void) | undefined;
   let session: ReturnType<typeof attach> | undefined;
-  let shared: { id: string; ctx: ExtensionContext; timer: NodeJS.Timeout; flush?: NodeJS.Timeout; busy?: boolean; leaf?: string | null } | undefined;
+  let shared: { id: string; ctx: ExtensionContext; timer: NodeJS.Timeout; flush?: NodeJS.Timeout; busy?: boolean; leaf?: string | null;
+    approval?: Grant; expires?: NodeJS.Timeout } | undefined;
+  let phones: Phone[] = [];
+  let epoch = 0;
+  const prompts = control(pi, frame => session?.send(frame) ?? false);
+  function approve(approval?: Grant) {
+    if (!shared) return;
+    clearTimeout(shared.expires);
+    shared.approval = approval;
+    prompts.bind(shared.id, approval);
+    if (approval) shared.expires = setTimeout(() => approve(), approval.until - Date.now()).unref();
+    const label = approval ? `Phone ${approval.phone.slice(2, 10)} until ${new Date(approval.until).toLocaleString()}` : "Read-only";
+    shared.ctx.ui.setWidget("inky", [`● Shared with linked phones · ${label} · #${shared.id.slice(0, 8)}`, "/inky share to change access · /inky unshare to stop"]);
+    update(false, true);
+  }
+  function receive(frame: Record<string, unknown>) {
+    if (Array.isArray(frame.phones)) phones = frame.phones;
+    if (!shared?.approval) return;
+    if (frame.revoked === shared.approval.id) return approve();
+    if (frame.prompt) prompts.execute(frame.prompt as Prompt, shared.ctx);
+    if (frame.cancel || frame.confirmed) prompts.reply(frame.cancel ?? frame.confirmed, frame.grant, !frame.cancel && !!session?.ready);
+  }
   // One pending flush per terminal. No history reads, IPC or token queue on Pi's streaming path.
   const snapshot = conversation(pi, () => {
     if (!shared || shared.flush) return;
     shared.flush = setTimeout(update, 200).unref();
   });
   function end(lost = false) {
+    epoch++;
     if (!shared) return;
-    const { ctx, timer, flush } = shared;
+    const { ctx, timer, flush, expires } = shared;
     shared = undefined;
+    prompts.bind();
+    clearTimeout(expires);
     clearInterval(timer);
     clearTimeout(flush);
     ctx.ui.setWidget("inky", undefined);
     if (lost) ctx.ui.notify("Sharing stopped. Check the Inky helper.", "warning");
   }
-  function update(poll = false) {
+  function update(poll = false, change = false) {
     if (!shared) return;
     try {
-      const { id, ctx } = shared;
+      const { id, ctx, approval } = shared;
+      if (approval && approval.until <= Date.now()) return approve();
       const busy = !ctx.isIdle();
       const leaf = ctx.sessionManager.getLeafId();
       // Finalization may persist after message_end (including other async hooks).
@@ -117,18 +144,20 @@ export function registerInky(pi: ExtensionAPI, helper: URL, connect = attach) {
       shared.busy = busy;
       shared.leaf = leaf;
       const name = (pi.getSessionName() || "Untitled").slice(0, 128);
-      if (!session?.send({ id, name, busy, conversation: snapshot(ctx) })) end(true);
+      if (!session?.send({ id, name, busy, conversation: snapshot(ctx), ...(approval && { run: prompts.run }),
+        ...(change && { approval: approval ?? null }) })) end(true);
     } catch {
       session?.send({ unshare: true });
       end(true);
     }
   }
   pi.on("session_start", () => {
-    if (!session && process.env.INKY_ORIGIN) session = connect(process.env.INKY_ORIGIN, helper, () => end(true));
+    if (!session && process.env.INKY_ORIGIN) session = connect(process.env.INKY_ORIGIN, helper, () => { phones = []; end(true); }, receive);
   });
   pi.on("session_shutdown", () => {
     end();
     cancel?.();
+    phones = [];
     session?.close();
     session = undefined;
   });
@@ -155,13 +184,23 @@ export function registerInky(pi: ExtensionAPI, helper: URL, connect = attach) {
         return;
       }
       if (action === "share") {
-        if (shared) return ctx.ui.notify("Already sharing this terminal.", "info");
         if (!active.ready) return ctx.ui.notify("Helper unavailable. Retry /inky share.", "warning");
-        const id = randomUUID();
+        const attempt = ++epoch;
+        const options = phones.map(p => `Approve Phone ${p.phone.slice(2, 10)} for 12 hours`);
+        const choices = [shared?.approval ? "Read-only (withdraw control)" : "Read-only", ...options];
+        const available = phones;
+        const choice = await ctx.ui.select("Share recent chat with all linked phones", choices);
+        if (!choice || attempt !== epoch) return;
+        const phone = available[options.indexOf(choice)];
+        if (phone && !await ctx.ui.confirm(`Approve Phone ${phone.phone.slice(2, 10)} for 12 hours?`,
+            "This phone can ask Pi to run commands and change files with your permissions. Replaces any current controller.")) return;
+        if (attempt !== epoch || !active.ready) return;
+        if (phone && !phones.some(p => p.invitation === phone.invitation && p.phone === phone.phone)) {
+          return ctx.ui.notify("Link changed. Retry /inky share.", "warning");
+        }
         // Manual compaction and branch summaries can change isIdle without agent events.
-        shared = { id, ctx, timer: setInterval(() => update(true), 500).unref() };
-        ctx.ui.setWidget("inky", [`● Shared with linked phones · Read-only · #${id.slice(0, 8)} · /inky unshare`]);
-        update();
+        shared ??= { id: randomUUID(), ctx, timer: setInterval(() => update(true), 500).unref() };
+        approve(phone && { ...phone, id: randomUUID(), until: Date.now() + controlLifetime });
         return;
       }
       if (action && action !== "forget") return ctx.ui.notify("Use /inky, /inky forget, /inky share or /inky unshare.", "warning");

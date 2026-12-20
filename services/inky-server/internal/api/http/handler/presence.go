@@ -31,7 +31,7 @@ func (s *Invites) Presence(c *gin.Context) {
 	nonce := rand.Text()
 	var proof struct {
 		Computer, Account, Signature string
-		Remote                       bool
+		Remote, Links                bool
 	}
 	if wsjson.Write(start, conn, nonce) != nil || wsjson.Read(start, conn, &proof) != nil ||
 		!verifies(proof.Computer, proof.Signature, "inky/presence", s.WebOrigin, nonce, proof.Account, proof.Computer) {
@@ -75,6 +75,23 @@ func (s *Invites) Presence(c *gin.Context) {
 	s.relays.Store(nonce, hub)
 	defer s.relays.Delete(nonce)
 	go func() { pingUntilClosed(ctx, conn, 5*time.Second); stop() }()
+	if proof.Links {
+		changes := s.Auth.WatchLinks(proof.Computer, remote)
+		go func() {
+			defer stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-changes:
+					ids, err := s.Auth.Invitations(ctx, proof.Computer)
+					if err != nil || hub.send(gin.H{"links": ids}) != nil {
+						return
+					}
+				}
+			}
+		}()
+	}
 	hub.read()
 }
 

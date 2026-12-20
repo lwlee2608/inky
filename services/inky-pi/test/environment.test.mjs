@@ -35,7 +35,7 @@ test("compaction and branch summaries update shared status without agent events"
   hooks.session_start();
   let compacting = true, summarizing = false, samples = 0;
   const ctx = {
-    mode: "tui", ui: { setWidget() {}, notify() {} },
+    mode: "tui", ui: { setWidget() {}, notify() {}, select: () => "Read-only" },
     sessionManager: { getLeafId: () => null, getLeafEntry: () => undefined },
     isIdle() { samples++; return !compacting && !summarizing; },
   };
@@ -57,7 +57,7 @@ test("compaction and branch summaries update shared status without agent events"
   const { id } = frames[0];
   assert.match(id, /^[0-9a-f]{8}-/);
   assert.deepEqual(frames, [
-    ...[true, false, true, false].map(busy => ({ id, name: "Desk", busy,
+    ...[true, false, true, false].map((busy, index) => ({ id, name: "Desk", busy, ...(index === 0 && { approval: null }),
       conversation: { messages: [], tools: [], waiting: false, truncated: false } })),
     { unshare: true },
   ]);
@@ -82,7 +82,7 @@ test("streaming hooks never read history or queue helper writes and unshare canc
   }, import.meta.url, origin => ({ origin, ready: true, send: frame => frames.push(frame) }));
   hooks.session_start();
   const ctx = {
-    mode: "tui", ui: { setWidget() {} }, isIdle: () => false,
+    mode: "tui", ui: { setWidget() {}, select: () => "Read-only" }, isIdle: () => false,
     sessionManager: { getLeafId: () => null, getLeafEntry() { reads++; } },
   };
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });

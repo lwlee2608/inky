@@ -1,0 +1,136 @@
+import assert from "node:assert/strict";
+import { AsyncLocalStorage } from "node:async_hooks";
+import test from "node:test";
+import { commandLifetime, controlLifetime, control } from "../src/control.ts";
+
+// Pi Remote's delayed/deferred submission fixture, with a second pause at
+// Inky's live connection check. Only a ticket can enter either pause.
+function fixture(defer = false) {
+  const events = {}, receipts = [], tickets = [], checks = [];
+  let run, release;
+  const ctx = {
+    get signal() { return run?.signal; }, isIdle: () => !run,
+    hasPendingMessages: () => !!ctx.pending,
+    ui: { getEditorText: () => ctx.draft ?? "", notify() {} },
+    abort() { assert(!ctx.pending && !ctx.draft); run.abort(); },
+  };
+  const emit = (name, event = {}) => events[name]?.(event, ctx);
+  const start = () => { run = new AbortController(); emit("agent_start"); };
+  const settle = () => { emit("agent_end"); run = undefined; emit("agent_settled"); };
+  const accept = text => emit("input", { text, source: "extension" });
+  const user = async text => {
+    const message = { role: "user", content: [{ type: "text", text }] };
+    emit("message_start", { message });
+    const final = await emit("message_end", { message });
+    return final?.message.content ?? text;
+  };
+  const pi = {
+    on(name, fn) { events[name] = fn; },
+    sendUserMessage(value) {
+      tickets.push(value);
+      if (defer) return;
+      assert.deepEqual(accept(value), { action: "continue" });
+      release = AsyncLocalStorage.bind(() => { start(); return user(value); });
+    },
+  };
+  const send = ({ receipt, check }) => {
+    if (receipt) receipts.push(receipt);
+    if (check) checks.push(check);
+    return true;
+  };
+  const remote = control(pi, send);
+  const grant = { id: "grant", until: Date.now() + controlLifetime };
+  remote.bind("share", grant);
+  const execute = (change = {}) => {
+    const id = crypto.randomUUID();
+    remote.execute({ id, share: "share", run: remote.run, text: "private request", grant: grant.id, issued: Date.now(), ...change }, ctx);
+    return id;
+  };
+  return { execute, start, settle, emit, user, tickets, receipts, checks, remote, grant, ctx,
+    release: () => release(), deferred: () => accept(tickets[0]),
+    reload(reinstall = true) {
+      remote.bind();
+      for (const key of Object.keys(events)) delete events[key];
+      if (reinstall) control(pi, send).bind("share", grant);
+    } };
+}
+
+test("only the matching live confirmation releases text once", async () => {
+  const f = fixture();
+  const id = f.execute();
+  assert.match(f.tickets[0], /^\[inky-prompt:[\w-]{36}\]$/);
+  const delivery = f.release();
+  assert.deepEqual(f.checks, [id]);
+  f.remote.reply("other", "grant", true);
+  f.remote.reply(id, "other", true);
+  assert.deepEqual(f.receipts, []);
+  f.remote.reply(id, "grant", true);
+  assert.equal(await delivery, "private request");
+  assert.deepEqual(f.receipts, [{ id, status: "started" }]);
+  f.settle();
+  f.execute({ id });
+  assert.equal(f.receipts.at(-1).status, "rejected");
+  assert.equal(f.tickets.length, 1);
+});
+
+test("refuse stale, malformed, busy, queued, blocked and draft inputs before submission", () => {
+  const f = fixture();
+  for (const change of [{ run: "old" }, { grant: "other" }, { share: "other" }, { issued: Date.now() - commandLifetime },
+    { issued: Date.now() + 30000 }, { text: "\n" }, { text: "\x1b[2J" }, { text: "é".repeat(500) }]) f.execute(change);
+  f.emit("session_before_compact"); f.execute(); f.emit("session_compact");
+  f.emit("ui_prompt_start"); f.execute(); f.emit("ui_prompt_end");
+  f.ctx.pending = true; f.execute(); f.ctx.pending = false;
+  f.ctx.draft = " "; f.execute(); f.ctx.draft = "";
+  f.start(); f.execute();
+  assert.equal(f.receipts.length, 13);
+  assert(f.receipts.every(r => r.status === "rejected"));
+  assert.deepEqual(f.tickets, []);
+});
+
+test("deferred input outside the submission and reload without Inky can only resume opaque tickets", async () => {
+  const deferred = fixture(true);
+  deferred.execute();
+  assert.equal(deferred.deferred().action, "handled");
+  assert.equal(deferred.deferred().action, "handled");
+  assert.equal(deferred.receipts.length, 1);
+  const f = fixture();
+  f.execute();
+  f.reload(false);
+  assert.match(await f.release(), /^\[inky-prompt:[\w-]{36}\]$/);
+  assert(!f.receipts.some(r => r.status === "started"));
+});
+
+for (const stage of ["before startup", "during final delivery"]) {
+  test(`loss of authority or competing input ${stage} cannot release text or touch later runs`, async t => {
+    t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 100000 });
+    for (const reason of ["disconnect", "grant", "stale", "timeout", "sleep", "replacement", "desk", "queue", "draft", "reload", "tree", "dialog", "compaction", "unshare"]) {
+      const f = fixture();
+      const id = f.execute();
+      const delivery = stage === "during final delivery" && f.release();
+      if (reason === "disconnect") f.remote.reply(id, "grant", false);
+      if (reason === "grant") t.mock.timers.setTime(f.grant.until);
+      if (reason === "stale") t.mock.timers.setTime(Date.now() + commandLifetime);
+      if (reason === "timeout") t.mock.timers.tick(10000);
+      if (reason === "sleep") t.mock.timers.setTime(Date.now() + 10000);
+      if (reason === "replacement") f.remote.bind("share", { ...f.grant, id: "replacement" });
+      if (reason === "unshare") f.remote.bind();
+      if (reason === "queue") f.ctx.pending = true;
+      if (reason === "draft") f.ctx.draft = "desk draft";
+      if (reason === "desk") f.emit("input", { source: "interactive", text: "private request" });
+      if (reason === "tree") f.emit("session_tree");
+      if (reason === "dialog") f.emit("ui_prompt_start");
+      if (reason === "compaction") f.emit("session_before_compact");
+      if (reason === "reload") f.reload();
+      f.remote.reply(id, "grant", true);
+      assert.equal(await (delivery || f.release()), "[Remote prompt cancelled]", reason);
+      assert.equal(f.ctx.hasPendingMessages(), reason === "queue");
+      assert.equal(f.ctx.ui.getEditorText(), reason === "draft" ? "desk draft" : "");
+      assert.equal(f.receipts.length, 1);
+      assert.notEqual(f.receipts[0].status, "started", reason);
+      f.settle();
+      f.start();
+      assert.equal(await f.user("desk"), "desk");
+      assert(!f.ctx.signal.aborted);
+    }
+  });
+}

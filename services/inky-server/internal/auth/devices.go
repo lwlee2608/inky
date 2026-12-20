@@ -125,6 +125,7 @@ func (s *Service) Link(ctx context.Context, login SignIn, link Link, previous st
 		return err
 	}
 	s.cutReaders(func(r *Reader) bool { return r.link.Computer == link.Computer && r.link.Phone == link.Phone })
+	s.online[link.Computer].notify()
 	return nil
 }
 
@@ -183,6 +184,7 @@ func (s *Service) Computer(ctx context.Context, origin, computer, forget string)
 	}
 	if forget != "" {
 		s.cutReaders(func(r *Reader) bool { return r.link.Invitation == forget })
+		s.online[computer].notify()
 	}
 	return result, nil
 }
@@ -242,6 +244,11 @@ func (s *Service) Devices(ctx context.Context, login SignIn, phone, remove strin
 	if remove != "" {
 		s.disconnect(remove)
 		s.cutReaders(func(r *Reader) bool { return r.link.Phone == remove })
+		for _, p := range s.online {
+			if p.account == login.Account && p.origin == login.Origin {
+				p.notify()
+			}
+		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		for id, b := range s.browsers {

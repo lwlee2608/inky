@@ -12,7 +12,7 @@ type Result = "started" | "rejected" | "uncertain";
 export type Control = { id: string; until: number; run: string; issued: number; pending?: string; challenge?: string;
   receipt?: { id: string; status: Result } };
 export type Share = { id: string; name: string; busy: boolean; conversation?: Conversation; control?: Control };
-export type Submit = (grant: Control, text: string) => void;
+export type Submit = (grant: Control, text: string) => Promise<boolean>;
 export function validText(value: string) {
   // oxlint-disable-next-line no-control-regex -- never send terminal control characters
   return !!value.trim() && !/[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(value) && new TextEncoder().encode(JSON.stringify(value)).length <= 1000;
@@ -121,23 +121,33 @@ export function follow(session: Session, link: Link, show: (list?: Share[], subm
     function live() {
       return !ended && !stale() && socket.readyState === WebSocket.OPEN && !socket.bufferedAmount && document.visibilityState === "visible";
     }
-    async function transmit(body: object) {
+    async function transmit(body: object, control: Control) {
+      const ready = () => live() && control.id === current?.id && control.run === current.run;
       try {
-        if (!channel || !live()) return end();
-        const frame = await channel.seal(body);
-        if (!live()) return end();
-        socket.send(frame);
-      } catch { end(); }
+        if (channel && ready()) {
+          const frame = await channel.seal(body);
+          if (ready()) {
+            socket.send(frame);
+            return true;
+          }
+        }
+      } catch { /* No dispatch; discard this encryption sequence. */ }
+      end();
+      return false;
     }
-    function submit(control: Control, text: string) {
-      if (request || !validText(text)) return;
-      if (!live() || control.id !== current?.id || control.run !== current.run) return end();
+    async function submit(control: Control, text: string) {
+      if (request || !validText(text)) return false;
       const id = crypto.randomUUID();
-      if (outstanding.size >= 32) outstanding.delete(outstanding.keys().next().value!);
-      outstanding.set(control.id, id);
-      request = { id, grant: control.id, timeout: window.setTimeout(end, 12000) };
-      show(list, submit, "sending");
-      void transmit({ id, grant: control.id, run: control.run, share: selected, issued: current.issued, text });
+      if (!ended) {
+        request = { id, grant: control.id, timeout: window.setTimeout(end, 12000) };
+        show(list, submit, "sending");
+      }
+      const sent = await transmit({ id, grant: control.id, run: control.run, share: selected, issued: control.issued, text }, control);
+      if (sent) {
+        if (outstanding.size >= 32) outstanding.delete(outstanding.keys().next().value!);
+        outstanding.set(control.id, id);
+      }
+      return sent;
     }
     function display(next: Share[]) {
       list = next;
@@ -151,7 +161,7 @@ export function follow(session: Session, link: Link, show: (list?: Share[], subm
       }
       if (challenge && request && !request.confirmed && request.id === pending) {
         request.confirmed = true;
-        void transmit({ id: pending, confirm: challenge });
+        void transmit({ id: pending, confirm: challenge }, current);
       }
       if (last && receipt?.id === last) outstanding.delete(id);
       show(next, submit, request ? "sending" : last && last !== receipt?.id ? "uncertain" : receipt?.status);

@@ -71,7 +71,7 @@ func (s *Invites) Presence(c *gin.Context) {
 		watchPresence(ctx, conn, 5*time.Second)
 		return
 	}
-	hub := &relay{conn: conn, ctx: ctx}
+	hub := &relay{conn: conn, ctx: ctx, writer: make(chan struct{}, 1)}
 	s.relays.Store(nonce, hub)
 	defer s.relays.Delete(nonce)
 	go func() { pingUntilClosed(ctx, conn, 5*time.Second); stop() }()

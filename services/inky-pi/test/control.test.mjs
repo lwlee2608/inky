@@ -12,7 +12,11 @@ function fixture(defer = false) {
     get signal() { return run?.signal; }, isIdle: () => !run,
     hasPendingMessages: () => !!ctx.pending,
     ui: { getEditorText: () => ctx.draft ?? "", notify() {} },
-    abort() { assert(!ctx.pending && !ctx.draft); run.abort(); },
+    abort() {
+      if (ctx.pending) ctx.draft = [ctx.pending, ctx.draft].filter(Boolean).join("\n\n");
+      ctx.pending = undefined;
+      run.abort();
+    },
   };
   const emit = (name, event = {}) => events[name]?.(event, ctx);
   const start = () => { run = new AbortController(); emit("agent_start"); };
@@ -79,7 +83,10 @@ test("refuse stale, malformed, busy, queued, blocked and draft inputs before sub
     { issued: Date.now() + 30000 }, { text: "\n" }, { text: "\x1b[2J" }, { text: "é".repeat(500) }]) f.execute(change);
   f.emit("session_before_compact"); f.execute(); f.emit("session_compact");
   f.emit("ui_prompt_start"); f.execute(); f.emit("ui_prompt_end");
-  f.ctx.pending = true; f.execute(); f.ctx.pending = false;
+  f.ctx.pending = "queued"; f.ctx.draft = "draft"; f.execute();
+  assert.equal(f.ctx.pending, "queued");
+  assert.equal(f.ctx.draft, "draft");
+  f.ctx.pending = undefined;
   f.ctx.draft = " "; f.execute(); f.ctx.draft = "";
   f.start(); f.execute();
   assert.equal(f.receipts.length, 13);
@@ -103,7 +110,7 @@ test("deferred input outside the submission and reload without Inky can only res
 for (const stage of ["before startup", "during final delivery"]) {
   test(`loss of authority or competing input ${stage} cannot release text or touch later runs`, async t => {
     t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 100000 });
-    for (const reason of ["disconnect", "grant", "stale", "timeout", "sleep", "replacement", "desk", "queue", "draft", "reload", "tree", "dialog", "compaction", "unshare"]) {
+    for (const reason of ["disconnect", "grant", "stale", "timeout", "sleep", "replacement", "desk", "queue", "draft", "both", "reload", "tree", "dialog", "compaction", "unshare"]) {
       const f = fixture();
       const id = f.execute();
       const delivery = stage === "during final delivery" && f.release();
@@ -114,8 +121,13 @@ for (const stage of ["before startup", "during final delivery"]) {
       if (reason === "sleep") t.mock.timers.setTime(Date.now() + 10000);
       if (reason === "replacement") f.remote.bind("share", { ...f.grant, id: "replacement" });
       if (reason === "unshare") f.remote.bind();
-      if (reason === "queue") f.ctx.pending = true;
-      if (reason === "draft") f.ctx.draft = "desk draft";
+      const queued = reason === "queue" || reason === "both";
+      const draft = reason === "draft" || reason === "both";
+      if (queued) {
+        f.emit("input", { source: "interactive", text: "queued", streamingBehavior: "steer" });
+        f.ctx.pending = "queued";
+      }
+      if (draft) f.ctx.draft = "desk draft";
       if (reason === "desk") f.emit("input", { source: "interactive", text: "private request" });
       if (reason === "tree") f.emit("session_tree");
       if (reason === "dialog") f.emit("ui_prompt_start");
@@ -123,8 +135,9 @@ for (const stage of ["before startup", "during final delivery"]) {
       if (reason === "reload") f.reload();
       f.remote.reply(id, "grant", true);
       assert.equal(await (delivery || f.release()), "[Remote prompt cancelled]", reason);
-      assert.equal(f.ctx.hasPendingMessages(), reason === "queue");
-      assert.equal(f.ctx.ui.getEditorText(), reason === "draft" ? "desk draft" : "");
+      assert(f.ctx.signal.aborted, reason);
+      assert.equal(f.ctx.hasPendingMessages(), false);
+      assert.equal(f.ctx.ui.getEditorText(), [queued && "queued", draft && "desk draft"].filter(Boolean).join("\n\n"));
       assert.equal(f.receipts.length, 1);
       assert.notEqual(f.receipts[0].status, "started", reason);
       f.settle();

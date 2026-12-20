@@ -267,6 +267,66 @@ async function prompt(browser) {
   await select(b, /Other desk/);
   await b.getByText("No messages yet.").waitFor();
   console.log("prompt: approved an offline phone, kept the other reader out, protected a desk draft and started once on Target only");
+  await desk.wait(/Settled 1 · Model requests 1/);
+  for (const failure of ["stale", "send"]) {
+    const draft = `Unsent on ${failure}`;
+    await editor(a).fill(draft);
+    await a.evaluate(failure => {
+      const now = Date.now, send = WebSocket.prototype.send;
+      if (failure === "stale") Date.now = () => now() + 11000;
+      else WebSocket.prototype.send = function (data) {
+        if (this.url.endsWith("/pair/remote")) {
+          WebSocket.prototype.send = send;
+          throw new Error("Fixture send failure");
+        }
+        send.call(this, data);
+      };
+      document.querySelector("form textarea").form.requestSubmit();
+      Date.now = now;
+    }, failure);
+    await a.getByText(/Prompt not sent/).waitFor();
+    assert.equal(await editor(a).inputValue(), draft);
+    assert.equal(await a.getByText("Prompt started.").count(), 0);
+    assert.equal(await a.getByRole("region", { name: "Conversation" }).getByText(draft).count(), 0);
+  }
+  console.log("prompt: stale and failed sends retained the draft without showing an earlier success");
+  // Hold final confirmation until a real draft (and then a queued message)
+  // arrives. Aborting must restore the editor without invoking the provider.
+  for (const queued of [false, true]) {
+    await a.evaluate(() => {
+      const send = WebSocket.prototype.send;
+      let inputs = 0;
+      delete window.confirmDelivery;
+      WebSocket.prototype.send = function (data) {
+        if (this.url.endsWith("/pair/remote") && JSON.parse(data).ct && !JSON.parse(data).enc && ++inputs === 2) {
+          WebSocket.prototype.send = send;
+          window.confirmDelivery = () => send.call(this, data);
+          return;
+        }
+        send.call(this, data);
+      };
+    });
+    await submit("Cancelled before model");
+    await a.waitForFunction(() => !!window.confirmDelivery);
+    if (queued) {
+      await desk.type("Local queued message");
+      await desk.wait(/Steering: Local queued message/);
+    }
+    desk.send("-l", "Local editor text");
+    await desk.wait(/Local editor text/);
+    await a.evaluate(() => window.confirmDelivery());
+    const screen = await desk.wait(queued ? /Settled 3 · Model requests 1/ : /Settled 2 · Model requests 1/);
+    assert(screen.includes("Local editor text"));
+    if (queued) {
+      assert(!screen.includes("Steering: Local queued message"));
+      assert.match(screen, /Local queued message[\s\S]*Local editor text/);
+    }
+    await a.getByText(/Prompt rejected/).waitFor();
+    await a.getByRole("button", { name: /Target.*Idle/ }).waitFor();
+    assert.equal(await a.getByText("Cancelled before model").count(), 0);
+    desk.send(queued ? "C-c" : "C-u");
+  }
+  console.log("prompt: a racing draft and queue stayed editable; neither cancelled startup reached the model");
   await desk.type("/fixture-delay");
   await desk.wait(/Fixture delay ready/);
   await submit("Must not survive logout");
@@ -276,6 +336,7 @@ async function prompt(browser) {
   await signIn(a);
   await select(a);
   await a.getByText(/outcome uncertain/).waitFor();
+  await desk.wait(/Settled 4 · Model requests 1/);
   assert.equal(await deadline(), original);
   await submit("After login");
   await a.getByText("Prompt started.").waitFor();
@@ -298,6 +359,7 @@ async function prompt(browser) {
   await submit("Lost at final delivery");
   await a.getByText(/outcome uncertain/).waitFor();
   await a.getByRole("button", { name: /Target.*Idle/ }).waitFor();
+  await desk.wait(/Settled 6 · Model requests 2/);
   assert.equal(await a.getByText("Lost at final delivery").count(), 0);
   assert.equal(await deadline(), original);
   console.log("prompt: loss of the phone at final confirmation left an uncertain result and no replay");

@@ -32,7 +32,8 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
   let share: string | undefined, grant: Grant | undefined;
   let run = randomUUID();
   let waiting = false, compacting = false;
-  let input: { prompt: Prompt; source: Submission; timer: NodeJS.Timeout; deadline: number; confirm?: (ok: boolean) => void } | undefined;
+  let input: { prompt: Prompt; source: Submission; timer: NodeJS.Timeout; deadline: number;
+    competing?: boolean; confirm?: (ok: boolean) => void } | undefined;
   const seen = new Set<string>();
   function finish(status: Receipt["status"]) {
     if (!input) return;
@@ -76,18 +77,21 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
       if (event.text === input?.source.ticket) finish("rejected");
       return { action: "handled" };
     }
-    finish("uncertain");
+    // Pi queues the desk message *after* input handlers return. Invalidate
+    // immediately, but let it reach the queue before unwinding confirmation.
+    if (input?.confirm && event.streamingBehavior) input.competing = true;
+    else finish("uncertain");
   });
   function startup(source: Submission, ctx: ExtensionContext, ok = true) {
     try {
       const live = source.signal && source.signal === ctx.signal && !source.signal.aborted;
       if (source === input?.source) {
-        if (ok && live && Date.now() < input.deadline && valid(input.prompt, ctx)) return input;
+        if (ok && live && !input.competing && Date.now() < input.deadline && valid(input.prompt, ctx)) return input;
         finish("rejected");
       }
-      // Interactive abort drains the queues into the editor. Never use it
-      // with desk input, or for a different run, even on cancellation.
-      if (live && safe(ctx)) ctx.abort();
+      // Only our own startup can be aborted. Pre-existing input failed
+      // admission; Pi restores racing queued text ahead of the current draft.
+      if (live) ctx.abort();
     } catch { /* Reload invalidated the runner. Keep the ticket redacted. */ }
   }
   pi.on("agent_start", (_, ctx) => {

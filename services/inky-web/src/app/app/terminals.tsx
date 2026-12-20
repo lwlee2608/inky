@@ -31,23 +31,29 @@ function Chat({ chat }: { chat: Conversation }) {
 }
 
 const outcomes = {
+  unsent: "Prompt not sent. Check the terminal and try again.",
   sending: "Sending prompt…",
   started: "Prompt started.",
   rejected: "Prompt rejected. Check for desk input or a change of run.",
   uncertain: "Prompt outcome uncertain. Check chat before sending again.",
 };
-function Prompt({ share, submit, result }: { share: Share; submit: Submit; result?: keyof typeof outcomes }) {
-  const [draft, setDraft] = useState("");
+type Draft = { grant: string; text: string; unsent?: boolean };
+function Prompt({ share, submit, result, value, change }: {
+  share: Share; submit: Submit; result?: keyof typeof outcomes; value?: Draft;
+  change: React.Dispatch<React.SetStateAction<Draft | undefined>>;
+}) {
+  const draft = value?.text ?? "";
   const control = share.control!;
   const disabled = share.busy || share.conversation?.waiting || !!control.pending || result === "sending";
-  return <form className="space-y-2 pt-3" onSubmit={event => {
+  const status = value?.unsent && result !== "sending" ? "unsent" : result;
+  return <form className="space-y-2 pt-3" onSubmit={async event => {
     event.preventDefault();
-    if (disabled || !validText(draft)) return;
-    submit(control, draft);
-    setDraft("");
+    if (disabled || !value || !validText(draft)) return;
+    const sent = await submit(control, draft);
+    change(previous => previous !== value ? previous : sent ? undefined : { ...value, unsent: true });
   }}>
     <label className="block">Prompt Pi
-      <textarea value={draft} onChange={event => setDraft(event.target.value)} maxLength={998} rows={3}
+      <textarea value={draft} readOnly={result === "sending"} onChange={event => change({ ...value, grant: control.id, text: event.target.value })} maxLength={998} rows={3}
         className="mt-1 block w-full rounded-md border bg-background p-2 text-base" />
     </label>
     {!!draft.trim() && !validText(draft) && <p>Use a shorter prompt without control characters.</p>}
@@ -55,7 +61,7 @@ function Prompt({ share, submit, result }: { share: Share; submit: Submit; resul
       <Button type="submit" disabled={disabled || !validText(draft)}>Send prompt</Button>
       <span className="text-xs text-muted-foreground">Control until <time dateTime={new Date(control.until).toISOString()}>{new Date(control.until).toLocaleString()}</time></span>
     </div>
-    {result && <p role="status">{outcomes[result]}</p>}
+    {status && <p role="status">{outcomes[status]}</p>}
   </form>;
 }
 
@@ -63,12 +69,16 @@ type Props = { session: Session; link: Link; selected?: string; select: (id?: st
 
 export default function Terminals({ session, link, selected, select }: Props) {
   const [{ shares, submit, result }, setState] = useState<{ shares?: Share[]; submit?: Submit; result?: keyof typeof outcomes }>({});
+  // A socket refresh hides the form. Restore an unsent draft only after the
+  // same controller grant is verified; never carry it across access changes.
+  const [draft, setDraft] = useState<Draft>();
   const { account, view, username } = session;
   const { computer, phone, invitation, signature } = link;
   useEffect(() => follow({ account, view, username }, { computer, phone, invitation, signature },
     (shares, submit, result) => setState({ shares, submit, result }), selected),
     [account, view, username, computer, phone, invitation, signature, selected]);
   const current = shares?.find(s => s.id === selected);
+  if (shares && draft && current?.control?.id !== draft.grant) setDraft(undefined);
   return <section aria-label="Shared terminals" className="ml-6 space-y-1 text-sm">
     {!shares ? <p role="status">Checking shared terminals…</p> : !shares.length ? <p>No shared terminals.</p> : <>
       <h3 className="font-medium">Shared terminals{current && !current.control && " · Read-only"}</h3>
@@ -83,7 +93,8 @@ export default function Terminals({ session, link, selected, select }: Props) {
         </button>
       </li>)}</ul>
       {current && (current.conversation ? <Chat chat={current.conversation} /> : <p role="status">Chat unavailable. Check Pi and the helper.</p>)}
-      {current?.control && submit && <Prompt key={current.control.id} share={current} submit={submit} result={result} />}
+      {current?.control && submit && <Prompt key={current.control.id} share={current} submit={submit} result={result}
+        value={draft?.grant === current.control.id ? draft : undefined} change={setDraft} />}
     </>}
   </section>;
 }

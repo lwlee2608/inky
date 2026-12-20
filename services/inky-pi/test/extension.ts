@@ -40,11 +40,16 @@ export default function fixture(pi: ExtensionAPI) {
       return { content: [{ type: "text", text: "Private tool output" }], details: undefined };
     },
   });
+  let requests = 0, settled = 0;
+  pi.on("agent_settled", (_, ctx) => {
+    ctx.ui.setStatus("models", `Settled ${++settled} · Model requests ${requests}`);
+  });
   pi.registerProvider("offline", {
     api: "offline", apiKey: "test-only",
     models: [{ id: "fixture", name: "Offline", baseUrl: "https://invalid.invalid", reasoning: false, input: ["text"],
       contextWindow: 128000, maxTokens: 1024, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }],
     streamSimple(model, context, options) {
+      requests++;
       const stream = createAssistantMessageEventStream();
       const message: AssistantMessage = {
         role: "assistant", content: [], api: model.api, provider: model.provider, model: model.id,

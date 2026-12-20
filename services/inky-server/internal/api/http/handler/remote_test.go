@@ -7,11 +7,51 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 )
+
+func TestBlockedHelperDispatch(t *testing.T) {
+	for _, event := range []string{"logout", "unlink", "expiry", "phone disconnected", "helper disconnected"} {
+		t.Run(event, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				helper, disconnect := context.WithCancel(t.Context())
+				defer disconnect()
+				reader, revoke := context.WithCancel(t.Context())
+				defer revoke()
+				// A nil socket is deliberate: reaching the socket fails the test.
+				h := relay{ctx: helper, writer: make(chan struct{}, 1)}
+				h.writer <- struct{}{}
+				allowed := true
+				done := make(chan error, 1)
+				go func() {
+					done <- h.dispatch(reader, func() bool { return allowed }, packet{ID: "original", CT: "confirmation"})
+				}()
+				synctest.Wait()
+				select {
+				case <-done:
+					t.Fatal("did not wait for the helper writer")
+				default:
+				}
+				switch event {
+				case "expiry":
+					allowed = false // the login can expire without cancelling the context
+					<-h.writer
+				case "helper disconnected":
+					disconnect()
+				default:
+					revoke()
+				}
+				if err := <-done; err != context.Canceled {
+					t.Fatalf("expected cancellation before dispatch, got %v", err)
+				}
+			})
+		})
+	}
+}
 
 func TestForwardInput(t *testing.T) {
 	ciphertext := base64.StdEncoding.EncodeToString(make([]byte, 128))

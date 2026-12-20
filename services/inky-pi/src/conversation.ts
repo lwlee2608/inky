@@ -1,7 +1,9 @@
 import { parseSkillBlock, type ExtensionAPI, type ExtensionContext, type MessageUpdateEvent } from "@earendil-works/pi-coding-agent";
 import { promptType, steerType } from "./control.ts";
+import type { Questionnaire } from "./questions.ts";
 
 export interface Conversation {
+  questionnaire?: Questionnaire;
   messages: { role: "user" | "assistant"; text: string }[];
   tools: { name: string; status: "Running" | "Done" | "Failed" | "Unfinished" }[];
   waiting: boolean;
@@ -38,7 +40,7 @@ function redactSkills(text: string) {
 
 // Walk back from the leaf, never through sibling branches. Budget escaped UTF-8,
 // not characters: even one pasted message can exceed the entire relay frame.
-function recent(ctx: ExtensionContext, live: LiveTool[], pending: PendingResult[], partial?: Message) {
+function recent(ctx: ExtensionContext, live: LiveTool[], pending: PendingResult[], remaining: number, partial?: Message) {
   const messages: Conversation["messages"] = [];
   const tools = live.map(item => item.tool);
   // A call ID can recur. Match each execution once, only against results
@@ -52,8 +54,6 @@ function recent(ctx: ExtensionContext, live: LiveTool[], pending: PendingResult[
     if (match >= 0) overlap.splice(match, 1);
     else tools.push({ name: label, status });
   }
-  // Leave room for eight escaped tool names plus sixteen share summaries.
-  let remaining = 10300;
   let scan = 512 * 1024;
   let truncated = false;
   function add(message: Message) {
@@ -217,5 +217,10 @@ export function conversation(pi: ExtensionAPI, changed: () => void) {
   pi.on("ui_prompt_start", () => { waiting = true; changed(); });
   pi.on("ui_prompt_end", () => { waiting = false; changed(); });
   pi.on("session_info_changed", changed);
-  return (ctx: ExtensionContext): Conversation => ({ ...recent(ctx, tools, pendingResults, partial), waiting });
+  return (ctx: ExtensionContext, questionnaire?: Questionnaire): Conversation => {
+    // Reserve space for the entire live form, including previews, before chat.
+    const form = waiting && questionnaire ? { questionnaire } : undefined;
+    const remaining = 10300 - (form ? Buffer.byteLength(JSON.stringify(form)) : 0);
+    return { ...recent(ctx, tools, pendingResults, remaining, partial), waiting, ...form };
+  };
 }

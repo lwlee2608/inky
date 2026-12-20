@@ -188,7 +188,7 @@ func browserCheck(t *testing.T, script string) {
 
 	limit := 70 * time.Second
 	if script == "remote" {
-		limit = 160 * time.Second
+		limit = 230 * time.Second
 	} else if pairing {
 		limit = 115 * time.Second
 	}

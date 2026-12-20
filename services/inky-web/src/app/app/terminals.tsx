@@ -3,6 +3,7 @@ import type { Link } from "@/lib/devices";
 import { follow, validText, type Conversation, type Share, type Submit } from "@/lib/remote";
 import type { Action, Outcome } from "@/lib/prompt-result";
 import { Button } from "@/components/ui/button";
+import Questions from "./questions";
 import type { Session } from "@/lib/scan";
 
 function Chat({ chat }: { chat: Conversation }) {
@@ -22,7 +23,7 @@ function Chat({ chat }: { chat: Conversation }) {
         <p dir="auto" className="whitespace-pre-wrap wrap-anywhere">{text}</p>
       </div>)}
     </div>
-    {chat.waiting && <p role="status" className="text-primary">Pi needs input at the desk.</p>}
+    {chat.waiting && !chat.questionnaire && <p role="status" className="text-primary">Pi needs input at the desk.</p>}
     {!!chat.tools.length && <div className="flex flex-wrap gap-1 text-xs">
       {chat.tools.map(({ name, status }, index) => <span key={index} className="rounded-md bg-muted px-2 py-1">
         <bdi>{name}</bdi> · <span className={status === "Failed" ? "text-destructive" : "text-muted-foreground"}>{status}</span>
@@ -32,7 +33,7 @@ function Chat({ chat }: { chat: Conversation }) {
 }
 
 function outcome(result: Outcome, action: Action = "prompt", pending?: string) {
-  const name = { prompt: "Prompt", steer: "Steer", stop: "Stop" }[action];
+  const name = { prompt: "Prompt", steer: "Steer", stop: "Stop", answer: "Answer" }[action];
   return {
     unsent: `${name} not sent. Check the terminal and try again.`,
     sending: pending && action === "steer" ? "Waiting for the next turn…" : `Sending ${action}…`,
@@ -41,9 +42,14 @@ function outcome(result: Outcome, action: Action = "prompt", pending?: string) {
     started: "Prompt started.",
     steered: "Steer accepted.",
     stopped: "Run stopped.",
+    answered: "Pi accepted the response.",
     rejected: `${name} rejected. Check for desk input or a change of run.`,
     uncertain: "Command outcome uncertain. Check chat before sending again.",
   }[result];
+}
+function Deadline({ until }: { until: number }) {
+  const date = new Date(until);
+  return <span className="text-xs text-muted-foreground">Control until <time dateTime={date.toISOString()}>{date.toLocaleString()}</time></span>;
 }
 export type Draft = { grant: string; text: string; request?: string };
 function Controls({ share, submit, result, action, value, change }: {
@@ -69,7 +75,7 @@ function Controls({ share, submit, result, action, value, change }: {
       <Button key={control.run} type="submit" disabled={disabled || !validText(draft)}>{running ? "Steer" : "Send prompt"}</Button>
       {running && <Button key={`stop:${control.run}`} type="button" variant="destructive" disabled={disabled}
         onClick={() => void submit(control, { action: "stop" })}>Stop</Button>}
-      <span className="text-xs text-muted-foreground">Control until <time dateTime={new Date(control.until).toISOString()}>{new Date(control.until).toLocaleString()}</time></span>
+      <Deadline until={control.until} />
     </div>
     {result && <p role="status">{outcome(result, action, control.pending)}</p>}
   </form>;
@@ -96,6 +102,9 @@ export default function Terminals({ session, link, selected, select, draft, setD
       setState({ shares, submit, result, action });
     }, selected), [account, view, username, computer, phone, invitation, signature, selected, setDraft]);
   const current = shares?.find(s => s.id === selected);
+  const form = current?.conversation?.questionnaire;
+  const control = current?.control;
+  const accepted = control?.receipt?.status === "answered" && control.receipt.questionnaire === form?.id;
   return <section aria-label="Shared terminals" className="ml-6 space-y-1 text-sm">
     {!shares ? <p role="status">Checking shared terminals…</p> : !shares.length ? <p>No shared terminals.</p> : <>
       <h3 className="font-medium">Shared terminals{current && !current.control && " · Read-only"}</h3>
@@ -110,7 +119,13 @@ export default function Terminals({ session, link, selected, select, draft, setD
         </button>
       </li>)}</ul>
       {current && (current.conversation ? <Chat chat={current.conversation} /> : <p role="status">Chat unavailable. Check Pi and the helper.</p>)}
-      {current?.control && submit && <Controls key={current.control.id} share={current} submit={submit} result={result} action={action}
+      {form && <Questions key={`${form.id}:${control?.id}`} form={form} locked={!control || !!control.pending || result === "sending" || accepted}
+        respond={control && submit ? response => void submit(control, { action: "answer", questionnaire: form.id, response }) : undefined} />}
+      {form && control && <>
+        <Deadline until={control.until} />
+        {result && (result !== "answered" || accepted) && <p role="status">{outcome(result, action, control.pending)}</p>}
+      </>}
+      {!form && current?.control && submit && <Controls key={current.control.id} share={current} submit={submit} result={result} action={action}
         value={draft?.grant === current.control.id ? draft : undefined} change={setDraft} />}
     </>}
   </section>;

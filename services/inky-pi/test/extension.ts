@@ -1,5 +1,6 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { createAssistantMessageEventStream, type AssistantMessage, type ToolCall } from "@earendil-works/pi-ai";
+import { isDeepStrictEqual } from "node:util";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Type } from "typebox";
 import { deskReady, registerInky } from "../src/index.ts";
@@ -59,6 +60,21 @@ export default function fixture(pi: ExtensionAPI) {
     ctx.ui.setStatus("projection", prompts.length && prompts.every(m => m.role === "custom" && m.details === "accepted")
       ? "Only accepted prompts" : undefined);
   });
+  const single = { question: "Which environment?", options: [{ label: "Sandbox" }, { label: "Staging" }] };
+  const batch = [
+    { question: "Which database?", header: "Storage", options: [
+      { label: "SQLite", description: "Local only", preview: "Private preview <img src=x>" }, { label: "PostgreSQL" },
+    ] },
+    { question: "Which features?", multiSelect: true, options: [{ label: "Export" }, { label: "Search" }] },
+  ];
+  const expected = [
+    { cancelled: false, globalNote: "Ship soon", answers: [
+      { questionIndex: 1, selected: ["SQLite"], notes: "Local data" },
+      { questionIndex: 2, selected: ["Export", "Search"], custom: "Offline support" },
+    ] },
+    { cancelled: false, answers: [{ questionIndex: 1, selected: ["Sandbox"] }] },
+    { cancelled: true, answers: [] },
+  ];
   pi.registerProvider("offline", {
     api: "offline", apiKey: "test-only",
     models: [{ id: "fixture", name: "Offline", baseUrl: "https://invalid.invalid", reasoning: false, input: ["text"],
@@ -79,8 +95,17 @@ export default function fixture(pi: ExtensionAPI) {
           last.content[0].type === "text" && last.content[0].text === "First phone prompt";
         const history = context.messages.filter(m => m.role === "user").map(m => JSON.stringify(m.content));
         const clean = history.some(text => text.includes("First phone prompt")) && !history.some(text => text.includes("[Remote prompt"));
-        const hold = prompt.includes("Hold run");
-        const reply = hold ? ["Holding turn", " until released"]
+        const demo = history.some(text => text.includes("Demo prompt"));
+        const results = context.messages.filter(m => m.role === "toolResult" && m.toolName === "ask_user_question");
+        const answered = last?.role === "toolResult" && last.toolName === "ask_user_question";
+        const match = answered && last.content[0].type === "text" && isDeepStrictEqual(JSON.parse(last.content[0].text),
+          demo ? expected[1] : expected[results.length - 1]);
+        const questions = prompt.includes("Ask batch") ? batch : prompt.includes("Oversized form") ?
+          [{ ...single, header: "x".repeat(11000) }] : prompt.includes("Ask environment") ||
+          (!demo && match && results.length < 3) ? [single] : undefined;
+        const hold = prompt.includes("Hold run") || (demo && match);
+        const reply = answered ? !match ? ["Unexpected result"] : demo ? ["Sandbox selected", ", continuing"] : [`Result ${results.length} verified`]
+          : hold ? ["Holding turn", " until released"]
           : prompt.includes("Change direction") && history.filter(text => text.includes("Change direction")).length === 1 ? ["New direction taken"]
           : prompt.includes("After Escape") ? [clean ? "Clean model history" : "Unexpected model history"]
           : exact ? ["Received exact phone text"] : check ? ["First fragment", " and second fragment"] : last?.role === "toolResult" ? ["Alpha complete"]
@@ -118,13 +143,14 @@ export default function fixture(pi: ExtensionAPI) {
           stream.push({ type: "text_delta", contentIndex: 1, delta, partial: message });
         }
         stream.push({ type: "text_end", contentIndex: 1, content: text.text, partial: message });
-        if (check) {
-          const toolCall: ToolCall = { type: "toolCall", id: "check", name: "local_check", arguments: { data: "Private arguments" } };
+        if (check || questions) {
+          const toolCall: ToolCall = questions ? { type: "toolCall", id: `ask-${requests}`, name: "ask_user_question", arguments: { questions } }
+            : { type: "toolCall", id: "check", name: "local_check", arguments: { data: "Private arguments" } };
           message.content.push(toolCall);
           stream.push({ type: "toolcall_start", contentIndex: 2, partial: message });
           stream.push({ type: "toolcall_end", contentIndex: 2, toolCall, partial: message });
         }
-        message.stopReason = check ? "toolUse" : "stop";
+        message.stopReason = check || questions ? "toolUse" : "stop";
         stream.push({ type: "done", reason: message.stopReason, message });
         stream.end();
       });

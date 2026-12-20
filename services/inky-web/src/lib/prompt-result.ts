@@ -1,5 +1,5 @@
-export type Action = "prompt" | "steer" | "stop";
-export type Receipt = { id: string; action?: Action; status: "started" | "steered" | "stopped" | "rejected" | "uncertain" };
+export type Action = "prompt" | "steer" | "stop" | "answer";
+export type Receipt = { id: string; action?: Action; questionnaire?: string; status: "answered" | "started" | "steered" | "stopped" | "rejected" | "uncertain" };
 export type Outcome = Receipt["status"] | "unsent" | "sending" | "other" | "previous";
 
 // The helper has one replaceable receipt per grant, not a command history.

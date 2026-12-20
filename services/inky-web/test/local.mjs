@@ -5,7 +5,7 @@ const [port, backendPort, provider] = process.argv.slice(2);
 const origin = `http://localhost:${port}`;
 const dev = spawn(process.execPath, ["dev.mjs"], {
   env: { ...process.env, PORT: port, BACKEND_PORT: backendPort },
-  timeout: process.argv[1].endsWith("/remote.mjs") ? 150000 : process.env.INKY_TEST_HOME ? 105000 : 60000,
+  timeout: process.argv[1].endsWith("/remote.mjs") ? 220000 : process.env.INKY_TEST_HOME ? 105000 : 60000,
   killSignal: "SIGKILL",
 });
 let logs = "";

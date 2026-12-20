@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { setTimeout as sleep } from "node:timers/promises";
 import { chromium } from "playwright-core";
 import { terminal } from "../../inky-pi/test/terminal.mjs";
 import { origin, provider, ready, stop } from "./local.mjs";
@@ -676,6 +677,201 @@ async function prompt(browser) {
   console.log("prompt: forgetting withdrew approval; relinking the same phone restored read access only");
 }
 
+async function withQuestions(browser, name) {
+  const { fixture, login, pair, linked } = pairing(browser);
+  await fixture("rename");
+  const desk = terminal(origin, name, name, true);
+  const phone = await login("after-rename");
+  await pair(phone, desk, 1);
+  await desk.type(`/name ${name}`);
+  await desk.type("/inky share");
+  await desk.wait(/Share recent chat/);
+  desk.send("Down", "Enter");
+  await desk.wait(/run commands and change files/);
+  desk.send("Enter");
+  await desk.wait(/F6 withdraw control/);
+  const button = text => phone.getByRole("button", { name: text });
+  await button(new RegExp(`${name}.*Idle`)).click();
+  await button("Send prompt").waitFor();
+  const chat = phone.getByRole("region", { name: "Conversation" });
+  const form = phone.getByRole("region", { name: "Ask User" });
+  return { desk, phone, button, chat, form, linked, login, pair };
+}
+
+async function questions(browser) {
+  const { desk, phone, button, chat, form } = await withQuestions(browser, "Questions");
+  const submit = button("Submit answers");
+  await desk.type("Ask batch");
+  await desk.wait(/Which database/);
+  await submit.click();
+  await form.getByText(/Answer question 1/).waitFor();
+  await form.getByText("Preview", { exact: true }).click();
+  await form.getByText("Private preview <img src=x>").waitFor();
+  assert.equal(await form.locator("img").count(), 0);
+  await form.getByText("Local only").waitFor();
+  const custom = form.getByLabel("Custom answer");
+  await custom.first().fill("Another database");
+  await form.getByRole("radio", { name: /SQLite/ }).check();
+  assert.equal(await custom.first().inputValue(), "");
+  await form.getByRole("checkbox", { name: "Search" }).check();
+  await form.getByRole("checkbox", { name: "Export" }).check();
+  await custom.last().fill("Offline support");
+  await form.getByLabel("Question note").first().fill("Local data");
+  await form.getByLabel("Global note").fill("🦑".repeat(300));
+  await submit.click();
+  await form.getByText(/Shorten your answers/).waitFor();
+  await form.getByLabel("Global note").fill("Ship soon");
+  await submit.click();
+  await chat.getByText("Result 1 verified").waitFor();
+  await desk.wait(/Export; Search; Offline support/);
+  assert.equal(await chat.getByText(/Offline support|Ship soon/).count(), 0);
+  console.log("questions: full batch reached the model once, including both selections, custom text and notes; preview stayed inert");
+
+  // Hold an actual encrypted response across two identical forms in the same run.
+  await form.getByRole("radio", { name: "Staging" }).check();
+  await phone.evaluate(() => {
+    const send = WebSocket.prototype.send;
+    WebSocket.prototype.send = function (data) {
+      if (this.url.endsWith("/pair/remote") && JSON.parse(data).ct && !JSON.parse(data).enc) {
+        WebSocket.prototype.send = send;
+        window.late = () => send.call(this, data);
+      } else send.call(this, data);
+    };
+  });
+  await submit.click();
+  await phone.waitForFunction(() => !!window.late);
+  await sleep(450); // Ask User ignores type-ahead in the first 400 ms.
+  desk.send("Enter");
+  await chat.getByText("Result 2 verified").waitFor();
+  await phone.evaluate(() => window.late());
+  await phone.getByText(/Answer rejected/).waitFor();
+  assert(!await form.getByRole("radio", { name: "Staging" }).isChecked());
+  await button("Cancel questionnaire").click();
+  await chat.getByText("Result 3 verified").waitFor();
+  await phone.getByText("Pi accepted the response.").waitFor();
+  await form.waitFor({ state: "hidden" });
+  await desk.wait(/Settled 1 · Model requests 4/);
+  assert.equal(await chat.getByText(/Result \d verified/).count(), 3);
+  console.log("questions: desk won the next form, a late encrypted answer could not answer its identical successor, cancellation reached Pi once");
+
+  await desk.type("Ask environment");
+  await custom.fill("Withdraw this draft");
+  await phone.evaluate(() => {
+    const send = WebSocket.prototype.send;
+    let inputs = 0;
+    WebSocket.prototype.send = function (data) {
+      if (this.url.endsWith("/pair/remote") && JSON.parse(data).ct && !JSON.parse(data).enc && ++inputs === 2) {
+        WebSocket.prototype.send = send;
+        window.confirmAnswer = () => send.call(this, data);
+      } else send.call(this, data);
+    };
+  });
+  await submit.click();
+  await phone.waitForFunction(() => !!window.confirmAnswer);
+  desk.send("F6");
+  await desk.wait(/Shared with linked phones · Read-only/);
+  await form.getByText(/Read-only/).waitFor();
+  assert.equal(await submit.count(), 0);
+  assert.equal(await custom.count(), 0);
+  await phone.evaluate(() => window.confirmAnswer());
+  await form.waitFor({ state: "hidden" });
+  await form.getByText(/Read-only/).waitFor();
+  assert.equal(await submit.count(), 0);
+  desk.send("Escape");
+  await form.waitFor({ state: "hidden" });
+  await desk.wait(/Settled 2/);
+  await desk.type("Oversized form");
+  await chat.getByText("Pi needs input at the desk.").waitFor();
+  assert.equal(await form.count(), 0);
+  desk.send("Escape");
+  await desk.wait(/Settled 3/);
+  console.log("questions: F6 withdrew control without dismissing the desk form; oversized form stayed at the desk");
+}
+
+async function demo(browser) {
+  const { desk, phone, button, chat, form, linked, login, pair } = await withQuestions(browser, "Demo");
+  const other = terminal(origin, "unshared", "Demo");
+  await other.type("/name Private terminal");
+  await other.type("Private conversation");
+  await other.wait(/Settled 1 · Model requests 1/);
+  const reader = await login("after-rename");
+  await pair(reader, desk, 1);
+  await reader.getByRole("button", { name: /Demo.*Idle/ }).click();
+  const privateText = /Private terminal|Private conversation/;
+  for (const page of [phone, reader]) assert.equal(await page.getByText(privateText).count(), 0);
+  await reader.getByText("Shared terminals · Read-only").waitFor();
+  await desk.type("Hold run from desk");
+  await chat.getByText("Holding turn", { exact: true }).waitFor();
+  desk.send("-l", "~");
+  await chat.getByText("Holding turn until released").waitFor();
+  await button(/Demo.*Idle/).waitFor();
+  console.log("demo: followed a live reply on Demo; a second terminal stayed private");
+
+  // Lose the connection after dispatching the confirmation but before the
+  // phone can receive a receipt. Recover from live Pi without another send.
+  await phone.evaluate(() => {
+    const send = WebSocket.prototype.send;
+    window.framesSent = 0;
+    WebSocket.prototype.send = function (data) {
+      if (this.url.endsWith("/pair/remote")) {
+        const frame = JSON.parse(data);
+        if (frame.view) window.claim = data;
+        if (frame.ct && !frame.enc && ++window.framesSent === 2) this.onmessage = null;
+      }
+      send.call(this, data);
+    };
+  });
+  await phone.getByLabel("Prompt Pi").fill("Hold run Demo prompt");
+  await button("Send prompt").click();
+  await reader.getByText("Hold run Demo prompt", { exact: true }).waitFor();
+  await phone.getByText("Sending prompt…").waitFor();
+  await phone.context().setOffline(true);
+  await chat.waitFor({ state: "hidden", timeout: 12000 });
+  await phone.context().setOffline(false);
+  await chat.getByText("Holding turn", { exact: true }).waitFor({ timeout: 15000 });
+  assert.equal(await phone.evaluate(() => window.framesSent), 2);
+  assert.equal(await chat.getByText("Hold run Demo prompt", { exact: true }).count(), 1);
+  console.log("demo: network loss before the receipt, one live phone prompt after reconnect and no replay");
+  await phone.getByLabel(/Steer Pi/).fill("Ask environment");
+  await button("Steer").click();
+  await phone.getByText("Waiting for the next turn…").waitFor();
+  desk.send("-l", "~");
+  await form.getByRole("radio", { name: "Sandbox" }).check();
+  await reader.getByText("Which environment?").waitFor();
+  assert.equal(await reader.getByRole("button", { name: "Submit answers" }).count(), 0);
+  await button("Submit answers").click();
+  await chat.getByText("Sandbox selected", { exact: true }).waitFor();
+  await button("Stop").click();
+  await phone.getByText("Run stopped.").waitFor();
+  await desk.wait(/Settled 2 · Model requests 4 · Aborted/);
+  for (const page of [phone, reader]) {
+    assert.equal(await page.getByText(privateText).count(), 0);
+    assert.equal(await page.getByRole("region", { name: "Shared terminals" }).getByRole("listitem").count(), 1);
+  }
+  console.log("demo: steered, answered Ask User and stopped the same run; the other phone could only read");
+  await desk.command(" forget");
+  await desk.wait(/Forget a phone/);
+  desk.send("Enter");
+  await desk.wait(/Enter to forget/);
+  desk.send("Enter");
+  await desk.wait(/Phone forgotten/);
+  await desk.cancel();
+  await linked(phone).waitFor({ state: "hidden", timeout: 12000 });
+  await reader.getByRole("button", { name: /Demo.*Idle/ }).waitFor();
+  assert(await phone.evaluate(() => new Promise(resolve => {
+    if (!window.claim) return resolve(false);
+    const socket = new WebSocket("/api/v1/pair/remote");
+    socket.onopen = () => socket.send(window.claim);
+    socket.onmessage = () => resolve(false);
+    socket.onclose = () => resolve(true);
+    setTimeout(() => resolve(false), 3000);
+  })));
+  await phone.reload();
+  await phone.getByText("Account devices").waitFor();
+  assert.equal(await button(/Demo/).count(), 0);
+  console.log("demo: Pi forgot the controller; the server denied its reconnect while the reader retained the share");
+}
+
 async function run(browser) {
   const { fixture, login, pair } = pairing(browser);
   await fixture("rename");
@@ -768,7 +964,7 @@ async function run(browser) {
 let browser;
 try {
   await ready;
-  const checks = Object.entries({ list, chat, prompt, run }).filter(([name]) => !process.env.CASE || process.env.CASE === name);
+  const checks = Object.entries({ list, chat, prompt, run, questions, demo }).filter(([name]) => !process.env.CASE || process.env.CASE === name);
   assert(checks.length, "No remote check selected");
   browser = await chromium.launch({ channel: "chrome", args: ["--use-fake-device-for-media-stream"] });
   for (const [, check] of checks) await check(browser);

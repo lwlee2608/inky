@@ -40,6 +40,7 @@ test("compaction and branch summaries update shared status without agent events"
   const hooks = {}, frames = [];
   let command, lost;
   registerInky({
+    events: { on: () => () => {} },
     on(event, handler) { hooks[event] = handler; },
     registerCommand(_, options) { command = options.handler; },
     getSessionName: () => "Desk",
@@ -92,6 +93,7 @@ test("streaming hooks never read history or queue helper writes and unshare canc
   const hooks = {}, frames = [];
   let command, reads = 0;
   registerInky({
+    events: { on: () => () => {} },
     on(event, handler) { hooks[event] = handler; },
     registerCommand(_, options) { command = options.handler; },
     getSessionName: () => "Desk",

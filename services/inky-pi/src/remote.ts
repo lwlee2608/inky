@@ -6,7 +6,7 @@ import { approved, type profile } from "./profile.ts";
 
 export type Controller = {
   grant: Grant; seen: Set<string>; timer: NodeJS.Timeout; receipt?: Receipt;
-  pending?: { id: string; action: Command["action"]; reader: Reader; run: string; issued: number; challenge?: string; timer: NodeJS.Timeout };
+  pending?: { id: string; action: Command["action"]; questionnaire?: string; reader: Reader; run: string; issued: number; challenge?: string; timer: NodeJS.Timeout };
 };
 export type Share = { id: string; name: string; busy: boolean; conversation?: Conversation;
   run?: string; active?: boolean; control?: Controller; send?: (frame: object) => void };
@@ -25,6 +25,10 @@ function active(share: Share | undefined, reader: Reader) {
   const control = share?.control;
   const grant = control?.grant;
   if (grant && grant.invitation === reader.invitation && grant.phone === reader.phone && grant.until > Date.now()) return control;
+}
+
+function waitingFor(share: Share, questionnaire?: string) {
+  return share.busy && share.conversation?.waiting && !!questionnaire && share.conversation.questionnaire?.id === questionnaire;
 }
 
 export function cancelPending(share: Share) {
@@ -125,8 +129,8 @@ export function remote(origin: string, account: string, device: Device, nonce: s
     const { pending, grant, seen } = control;
     if (request.confirm) {
       if (!pending || pending.reader !== reader || request.confirm !== pending.challenge || pending.id !== request.id ||
-          pending.run !== share.run || share.conversation?.waiting ||
-          (pending.action && pending.action !== "prompt" && (!share.busy || !share.active)) ||
+          pending.run !== share.run || (pending.action === "answer" ? !waitingFor(share, pending.questionnaire) :
+            share.conversation?.waiting || (pending.action && pending.action !== "prompt" && (!share.busy || !share.active))) ||
           Date.now() < pending.issued || Date.now() - pending.issued >= commandLifetime) throw new Error();
       pending.challenge = undefined;
       share.send?.({ confirmed: pending.id, grant: grant.id });
@@ -136,13 +140,16 @@ export function remote(origin: string, account: string, device: Device, nonce: s
     if (!uuid(prompt.id) || seen.has(prompt.id) || seen.size >= 4096 || pending) throw new Error();
     seen.add(prompt.id);
     const running = prompt.action === "steer" || prompt.action === "stop";
-    if (!validCommand(prompt, share.id, share.run, grant) || (running ? !share.active || !share.busy : share.busy) || share.conversation?.waiting) {
-      control.receipt = { id: prompt.id, ...(running && { action: prompt.action }), status: "rejected" };
+    const questionnaire = prompt.action === "answer" ? prompt.questionnaire : undefined;
+    const ready = prompt.action === "answer" ? waitingFor(share, questionnaire) :
+      !share.conversation?.waiting && (running ? share.active && share.busy : !share.busy);
+    if (!validCommand(prompt, share.id, share.run, grant) || !ready) {
+      control.receipt = { id: prompt.id, ...(running || prompt.action === "answer" ? { action: prompt.action } : {}), status: "rejected" };
     } else {
       const timeout = prompt.action === "steer" ? prompt.issued + commandLifetime - Date.now() + 1000 : 11000;
       const timer = setTimeout(() => { cancelPending(share); publish(); }, timeout);
       control.receipt = undefined;
-      control.pending = { id: prompt.id, action: prompt.action, reader, timer, run: prompt.run, issued: prompt.issued };
+      control.pending = { id: prompt.id, action: prompt.action, questionnaire, reader, timer, run: prompt.run, issued: prompt.issued };
       share.send?.({ prompt });
     }
     publish();

@@ -3,7 +3,7 @@ import { copyFileSync, mkdirSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
-export function terminal(origin, name = "first", profile = name) {
+export function terminal(origin, name = "first", profile = name, askUser = false) {
   const root = process.env.INKY_TEST_HOME;
   if (!root) throw new Error("Start the fixture with make test-scan");
   const home = resolve(root, profile);
@@ -14,7 +14,8 @@ export function terminal(origin, name = "first", profile = name) {
   });
   const start = () => tmux("new-session", "-s", name, "-e", `HOME=${home}`, "-d", "-x", "120", "-y", "50", resolve("../inky-pi/node_modules/.bin/pi"),
     "--offline", "--no-approve", "--no-session", "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-themes",
-    "--no-context-files", "--no-builtin-tools", "-e", resolve("../inky-pi/test/extension.ts"), "--model", "offline/fixture");
+    "--no-context-files", "--no-builtin-tools", "-e", resolve("../inky-pi/test/extension.ts"),
+    ...(askUser ? ["-e", resolve("../inky-pi/node_modules/pi-extensions/packages/ask-user/src/index.ts")] : []), "--model", "offline/fixture");
   start();
   const send = (...keys) => tmux("send-keys", "-t", name, ...keys);
   async function wait(pattern) {

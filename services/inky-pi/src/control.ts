@@ -1,5 +1,6 @@
 /// <reference lib="es2024.promise" />
 import { randomUUID } from "node:crypto";
+import type { questions } from "./questions.ts";
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 export const commandLifetime = 25000;
@@ -7,13 +8,16 @@ export const controlLifetime = 12 * 60 * 60 * 1000;
 export type Phone = { phone: string; invitation: string };
 export type Grant = Phone & { id: string; until: number };
 export type Command = { id: string; share: string; grant: string; run: string; issued: number } &
-  ({ action?: "prompt" | "steer"; text: string } | { action: "stop"; text?: never });
-export type Receipt = { id: string; action?: Command["action"]; status: "started" | "steered" | "stopped" | "rejected" | "uncertain" };
+  ({ action?: "prompt" | "steer"; text: string } | { action: "stop"; text?: never } |
+    { action: "answer"; questionnaire: string; response: unknown; text?: never });
+export type Receipt = { id: string; action?: Command["action"]; questionnaire?: string; status: "answered" | "started" | "steered" | "stopped" | "rejected" | "uncertain" };
 export const uuid = (s: unknown): s is string => typeof s === "string" && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(s);
 export function validCommand(p: Command, share: string, run: string, grant: Grant) {
   const now = Date.now();
   if (!uuid(p.id) || p.share !== share || p.grant !== grant.id || p.run !== run || !(now < grant.until) ||
       !Number.isSafeInteger(p.issued) || p.issued > now || now - p.issued >= commandLifetime) return false;
+  if (p.action === "answer") return p.text === undefined && uuid(p.questionnaire) && !!p.response &&
+    typeof p.response === "object" && Buffer.byteLength(JSON.stringify(p.response)) <= 1000;
   if (p.action === "stop") return p.text === undefined;
   return (p.action === undefined || p.action === "prompt" || p.action === "steer") &&
     typeof p.text === "string" && !!p.text.trim() && !/[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(p.text) &&
@@ -32,7 +36,7 @@ const cancelled = "[Remote prompt cancelled]";
 
 // Adapted from Pi Remote: start with an opaque ticket. Release the phone
 // text once, after live confirmation at message_end.
-export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
+export function control(pi: ExtensionAPI, send: (frame: object) => boolean, ask?: () => ReturnType<typeof questions> | undefined) {
   let share: string | undefined, grant: Grant | undefined;
   let run = randomUUID();
   let waiting = false, compacting = false;
@@ -58,7 +62,11 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
   }
   function valid(request: Command, ctx: ExtensionContext) {
     if (request.action === "stop" && deskInput) return false;
-    return !input?.competing && !!share && !!grant && validCommand(request, share, run, grant) && safe(ctx);
+    if (input?.competing || !share || !grant || !validCommand(request, share, run, grant)) return false;
+    // Answer the waiting tool in place. Never submit editor or queued text.
+    if (request.action === "answer") return waiting && !compacting && !!signal && !signal.aborted &&
+      signal === ctx.signal && !ctx.isIdle() && ask?.()?.view?.id === request.questionnaire;
+    return safe(ctx);
   }
   function active(ctx: ExtensionContext) {
     return !!signal && !signal.aborted && signal === ctx.signal && !ctx.isIdle() && !cycle?.startup && !compacting && !waiting;
@@ -137,13 +145,21 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
   }
   async function execute(prompt: Command, ctx: ExtensionCommandContext, deskReady: () => Promise<boolean>) {
     const running = prompt.action === "steer" || prompt.action === "stop";
-    if (input || !(running ? active(ctx) : available(ctx)) || !valid(prompt, ctx) || seen.has(prompt.id) || seen.size >= 4096) {
+    if (input || (prompt.action !== "answer" && !(running ? active(ctx) : available(ctx))) ||
+        !valid(prompt, ctx) || seen.has(prompt.id) || seen.size >= 4096) {
       send({ receipt: { id: prompt.id, status: "rejected" }, grant: prompt.grant });
       return;
     }
     seen.add(prompt.id);
     const deadline = prompt.action === "steer" ? prompt.issued + commandLifetime : Date.now() + 10000;
     input = { command: prompt, deadline, timer: setTimeout(() => finish("rejected"), deadline - Date.now()).unref() };
+    if (prompt.action === "answer") {
+      const request = input;
+      const ok = await confirm(request, signal);
+      if (input !== request) return;
+      const accepted = ok && Date.now() < deadline && valid(prompt, ctx) && ask?.()?.respond(prompt.questionnaire, prompt.response);
+      return finish(accepted ? "answered" : "rejected");
+    }
     if (prompt.action === "steer") return steer(input, prompt.text);
     if (prompt.action === "stop") return stop(input, ctx);
     const source: Submission = { ticket: randomUUID(), phase: "sent" };
@@ -243,7 +259,7 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
     const ticket = source?.ticket ?? message.details;
     const owner = ctx.signal;
     const request = source && startup(source, ctx, message.details === ticket && message.content === "[Remote prompt]");
-    if (request && owner && source && request.command.action !== "stop") {
+    if (request && owner && source && request.command.text !== undefined) {
       // Reconfirm on the original phone connection after Pi's async startup.
       const ok = await confirm(request, owner);
       if (startup(source, ctx, ok)) {
@@ -292,7 +308,10 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
   });
   pi.on("session_tree", reset);
   pi.on("ui_prompt_start", () => { waiting = true; finish("rejected"); });
-  pi.on("ui_prompt_end", () => { waiting = false; });
+  pi.on("ui_prompt_end", () => {
+    waiting = false;
+    if (input?.command.action === "answer") finish("rejected");
+  });
   pi.on("session_before_compact", () => { compacting = true; finish("rejected"); });
   pi.on("session_compact", () => { compacting = false; });
   pi.on("session_compact_failed", () => { compacting = false; });

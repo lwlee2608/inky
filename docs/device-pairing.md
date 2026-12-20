@@ -1,6 +1,7 @@
 # Pair a phone with Pi locally
 
 Inky shows whether Pi is running on a paired computer. **Online** does not mean anyone can see or control a terminal.
+After pairing, [share and control a terminal](overview.md#link-once-then-share-a-terminal) with `/inky share`.
 [Pi Remote](https://github.com/lwlee2608/pi-extensions/tree/main/packages/remote) is a separate tool for sharing live
 sessions. Inky does not start it, use its credentials or import its links.
 

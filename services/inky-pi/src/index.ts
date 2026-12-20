@@ -4,9 +4,10 @@ import { createConnection } from "node:net";
 import { fileURLToPath } from "node:url";
 import { local, messages } from "./local.ts";
 import { conversation } from "./conversation.ts";
+import { questions } from "./questions.ts";
 import { control, controlLifetime, type Grant, type Phone, type Command } from "./control.ts";
 import { VERSION, type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
-import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { matchesKey, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import QRCode from "qrcode";
 
 // Two modules per cell, with a four-module white border even on a dark terminal.
@@ -106,18 +107,31 @@ export function registerInky(pi: ExtensionAPI, helper: URL, connect = attach) {
   let cancel: (() => void) | undefined;
   let session: ReturnType<typeof attach> | undefined;
   let shared: { id: string; ctx: ExtensionCommandContext; timer: NodeJS.Timeout; flush?: NodeJS.Timeout; busy?: boolean; active?: boolean; run?: string; leaf?: string | null;
-    approval?: Grant; expires?: NodeJS.Timeout } | undefined;
+    approval?: Grant; expires?: NodeJS.Timeout; unwatch?: () => void; ask: ReturnType<typeof questions> } | undefined;
   let phones: Phone[] = [];
   let epoch = 0;
-  const prompts = control(pi, frame => session?.send(frame) ?? false);
+  const prompts = control(pi, frame => session?.send(frame) ?? false, () => shared?.ask);
   function approve(approval?: Grant) {
     if (!shared) return;
     clearTimeout(shared.expires);
     shared.approval = approval;
     prompts.bind(shared.id, approval);
-    if (approval) shared.expires = setTimeout(() => approve(), approval.until - Date.now()).unref();
+    shared.unwatch?.();
+    shared.unwatch = undefined;
+    if (approval) {
+      shared.expires = setTimeout(() => approve(), approval.until - Date.now()).unref();
+      // Ask User owns the editor. Withdraw without replacing or answering it.
+      shared.unwatch = shared.ctx.ui.onTerminalInput(key => {
+        if (shared?.approval === approval && matchesKey(key, "f6")) {
+          epoch++;
+          approve();
+          return { consume: true };
+        }
+      });
+    }
     const label = approval ? `Phone ${approval.phone.slice(2, 10)} until ${new Date(approval.until).toLocaleString()}` : "Read-only";
-    shared.ctx.ui.setWidget("inky", [`● Shared with linked phones · ${label} · #${shared.id.slice(0, 8)}`, "/inky share to change access · /inky unshare to stop"]);
+    shared.ctx.ui.setWidget("inky", [`● Shared with linked phones · ${label} · #${shared.id.slice(0, 8)}`,
+      `${approval ? "F6 withdraw control · " : ""}/inky share to change access · /inky unshare to stop`]);
     update(false, true);
   }
   function receive(frame: Record<string, unknown>) {
@@ -133,14 +147,17 @@ export function registerInky(pi: ExtensionAPI, helper: URL, connect = attach) {
     if (frame.cancel || frame.confirmed) prompts.reply(frame.cancel ?? frame.confirmed, frame.grant, !frame.cancel && !!session?.ready);
   }
   // One pending flush per terminal. No history reads, IPC or token queue on Pi's streaming path.
-  const snapshot = conversation(pi, () => {
+  function changed() {
     if (!shared || shared.flush) return;
     shared.flush = setTimeout(update, 200).unref();
-  });
+  }
+  const snapshot = conversation(pi, changed);
   function end(lost = false) {
     epoch++;
     if (!shared) return;
     const { ctx, timer, flush, expires } = shared;
+    shared.unwatch?.();
+    shared.ask.dispose();
     shared = undefined;
     prompts.bind();
     clearTimeout(expires);
@@ -166,7 +183,7 @@ export function registerInky(pi: ExtensionAPI, helper: URL, connect = attach) {
       shared.run = prompts.run;
       shared.leaf = leaf;
       const name = (pi.getSessionName() || "Untitled").slice(0, 128);
-      if (!session?.send({ id, name, busy, conversation: snapshot(ctx), ...(approval && { run: prompts.run, active }),
+      if (!session?.send({ id, name, busy, conversation: snapshot(ctx, shared.ask.view), ...(approval && { run: prompts.run, active }),
         ...(change && { approval: approval ?? null }) })) end(true);
     } catch {
       session?.send({ unshare: true });
@@ -224,7 +241,7 @@ export function registerInky(pi: ExtensionAPI, helper: URL, connect = attach) {
           return ctx.ui.notify("Link changed. Retry /inky share.", "warning");
         }
         // Manual compaction and branch summaries can change isIdle without agent events.
-        shared ??= { id: randomUUID(), ctx, timer: setInterval(() => update(true), 500).unref() };
+        shared ??= { id: randomUUID(), ctx, ask: questions(pi, changed), timer: setInterval(() => update(true), 500).unref() };
         approve(phone && { ...phone, id: randomUUID(), until: Date.now() + controlLifetime });
         return;
       }

@@ -24,7 +24,7 @@ help:
 	@echo "  test        Run unit tests"
 	@echo "  test-browser  Run local sign-in and console checks with Chrome and installed web dependencies"
 	@echo "  test-scan   Run local pairing checks with tmux, Chrome and installed Pi and web dependencies"
-	@echo "  test-remote Run local sharing checks (optional CASE=list, CASE=chat, CASE=prompt or CASE=run)"
+	@echo "  test-remote Run local sharing checks (CASE=list, chat, prompt, run, questions or demo)"
 	@echo "  generate    Regenerate sqlc code from SQL queries"
 	@echo "  docker      Build Docker image tagged with version and latest"
 
@@ -44,7 +44,7 @@ test-browser:
 test-scan:
 	$(GO) test -tags browser -run '^TestScanBrowser$$' -count=1 -timeout 130s -v ./internal/api/http
 test-remote:
-	$(GO) test -tags browser -run '^TestRemoteBrowser$$' -count=1 -timeout 175s -v ./internal/api/http
+	$(GO) test -tags browser -run '^TestRemoteBrowser$$' -count=1 -timeout 245s -v ./internal/api/http
 generate:
 	sqlc generate
 docker:

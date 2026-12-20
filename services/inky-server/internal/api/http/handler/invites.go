@@ -25,6 +25,13 @@ type invitation struct {
 	reply    chan proof
 }
 
+// Monotonic time may pause during sleep. UTC strips Go's monotonic reading;
+// keep the context deadline as a separate bound if the wall clock moves back.
+func (inv *invitation) remaining(now time.Time) time.Duration {
+	deadline, _ := inv.ctx.Deadline()
+	return min(inv.expires.UTC().Sub(now), time.Until(deadline))
+}
+
 type proof struct {
 	Enc string `json:"enc"`
 	CT  string `json:"ct"`
@@ -140,10 +147,13 @@ func (s *Invites) Phone(c *gin.Context) {
 	}
 	defer inv.cancel()
 	valid := func() bool {
-		return inv.ctx.Err() == nil && s.now().Before(inv.expires) && s.Auth.View(browser, key, user.GithubID) == claim.View
+		return inv.ctx.Err() == nil && s.Auth.View(browser, key, user.GithubID) == claim.View && inv.remaining(s.now()) > 0
 	}
-	remaining := inv.expires.Sub(s.now()).Milliseconds()
-	if !valid() || wsjson.Write(start, conn, gin.H{"computer": inv.public, "remainingMs": remaining}) != nil {
+	if !valid() {
+		return
+	}
+	remaining := inv.remaining(s.now()).Milliseconds()
+	if remaining <= 0 || wsjson.Write(start, conn, gin.H{"computer": inv.public, "remainingMs": remaining}) != nil {
 		return
 	}
 	// Cancel a pending phone read as soon as the QR disappears in Pi.

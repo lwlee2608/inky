@@ -15,13 +15,18 @@ export function compare(qr: string, session: Session, signal: AbortSignal, show:
   const { account, username, view } = session;
   const psk = { id: text.encode(id), key: decode(secret.replaceAll("-", "+").replaceAll("_", "/")) };
   const started = performance.now();
+  const wallStart = Date.now();
+  let lifetime = 10000;
+  const remaining = () => lifetime - Math.max(performance.now() - started, Date.now() - wallStart);
   const socket = new WebSocket("/api/v1/pair/phone");
   let ended = false;
-  let timer = setTimeout(end, 10000);
+  let timer = setTimeout(end, lifetime);
+  const wakeCheck = setInterval(() => { if (remaining() <= 0) end(); }, 500);
   function end() {
     if (ended) return;
     ended = true;
     clearTimeout(timer);
+    clearInterval(wakeCheck);
     if (!signal.aborted) show();
     socket.close();
   }
@@ -34,10 +39,11 @@ export function compare(qr: string, session: Session, signal: AbortSignal, show:
       if (ended) return;
       const { computer, remainingMs } = JSON.parse(event.data);
       // Charge the whole round trip against the server's remaining lifetime.
-      const deadline = started + remainingMs;
-      if (!Number.isInteger(remainingMs) || remainingMs > 120000 || deadline <= performance.now()) return end();
+      if (!Number.isInteger(remainingMs) || remainingMs > 120000 || remaining() <= 0) return end();
+      lifetime = remainingMs;
+      if (remaining() <= 0) return end();
       clearTimeout(timer);
-      timer = setTimeout(end, deadline - performance.now());
+      timer = setTimeout(end, remaining());
       const raw = decode(computer);
       if (raw.length !== 65 || raw[0] !== 4 || encode(raw.buffer) !== computer) throw new Error();
       const peer = await suite.kem.deserializePublicKey(raw);
@@ -47,7 +53,7 @@ export function compare(qr: string, session: Session, signal: AbortSignal, show:
         "inky/scan/1", location.origin, id, account, username, computer, phone, from,
       ]));
       const proof = await suite.seal({ senderKey: keys, recipientPublicKey: peer, psk, info: info("phone") }, new Uint8Array());
-      if (ended || performance.now() >= deadline) return end();
+      if (ended || remaining() <= 0) return end();
       const enc = encode(proof.enc);
       socket.onmessage = async response => {
         socket.onmessage = null;
@@ -58,7 +64,7 @@ export function compare(qr: string, session: Session, signal: AbortSignal, show:
           });
           await context.open(decode(reply.ct));
           const digits = new DataView(await context.export(text.encode("compare"), 4)).getUint32(0) % 100000000;
-          if (ended || performance.now() >= deadline) return end();
+          if (ended || remaining() <= 0) return end();
           if (!signal.aborted && socket.readyState === WebSocket.OPEN) {
             show({ computer: computer.slice(2, 10), phone: phone.slice(2, 10), digits: String(digits).padStart(8, "0") });
           }

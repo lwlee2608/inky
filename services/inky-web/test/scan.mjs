@@ -154,6 +154,19 @@ try {
   console.log("Late comparison expired locally with a stalled socket");
   await camera(await pi.invite());
   await page.getByText(/^\d{8}$/).waitFor();
+  // Simulate suspend: the wall clock advances, but browser timers do not.
+  await page.evaluate(() => {
+    const now = Date.now;
+    Date.now = () => now() + 120000;
+    window.restoreClock = () => { Date.now = now; };
+  });
+  await failed.waitFor({ timeout: 3000 });
+  await page.evaluate(() => window.restoreClock());
+  await pi.wait(/Scan ended/);
+  await pi.cancel();
+  console.log("Phone discarded the comparison on wake");
+  await camera(await pi.invite());
+  await page.getByText(/^\d{8}$/).waitFor();
   await page.getByRole("button", { name: "Cancel" }).click();
   await pi.wait(/Scan ended/);
   await pi.cancel();

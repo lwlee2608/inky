@@ -36,6 +36,7 @@ test("compaction and branch summaries update shared status without agent events"
   let compacting = true, summarizing = false, samples = 0;
   const ctx = {
     mode: "tui", ui: { setWidget() {}, notify() {} },
+    sessionManager: { getLeafId: () => null, getLeafEntry: () => undefined },
     isIdle() { samples++; return !compacting && !summarizing; },
   };
   // Share mid-compaction. Neither operation below emits an agent event.
@@ -56,7 +57,8 @@ test("compaction and branch summaries update shared status without agent events"
   const { id } = frames[0];
   assert.match(id, /^[0-9a-f]{8}-/);
   assert.deepEqual(frames, [
-    ...[true, false, true, false].map(busy => ({ id, name: "Desk", busy })),
+    ...[true, false, true, false].map(busy => ({ id, name: "Desk", busy,
+      conversation: { messages: [], tools: [], waiting: false, truncated: false } })),
     { unshare: true },
   ]);
   for (const end of [lost, hooks.session_shutdown]) {
@@ -67,6 +69,38 @@ test("compaction and branch summaries update shared status without agent events"
     t.mock.timers.tick(1000);
     assert.equal(samples, count);
   }
+});
+
+test("streaming hooks never read history or queue helper writes and unshare cancels the flush", async t => {
+  process.env = { INKY_ORIGIN: origin };
+  const hooks = {}, frames = [];
+  let command, reads = 0;
+  registerInky({
+    on(event, handler) { hooks[event] = handler; },
+    registerCommand(_, options) { command = options.handler; },
+    getSessionName: () => "Desk",
+  }, import.meta.url, origin => ({ origin, ready: true, send: frame => frames.push(frame) }));
+  hooks.session_start();
+  const ctx = {
+    mode: "tui", ui: { setWidget() {} }, isIdle: () => false,
+    sessionManager: { getLeafId: () => null, getLeafEntry() { reads++; } },
+  };
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  await command("share", ctx);
+  const delta = text => hooks.message_update({ message: { role: "assistant", content: [{ type: "text", text }] },
+    assistantMessageEvent: { type: "text_delta" } });
+  for (let i = 0; i < 1000; i++) delta(String(i));
+  assert.equal(reads, 1);
+  assert.equal(frames.length, 1);
+  t.mock.timers.tick(250);
+  assert.equal(reads, 2);
+  assert.equal(frames.length, 2);
+  assert.deepEqual(frames[1].conversation.messages, [{ role: "assistant", text: "999" }]);
+  delta("cancelled");
+  await command("unshare", ctx);
+  t.mock.timers.tick(1000);
+  assert.equal(reads, 2);
+  assert.deepEqual(frames.slice(2), [{ unshare: true }]);
 });
 
 test("only pass CA settings and helper configuration to Node", () => {

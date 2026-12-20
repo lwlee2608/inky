@@ -1,22 +1,75 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
+import { createAssistantMessageEventStream, type AssistantMessage, type ToolCall } from "@earendil-works/pi-ai";
+import { setTimeout as sleep } from "node:timers/promises";
+import { Type } from "typebox";
 import { registerInky } from "../src/index.ts";
 
 export default function fixture(pi: ExtensionAPI) {
+  pi.registerCommand("fixture-branch", {
+    description: "Return to the first reply",
+    async handler(_, ctx) {
+      const root = ctx.sessionManager.getBranch().find(e => e.type === "message" && e.message.role === "assistant");
+      await ctx.navigateTree(root!.id, { summarize: false });
+      ctx.ui.notify("Fixture branch ready");
+    },
+  });
+  pi.registerTool({
+    name: "local_check", label: "Local check", description: "Wait at the desk", parameters: Type.Object({ data: Type.String() }),
+    async execute(_id, _args, signal, _update, ctx) {
+      await ctx.ui.input("Private desk question", undefined, { signal });
+      return { content: [{ type: "text", text: "Private tool output" }], details: undefined };
+    },
+  });
   pi.registerProvider("offline", {
     api: "offline", apiKey: "test-only",
     models: [{ id: "fixture", name: "Offline", baseUrl: "https://invalid.invalid", reasoning: false, input: ["text"],
       contextWindow: 128000, maxTokens: 1024, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }],
-    streamSimple(model) {
+    streamSimple(model, context, options) {
       const stream = createAssistantMessageEventStream();
-      setTimeout(() => {
-        stream.push({ type: "done", reason: "stop", message: {
-          role: "assistant", content: [{ type: "text", text: "Done" }], api: model.api, provider: model.provider, model: model.id,
-          timestamp: Date.now(), stopReason: "stop", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
-            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
-        } });
+      const message: AssistantMessage = {
+        role: "assistant", content: [], api: model.api, provider: model.provider, model: model.id,
+        timestamp: Date.now(), stopReason: "pending", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+      };
+      queueMicrotask(async () => {
+        const last = context.messages.at(-1);
+        const prompt = last?.role === "user" ? JSON.stringify(last.content) : "";
+        const check = prompt.includes("Check Alpha");
+        const reply = check ? ["First fragment", " and second fragment"] : last?.role === "toolResult" ? ["Alpha complete"]
+          : prompt.includes("Long history") ? ["a".repeat(12000) + "History ends"] : ["Done"];
+        stream.push({ type: "start", partial: message });
+        const thinking = { type: "thinking" as const, thinking: "Private thinking" };
+        message.content.push(thinking);
+        stream.push({ type: "thinking_start", contentIndex: 0, partial: message });
+        stream.push({ type: "thinking_end", contentIndex: 0, content: thinking.thinking, partial: message });
+        const text = { type: "text" as const, text: "" };
+        message.content.push(text);
+        stream.push({ type: "text_start", contentIndex: 1, partial: message });
+        for (const delta of reply) {
+          if (text.text || prompt.includes("Desk activity")) {
+            try { await sleep(check ? 4000 : 2000, undefined, { signal: options?.signal }); }
+            catch {
+              message.stopReason = "aborted";
+              message.errorMessage = "Operation aborted";
+              stream.push({ type: "error", reason: "aborted", error: message });
+              stream.end();
+              return;
+            }
+          }
+          text.text += delta;
+          stream.push({ type: "text_delta", contentIndex: 1, delta, partial: message });
+        }
+        stream.push({ type: "text_end", contentIndex: 1, content: text.text, partial: message });
+        if (check) {
+          const toolCall: ToolCall = { type: "toolCall", id: "check", name: "local_check", arguments: { data: "Private arguments" } };
+          message.content.push(toolCall);
+          stream.push({ type: "toolcall_start", contentIndex: 2, partial: message });
+          stream.push({ type: "toolcall_end", contentIndex: 2, toolCall, partial: message });
+        }
+        message.stopReason = check ? "toolUse" : "stop";
+        stream.push({ type: "done", reason: message.stopReason, message });
         stream.end();
-      }, 2000);
+      });
       return stream;
     },
   });

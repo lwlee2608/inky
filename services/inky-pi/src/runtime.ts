@@ -58,13 +58,14 @@ export function serve(open: OpenStore) {
         const current = shares.get(client);
         if (message.unshare) shares.delete(client);
         else {
-          const { id, name, busy } = message;
+          const { id, name, busy, conversation } = message;
           if (typeof name !== "string" || name.length > 128 || typeof busy !== "boolean" ||
               typeof id !== "string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(id)) return client.destroy();
           // The displayed prefix must identify one live share on this computer.
           if (current && current.id !== id) return client.destroy();
           if (!current && (shares.size >= 16 || [...shares.values()].some(s => s.id.startsWith(id.slice(0, 8))))) return client.destroy();
-          shares.set(client, { id, name, busy });
+          if (conversation !== undefined && Buffer.byteLength(JSON.stringify(conversation)) > 12800) return client.destroy();
+          shares.set(client, { id, name, busy, conversation: conversation as Share["conversation"] });
         }
         online?.update();
         return;

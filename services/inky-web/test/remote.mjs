@@ -684,23 +684,30 @@ async function withQuestions(browser, name) {
   const phone = await login("after-rename");
   await pair(phone, desk, 1);
   await desk.type(`/name ${name}`);
-  await desk.type("/inky share");
-  const selector = await desk.wait(/Share recent chat/);
-  assert.match(selector, /live questions and previews with all linked phones/);
-  desk.send("Down", "Enter");
-  await desk.wait(/run commands and change files/);
-  desk.send("Enter");
-  await desk.wait(/F6 withdraw control/);
+  async function approve() {
+    await desk.type("/inky share");
+    const selector = await desk.wait(/Share recent chat/);
+    assert.match(selector, /live questions and previews with all linked phones/);
+    desk.send("Down", "Enter");
+    await desk.wait(/run commands and change files/);
+    desk.send("Enter");
+    await desk.wait(/F6 withdraw control/);
+  }
+  await approve();
   const button = text => phone.getByRole("button", { name: text });
   await button(new RegExp(`${name}.*Idle`)).click();
   await button("Send prompt").waitFor();
   const chat = phone.getByRole("region", { name: "Conversation" });
   const form = phone.getByRole("region", { name: "Ask User" });
-  return { desk, phone, button, chat, form, linked, login, pair };
+  return { desk, phone, button, chat, form, linked, login, pair, approve };
 }
 
 async function questions(browser) {
-  const { desk, phone, button, chat, form } = await withQuestions(browser, "Questions");
+  const { desk, phone, button, chat, form, approve } = await withQuestions(browser, "Questions");
+  const checkController = screen => {
+    assert.match(screen, /F6 withdraw control/);
+    assert.match(screen, /Phone \S{8} until .*\d.* · #[0-9a-f]{8}/);
+  };
   const submit = button("Submit answers");
   await desk.type("Ask batch");
   await desk.wait(/Which database/);
@@ -761,6 +768,7 @@ async function questions(browser) {
 
   await desk.type("Ask environment");
   await custom.fill("Withdraw this draft");
+  checkController(await desk.wait(/Which environment\?/));
   await phone.evaluate(() => {
     const send = WebSocket.prototype.send;
     let inputs = 0;
@@ -785,12 +793,17 @@ async function questions(browser) {
   desk.send("Escape");
   await form.waitFor({ state: "hidden" });
   await desk.wait(/Settled 2/);
+  await approve();
   await desk.type("Oversized form");
   await chat.getByText("Pi needs input at the desk.").waitFor();
   assert.equal(await form.count(), 0);
+  checkController(await desk.wait(/Tall question:/));
+  desk.send("F6");
+  assert.match(await desk.wait(/Shared with linked phones · Read-only/), /Tall question:/);
+  await phone.getByText("Shared terminals · Read-only").waitFor();
   desk.send("Escape");
   await desk.wait(/Settled 3/);
-  console.log("questions: F6 withdrew control without dismissing the desk form; oversized form stayed at the desk");
+  console.log("questions: F6 stayed visible and withdrew control on normal and tall forms; oversized form stayed at the desk");
 }
 
 async function demo(browser) {

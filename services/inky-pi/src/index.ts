@@ -130,8 +130,9 @@ export function registerInky(pi: ExtensionAPI, helper: URL, connect = attach) {
       });
     }
     const label = approval ? `Phone ${approval.phone.slice(2, 10)} until ${new Date(approval.until).toLocaleString()}` : "Read-only";
-    shared.ctx.ui.setWidget("inky", [`● Shared with linked phones · ${label} · #${shared.id.slice(0, 8)}`,
-      `${approval ? "F6 withdraw control · " : ""}/inky share to change access · /inky unshare to stop`]);
+    const hint = approval ? "F6 withdraw control · " : "";
+    shared.ctx.ui.setWidget("inky", [`● ${hint}Shared with linked phones · ${label} · #${shared.id.slice(0, 8)}`,
+      "/inky share to change access · /inky unshare to stop"]);
     update(false, true);
   }
   function receive(frame: Record<string, unknown>) {

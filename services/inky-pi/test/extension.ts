@@ -101,7 +101,7 @@ export default function fixture(pi: ExtensionAPI) {
         const match = answered && last.content[0].type === "text" && isDeepStrictEqual(JSON.parse(last.content[0].text),
           demo ? expected[1] : expected[results.length - 1]);
         const questions = prompt.includes("Ask batch") ? batch : prompt.includes("Oversized form") ?
-          [{ ...single, header: "x".repeat(11000) }] : prompt.includes("Ask environment") ||
+          [{ ...single, question: "Tall question: " + "x".repeat(11000) }] : prompt.includes("Ask environment") ||
           (!demo && match && results.length < 3) ? [single] : undefined;
         const hold = prompt.includes("Hold run") || (demo && match);
         const reply = answered ? !match ? ["Unexpected result"] : demo ? ["Sandbox selected", ", continuing"] : [`Result ${results.length} verified`]

@@ -106,7 +106,10 @@ try {
   assert(screen.includes(`Code: ${code}`));
   assert(screen.includes("@before-rename (#42)"));
   await page.getByText("@before-rename (#42)").waitFor();
-  assert(screen.includes(await page.getByText(/^Computer .* • Phone /).innerText()));
+  const comparison = page.getByRole("region", { name: "Scan a computer" }).locator("dl");
+  const computerID = await comparison.getByText("Computer", { exact: true }).locator("+ dd").innerText();
+  const phoneID = await comparison.getByText("Phone", { exact: true }).locator("+ dd").innerText();
+  assert(screen.includes(`Computer ${computerID} • Phone ${phoneID}`));
   console.log("Real Pi and Chrome matched account #42, device names and eight digits after camera recovery");
   const switched = await login("before-rename");
   await fixture("admin");
@@ -116,7 +119,7 @@ try {
   await switched.getByText("@operator", { exact: true }).waitFor();
   await camera(first, other);
   await other.getByText(/Scan ended or could not be verified/).waitFor();
-  assert.equal(await other.getByText(/before-rename|^Computer /).count(), 0);
+  assert.equal(await other.getByText(/before-rename|^Computer\b/).count(), 0);
   assert((await pi.wait(/Code: \d{8}/)).includes(`Code: ${code}`));
   await pi.cancel();
   await failed.waitFor();

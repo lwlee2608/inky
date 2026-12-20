@@ -120,25 +120,39 @@ export default function Scanner({ session }: { session?: Session }) {
   return (
     <section className="space-y-3" aria-label="Scan a computer">
       {status === "ready" && <>
-        <p>Only scan a QR code from your own Pi. Run <code>/inky</code> on your computer.</p>
-        <p className="text-sm text-muted-foreground">On iPhone, Safari and the home-screen app need separate pairings.</p>
+        <div className="space-y-1 text-left">
+          <h2 className="text-xl">Pair a computer</h2>
+          <p>Run <code className="text-primary">/inky</code> in Pi on your computer to show the QR code.</p>
+          <p className="text-sm text-muted-foreground">Only scan a QR code from your own Pi.</p>
+        </div>
         {error && <ErrorAlert message={error} />}
         <Button size="lg" className="w-full" onClick={start}><ScanLine aria-hidden /> Scan QR code</Button>
+        <p className="text-left text-sm text-muted-foreground">On iPhone, Safari and the home-screen app need separate pairings.</p>
         <Devices key={session.view} session={session} />
       </>}
-      <video muted playsInline ref={video} hidden={status !== "camera"} className="w-full rounded-md" />
+      {status === "camera" && <p role="status" className="text-sm">
+        {attempt?.stream ? "Fit the QR code inside the square." : "Waiting for camera access…"}
+      </p>}
+      <video muted playsInline ref={video} hidden={status !== "camera"} className="mx-auto aspect-square w-full max-w-[40svh] rounded-md bg-background object-cover" />
       {status === "checking" && <p role="status">Checking the computer…</p>}
       {typeof status === "object" && <div role="status" className="space-y-2">
         <h2 className="text-2xl">Compare with Pi</h2>
-        <p>@{session.username} (#{session.account})</p>
-        <p>Computer {status.computer} • Phone {status.phone}</p>
-        <p className="font-mono text-3xl tracking-widest text-primary">{status.digits}</p>
+        <dl className="grid grid-cols-[auto_1fr] items-baseline gap-x-3 gap-y-1 border-y py-3 text-left text-sm">
+          <dt className="text-muted-foreground">Account</dt>
+          <dd className="text-right">@{session.username} (#{session.account})</dd>
+          <dt className="text-muted-foreground">Computer</dt>
+          <dd className="text-right font-mono text-base">{status.computer}</dd>
+          <dt className="text-muted-foreground">Phone</dt>
+          <dd className="text-right font-mono text-base">{status.phone}</dd>
+          <dt className="text-muted-foreground">Code</dt>
+          <dd className="text-right font-mono text-2xl tracking-widest text-primary">{status.digits}</dd>
+        </dl>
         {status.approve ? <>
           <p>Link only if the account, devices and digits match.</p>
           <Button size="lg" className="w-full" onClick={status.approve}>Link this computer</Button>
         </> : <p>Confirm in Pi to finish linking.</p>}
       </div>}
-      {status !== "ready" && <Button size="lg" className="w-full" onClick={() => cancel()}>Cancel</Button>}
+      {status !== "ready" && <Button variant="outline" size="lg" className="w-full" onClick={() => cancel()}>Cancel</Button>}
     </section>
   );
 }

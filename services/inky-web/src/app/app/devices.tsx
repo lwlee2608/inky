@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Monitor, Smartphone } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ErrorAlert } from "@/components/error-alert";
 import { inventory, resetIdentity } from "@/lib/devices";
@@ -90,17 +91,20 @@ export default function Devices({ session }: { session: Session }) {
     {list.devices.map(device => {
       const id = device.public;
       const name = `${device.kind === "computer" ? "Computer" : "Phone"} ${id.slice(2, 10)}`;
-      return <div key={id} className="space-y-2 border-t pt-2">
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <p>{name}</p>
-            {device.kind === "computer" && <p className="text-sm" role="status">
-              {!online ? "Status unavailable" : online.has(id) ? "Online" : "Offline"}
-            </p>}
+      const Icon = device.kind === "computer" ? Monitor : Smartphone;
+      return <div key={id} className="space-y-2 border-t pt-3">
+        <div className="flex items-start gap-2">
+          <Icon aria-hidden className="mt-1 size-4 shrink-0 text-muted-foreground" />
+          <div className="grow">
+            <p className="font-medium">{name}</p>
             {id === list.phone && <p className="text-sm text-primary">This browser</p>}
             {list.linked.has(id) && <p className="text-sm text-primary">Linked to this browser</p>}
+            {device.kind === "computer" && <p className="flex items-center gap-1.5 text-sm text-muted-foreground" role="status">
+              {online && <span aria-hidden className={online.has(id) ? "size-2 bg-primary" : "size-2 border border-muted-foreground"} />}
+              {!online ? "Status unavailable" : online.has(id) ? "Online" : "Offline"}
+            </p>}
           </div>
-          {remove !== id && <Button variant="outline" disabled={busy} aria-label={`Remove ${name}`} onClick={() => setRemove(id)}>Remove</Button>}
+          {remove !== id && <Button variant="ghost" className="h-11 px-2 text-muted-foreground" disabled={busy} aria-label={`Remove ${name}`} onClick={() => setRemove(id)}>Remove</Button>}
         </div>
         {remove === id && <>
           <p>Remove all links for this device? {device.kind === "phone" && "This signs it out of Inky."}</p>

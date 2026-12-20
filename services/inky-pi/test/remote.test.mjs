@@ -123,3 +123,86 @@ test("a fresh signed exchange and exact local approval protect a single ordered 
   await stream.receive({ id, exchange, signature: await mobile.sign(["inky/remote/phone", ...fresh]), ...choice });
   assert.deepEqual(frames, [{ id }]);
 });
+
+test("helper binds prompts and final checks to one reader, approval, share and idle run", async t => {
+  const root = mkdtempSync("/tmp/inky-input-");
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const origin = "https://inky.test", account = "42", nonce = "B".repeat(26), view = "D".repeat(26);
+  const device = () => profile(mkdtempSync(join(root, "device-")), origin, undefined, async () => null);
+  const desk = await device(), mobile = await device(), second = await device();
+  const phone = mobile.state.computer, invitation = "A".repeat(26);
+  const grant = { id: crypto.randomUUID(), until: Date.now() + 60000, phone, invitation };
+  const control = { grant, seen: new Set() };
+  const dispatched = [], frames = [];
+  const share = { id: crypto.randomUUID(), name: "Target", busy: false, run: crypto.randomUUID(), control, send: f => dispatched.push(f) };
+  t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+  const stream = remote(origin, account, desk, nonce, () => [share], f => frames.push(f));
+  t.after(stream.close);
+  const encode = raw => Buffer.from(raw).toString("base64");
+  async function connect(id, device = mobile, link = invitation) {
+    const phone = device.state.computer;
+    desk.state.pins.push({ account, invitation: link, phone });
+    await stream.receive({ phone, invitation: link, view, id });
+    const hello = frames.shift();
+    const keys = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"]);
+    const exchange = encode(await suite.kem.serializePublicKey(keys.publicKey));
+    const peer = await suite.kem.deserializePublicKey(decode(hello.exchange));
+    const fields = [origin, account, view, desk.state.computer, phone, link, nonce, id, hello.exchange, exchange];
+    const info = name => Buffer.from(JSON.stringify([`inky/remote/${name}`, ...fields]));
+    const writer = await suite.createSenderContext({ senderKey: keys, recipientPublicKey: peer, info: info("select") });
+    const signature = await device.sign(["inky/remote/phone", ...fields]);
+    await stream.receive({ id, exchange, signature, enc: encode(writer.enc), ct: encode(await writer.seal(Buffer.from(share.id))) });
+    const packet = frames.shift();
+    const reader = await suite.createRecipientContext({ recipientKey: keys, senderPublicKey: peer, enc: decode(packet.enc), info: info("list") });
+    const [row] = JSON.parse(Buffer.from(await reader.open(decode(packet.ct))).toString());
+    return { row, seal: async body => ({ id, ct: encode(await writer.seal(Buffer.from(JSON.stringify(body)))) }) };
+  }
+  const prompt = () => ({ id: crypto.randomUUID(), grant: grant.id, share: share.id, run: share.run, text: "message", issued: Date.now() });
+  const other = await connect("E".repeat(26), second, "F".repeat(26));
+  assert.equal(other.row.control, undefined);
+  await stream.receive(await other.seal(prompt())); // even with the exact grant and run
+  assert.deepEqual(frames.shift(), { id: "E".repeat(26) });
+  const first = await connect("C".repeat(26));
+  assert.equal(first.row.control.id, grant.id);
+  for (const change of [{ run: "old" }, { grant: "previous" }, { share: "other" }, { issued: Date.now() - 25000 }, { text: "\x1b" }]) {
+    const request = { ...prompt(), ...change };
+    await stream.receive(await first.seal(request));
+    assert.deepEqual(control.receipt, { id: request.id, status: "rejected" });
+  }
+  share.busy = true;
+  await stream.receive(await first.seal(prompt()));
+  assert.deepEqual(dispatched, []);
+  share.busy = false;
+  const command = prompt();
+  await stream.receive(await first.seal(command));
+  assert.deepEqual(dispatched.shift(), { prompt: command });
+  stream.check(share, command.id);
+  const confirm = { id: command.id, confirm: control.pending.challenge };
+  const another = await connect("G".repeat(26));
+  assert.equal(another.row.control.challenge, undefined);
+  assert.equal(another.row.control.pending, command.id);
+  assert.equal(another.row.control.receipt, undefined);
+  await stream.receive(await another.seal(confirm));
+  assert.deepEqual(frames.shift(), { id: "G".repeat(26) });
+  assert.deepEqual(dispatched, []);
+  const reply = await first.seal(confirm);
+  await stream.receive(reply);
+  assert.deepEqual(dispatched.shift(), { confirmed: command.id, grant: grant.id });
+  await stream.receive(reply);
+  assert.deepEqual(dispatched.shift(), { cancel: command.id, grant: grant.id });
+  assert.deepEqual(control.receipt, { id: command.id, status: "uncertain" });
+  assert.deepEqual(frames.shift(), { id: "C".repeat(26) });
+  const reconnected = await connect("H".repeat(26));
+  await stream.receive(await reconnected.seal(command));
+  assert.deepEqual(dispatched, []);
+  assert.deepEqual(frames.shift(), { id: "H".repeat(26) });
+  const final = await connect("I".repeat(26));
+  const delayed = prompt();
+  await stream.receive(await final.seal(delayed));
+  stream.check(share, delayed.id);
+  const pending = await final.seal({ id: delayed.id, confirm: control.pending.challenge });
+  const opening = stream.receive(pending);
+  stream.close();
+  await opening;
+  assert.deepEqual(dispatched, [{ prompt: delayed }, { cancel: delayed.id, grant: grant.id }]);
+});

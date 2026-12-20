@@ -46,6 +46,20 @@ func TestRemoteReaderLifetime(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer leave()
+			changes := s.WatchLinks(link.Computer, "connection")
+			checkLinks := func(want string) {
+				t.Helper()
+				select {
+				case <-changes:
+				default:
+					t.Fatal("helper not notified of committed links")
+				}
+				ids, err := s.Invitations(ctx, link.Computer)
+				if err != nil || want == "" && len(ids) != 0 || want != "" && (len(ids) != 1 || ids[0] != want) {
+					t.Fatal("unexpected committed links", ids, err)
+				}
+			}
+			checkLinks(link.Invitation)
 			for _, field := range []string{"origin", "account", "view", "phone", "invitation"} {
 				l, pair := login, link
 				switch field {
@@ -89,6 +103,18 @@ func TestRemoteReaderLifetime(t *testing.T) {
 			}
 			if err != nil || s.Live(r) {
 				t.Fatal("old stream survived", err)
+			}
+			switch event {
+			case "replace link":
+				checkLinks("second")
+			case "forget", "remove phone":
+				checkLinks("")
+			case "logout", "expiry":
+				select {
+				case <-changes:
+					t.Fatal("sign-out changed approval")
+				default:
+				}
 			}
 			if _, err = s.Follow(ctx, login, link); err == nil {
 				t.Fatal("reopened stale reader")

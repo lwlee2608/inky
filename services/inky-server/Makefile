@@ -24,7 +24,7 @@ help:
 	@echo "  test        Run unit tests"
 	@echo "  test-browser  Run local sign-in and console checks with Chrome and installed web dependencies"
 	@echo "  test-scan   Run local pairing checks with tmux, Chrome and installed Pi and web dependencies"
-	@echo "  test-remote Run local sharing checks (optional CASE=list or CASE=chat)"
+	@echo "  test-remote Run local sharing checks (optional CASE=list, CASE=chat or CASE=prompt)"
 	@echo "  generate    Regenerate sqlc code from SQL queries"
 	@echo "  docker      Build Docker image tagged with version and latest"
 

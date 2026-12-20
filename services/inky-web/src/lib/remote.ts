@@ -1,6 +1,7 @@
 import { Aes128Gcm, CipherSuite, DhkemP256HkdfSha256, HkdfSha256, type RecipientContext } from "@hpke/core";
 import { decode, encode, remoteProof, type Link } from "./devices";
 import type { Session } from "./scan";
+import { promptResult, type Outcome, type Receipt } from "./prompt-result";
 
 export type Conversation = {
   messages: { role: "user" | "assistant"; text: string }[];
@@ -8,7 +9,14 @@ export type Conversation = {
   waiting: boolean;
   truncated: boolean;
 };
-export type Share = { id: string; name: string; busy: boolean; conversation?: Conversation };
+export type Control = { id: string; until: number; run: string; issued: number; pending?: string; challenge?: string;
+  receipt?: Receipt };
+export type Share = { id: string; name: string; busy: boolean; conversation?: Conversation; control?: Control };
+export type Submit = (grant: Control, text: string) => Promise<string | undefined>;
+export function validText(value: string) {
+  // oxlint-disable-next-line no-control-regex -- never send terminal control characters
+  return !!value.trim() && !/[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(value) && new TextEncoder().encode(JSON.stringify(value)).length <= 1000;
+}
 
 function valid(chat: Conversation) {
   return typeof chat.waiting === "boolean" && typeof chat.truncated === "boolean" &&
@@ -32,15 +40,21 @@ async function handshake({ account, view }: Session, link: Link, data: string, s
   const senderPublicKey = await suite.kem.deserializePublicKey(decode(exchange));
   const text = new TextEncoder();
   const info = text.encode(JSON.stringify(["inky/remote/list", ...fields, ours]));
-  // Switch by opening a fresh read-only stream. Bind the choice to this exchange.
-  const choice = selected ? await suite.seal({ senderKey: recipientKey, recipientPublicKey: senderPublicKey,
-    info: text.encode(JSON.stringify(["inky/remote/select", ...fields, ours])) }, text.encode(selected)) : undefined;
+  // Selection is sequence zero on the phone → helper stream. Commands cannot
+  // move to another selection, sign-in or socket.
+  const input = selected ? await suite.createSenderContext({ senderKey: recipientKey, recipientPublicKey: senderPublicKey,
+    info: text.encode(JSON.stringify(["inky/remote/select", ...fields, ours])) }) : undefined;
+  const choice = input && selected ? { enc: encode(input.enc), ct: encode(await input.seal(text.encode(selected))) } : undefined;
   let stream: RecipientContext | undefined;
   let initial: string;
   // Only this authenticated, gap-free stream can refer to its last snapshot.
   let previous: Share[] | undefined;
   return {
-    proof: JSON.stringify({ exchange: ours, signature: proof, ...(choice && { enc: encode(choice.enc), ct: encode(choice.ct) }) }),
+    proof: JSON.stringify({ exchange: ours, signature: proof, ...choice }),
+    async seal(body: object) {
+      if (!input) throw new Error();
+      return JSON.stringify({ ct: encode(await input.seal(text.encode(JSON.stringify(body)))) });
+    },
     async open(data: string): Promise<Share[] | undefined> {
       const frame = JSON.parse(data);
       if (frame.id !== id) throw new Error();
@@ -56,6 +70,8 @@ async function handshake({ account, view }: Session, link: Link, data: string, s
       if (!Array.isArray(list) || list.length > 16 || !list.every(item => typeof item.id === "string" &&
           /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(item.id) && typeof item.name === "string" &&
           item.name.length <= 128 && typeof item.busy === "boolean" &&
+          (!item.control || (item.id === selected && typeof item.control.id === "string" && typeof item.control.run === "string" &&
+            Number.isSafeInteger(item.control.issued) && item.control.until > item.control.issued)) &&
           (item.conversation === undefined || (item.id === selected && valid(item.conversation))))) throw new Error();
       for (const item of list) {
         if (item.unchanged !== true) continue;
@@ -69,7 +85,9 @@ async function handshake({ account, view }: Session, link: Link, data: string, s
   };
 }
 
-export function follow(session: Session, link: Link, show: (list?: Share[]) => void, selected?: string) {
+export function follow(session: Session, link: Link, show: (list?: Share[], submit?: Submit, result?: Outcome) => void, selected?: string) {
+  let result: ReturnType<typeof promptResult> | undefined;
+  let unsent = false;
   let delay = 1000;
   let retry: number | undefined;
   let close: () => void;
@@ -79,6 +97,9 @@ export function follow(session: Session, link: Link, show: (list?: Share[]) => v
     let channel: Awaited<ReturnType<typeof handshake>> | undefined;
     let ended = false;
     let pending = 0;
+    let request: { id: string; grant: string; confirmed?: boolean; timeout: number } | undefined;
+    let current: Control | undefined;
+    let list: Share[] | undefined;
     let queue = Promise.resolve();
     let wall = Date.now(), last = performance.now();
     const stale = () => Date.now() - wall >= 10000 || performance.now() - last >= 10000;
@@ -87,6 +108,7 @@ export function follow(session: Session, link: Link, show: (list?: Share[]) => v
       if (ended) return;
       ended = true;
       channel = undefined;
+      clearTimeout(request?.timeout);
       clearInterval(watchdog);
       socket.close();
       if (!stopped) {
@@ -94,6 +116,56 @@ export function follow(session: Session, link: Link, show: (list?: Share[]) => v
         retry = window.setTimeout(connect, delay);
         delay = Math.min(10000, delay * 2);
       }
+    }
+    function live() {
+      return !ended && !stale() && socket.readyState === WebSocket.OPEN && !socket.bufferedAmount && document.visibilityState === "visible";
+    }
+    async function transmit(body: object, control: Control, attempt?: string) {
+      const target = result, active = request;
+      const ready = () => live() && active && active === request && control.id === current?.id && control.run === current.run &&
+        (attempt ? !current.pending : current.pending === active.id && current.challenge === control.challenge);
+      try {
+        if (channel && target && target.grant === control.id && ready()) {
+          const frame = await channel.seal(body);
+          if (ready()) {
+            if (attempt) target.dispatch(attempt, () => socket.send(frame));
+            else socket.send(frame);
+            return true;
+          }
+        }
+      } catch { /* No dispatch; discard this encryption sequence. */ }
+      end();
+      return false;
+    }
+    async function submit(control: Control, text: string) {
+      if (ended || request || !result || !validText(text)) return;
+      const id = crypto.randomUUID();
+      request = { id, grant: control.id, timeout: window.setTimeout(end, 12000) };
+      show(list, submit, "sending");
+      const sent = await transmit({ id, grant: control.id, run: control.run, share: selected, issued: control.issued, text }, control, id);
+      unsent = !sent;
+      if (sent) return id;
+    }
+    function display(next: Share[]) {
+      list = next;
+      current = next.find(s => s.id === selected)?.control;
+      if (request && (request.grant !== current?.id || current.receipt?.id === request.id)) {
+        clearTimeout(request.timeout);
+        request = undefined;
+      }
+      if (!current || !selected) return show(next);
+      const { id, pending, challenge, receipt } = current;
+      if (result?.grant !== id) {
+        result = promptResult(session.view, link.invitation, selected, id);
+        unsent = false;
+      }
+      if (challenge && request && !request.confirmed && request.id === pending) {
+        request.confirmed = true;
+        void transmit({ id: pending, confirm: challenge }, current);
+      }
+      // Only a live request on this socket can answer a challenge. The
+      // persisted ID is for display only, never for confirmation or replay.
+      show(next, submit, request ? "sending" : unsent ? "unsent" : result.read(pending, receipt));
     }
     close = end;
     socket.onclose = end;
@@ -115,7 +187,7 @@ export function follow(session: Session, link: Link, show: (list?: Share[]) => v
           wall = Date.now();
           last = performance.now();
           delay = 1000;
-          if (list) show(list);
+          if (list) display(list);
         }
         pending--;
       }).catch(end);

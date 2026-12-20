@@ -22,6 +22,11 @@ function fixture() {
       leaf = id;
       return id;
     },
+    custom(content, details = "accepted", customType = "inky-prompt", display = true) {
+      const id = String(entries.size);
+      entries.set(id, { id, type: "custom_message", customType, details, content, display, parentId: leaf });
+      leaf = id;
+    },
     emit: (name, event = {}) => events.emit(name, event, ctx),
     read: () => snapshot(ctx),
   };
@@ -50,6 +55,19 @@ test("active path and streamed text exclude non-chat content and keep distinct i
   f.emit("message_end", { message });
   f.add(message);
   assert.deepEqual(f.read(), live);
+});
+
+test("only accepted Inky prompts join bounded user history", () => {
+  const f = fixture();
+  f.custom("private", "cancelled");
+  f.custom("private", "accepted", "other");
+  f.custom("private", "accepted", "inky-prompt", false);
+  f.custom("[Remote prompt]", crypto.randomUUID());
+  f.custom("actual phone prompt");
+  assert.deepEqual(f.read().messages, [{ role: "user", text: "actual phone prompt" }]);
+  for (let i = 0; i < 24; i++) f.custom(String(i));
+  assert.equal(f.read().messages.length, 24);
+  assert.equal(f.read().truncated, true);
 });
 
 test("legacy user and assistant entries with absent or null content do not interrupt chat", () => {

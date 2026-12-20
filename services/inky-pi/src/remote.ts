@@ -1,24 +1,52 @@
-import { Aes128Gcm, CipherSuite, DhkemP256HkdfSha256, HkdfSha256, type SenderContext } from "@hpke/core";
-import { createHash } from "node:crypto";
+import { Aes128Gcm, CipherSuite, DhkemP256HkdfSha256, HkdfSha256, type SenderContext, type RecipientContext } from "@hpke/core";
+import { createHash, randomUUID } from "node:crypto";
+import { commandLifetime, uuid, validPrompt, type Grant, type Receipt, type Prompt } from "./control.ts";
 import type { Conversation } from "./conversation.ts";
 import { approved, type profile } from "./profile.ts";
 
-export type Share = { id: string; name: string; busy: boolean; conversation?: Conversation };
+export type Controller = {
+  grant: Grant; seen: Set<string>; timer: NodeJS.Timeout; receipt?: Receipt;
+  pending?: { id: string; reader: Reader; run: string; issued: number; challenge?: string; timer: NodeJS.Timeout };
+};
+export type Share = { id: string; name: string; busy: boolean; conversation?: Conversation;
+  run?: string; control?: Controller; send?: (frame: object) => void };
 type Device = Awaited<ReturnType<typeof profile>>;
 type Frame = { id: string; phone: string; invitation: string; view: string; exchange: string; signature: string; enc?: string; ct?: string; close?: boolean };
 type Reader = {
   phone: string; invitation: string; fields: string[]; keys?: CryptoKeyPair; sender?: SenderContext;
   selected?: string; sending?: boolean; sent?: { list: string; chat?: string };
+  input?: RecipientContext; opening?: boolean;
 };
 const suite = new CipherSuite({ kem: new DhkemP256HkdfSha256(), kdf: new HkdfSha256(), aead: new Aes128Gcm() });
 const encode = (data: ArrayBuffer) => Buffer.from(data).toString("base64");
 const token = (s: string) => typeof s === "string" && /^[A-Z2-7]{26}$/.test(s);
 
-// Fit sixteen summaries and one chat in a 24 KiB frame after HPKE and base64.
-// Only shorten names if the combined frame would overflow.
-function payload(shares: Share[], reader: Reader, heartbeat: boolean) {
+function active(share: Share | undefined, reader: Reader) {
+  const control = share?.control;
+  const grant = control?.grant;
+  if (grant && grant.invitation === reader.invitation && grant.phone === reader.phone && grant.until > Date.now()) return control;
+}
+
+export function cancelPending(share: Share) {
+  const control = share.control, pending = control?.pending;
+  if (!control || !pending) return;
+  clearTimeout(pending.timer);
+  control.pending = undefined;
+  control.receipt = { id: pending.id, status: "uncertain" };
+  share.send?.({ cancel: pending.id, grant: control.grant.id });
+}
+
+// Fit sixteen summaries, one chat and one grant in a 24 KiB relay frame.
+function payload(shares: Share[], reader: Reader, heartbeat: boolean, control?: Controller) {
   const rows = shares.map(({ id, name, busy }) => ({ id, name, busy }));
-  const conversation = shares.find(s => s.id === reader.selected)?.conversation;
+  const share = shares.find(s => s.id === reader.selected);
+  const conversation = share?.conversation;
+  const selected = rows.find(row => row.id === reader.selected);
+  if (selected && control) {
+    const { grant, receipt, pending } = control;
+    Object.assign(selected, { control: { id: grant.id, until: grant.until, run: share?.run,
+      receipt, pending: pending?.id, challenge: pending?.reader === reader ? pending.challenge : undefined } });
+  }
   // Keep fingerprints, not an extra copy of each phone's previous chat.
   const fingerprint = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
   const sent = { list: fingerprint(rows), chat: conversation && fingerprint(conversation) };
@@ -27,14 +55,16 @@ function payload(shares: Share[], reader: Reader, heartbeat: boolean) {
   // liveness with encrypted null, or send just the summaries on a list change.
   if (same && reader.sent?.list === sent.list) {
     if (!heartbeat) return;
-    if (reader.selected) return { bytes: Buffer.from("null"), sent };
+    if (reader.selected && !control) return { bytes: Buffer.from("null"), sent };
   }
-  const selected = rows.find(row => row.id === reader.selected);
+  // Refresh helper time on heartbeats without forcing a packet on every
+  // unrelated chat update. The phone need not have a synchronized clock.
+  if (selected && "control" in selected) Object.assign(selected.control as object, { issued: Date.now() });
   if (selected && conversation) Object.assign(selected, same ? { unchanged: true } : { conversation });
   const bytes = Buffer.from(JSON.stringify(rows));
   if (bytes.length <= 18000) return { bytes, sent };
   for (const row of rows) {
-    while (Buffer.byteLength(JSON.stringify(row.name)) > 240) row.name = row.name.slice(0, -1);
+    while (Buffer.byteLength(JSON.stringify(row.name)) > 200) row.name = row.name.slice(0, -1);
   }
   return { bytes: Buffer.from(JSON.stringify(rows)), sent };
 }
@@ -46,9 +76,13 @@ export function remote(origin: string, account: string, device: Device, nonce: s
   const readers = new Map<string, Reader>();
   const pinned = (r: Reader) => device.state.pins.some(pin => pin.account === account &&
     pin.invitation === r.invitation && pin.phone === r.phone);
-  function drop(id: string) {
+  function drop(id: string, notify = true) {
+    const reader = readers.get(id);
     readers.delete(id);
-    send({ id });
+    if (reader) for (const share of list()) {
+      if (share.control?.pending?.reader === reader) cancelPending(share);
+    }
+    if (notify) send({ id });
   }
   async function hello(id: string, reader: Reader) {
     const keys = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"]);
@@ -68,13 +102,45 @@ export function remote(origin: string, account: string, device: Device, nonce: s
     const recipientPublicKey = await suite.kem.deserializePublicKey(Buffer.from(exchange, "base64"));
     if (enc !== undefined || ct !== undefined) {
       if (enc?.length !== 88 || ct?.length !== 72) throw new Error();
-      const selection = await suite.open({ recipientKey: senderKey, senderPublicKey: recipientPublicKey,
-        info: Buffer.from(JSON.stringify(["inky/remote/select", ...fields])), enc: Buffer.from(enc, "base64") }, Buffer.from(ct, "base64"));
-      reader.selected = Buffer.from(selection).toString();
+      reader.input = await suite.createRecipientContext({ recipientKey: senderKey, senderPublicKey: recipientPublicKey,
+        info: Buffer.from(JSON.stringify(["inky/remote/select", ...fields])), enc: Buffer.from(enc, "base64") });
+      reader.selected = Buffer.from(await reader.input.open(Buffer.from(ct, "base64"))).toString();
+      if (!uuid(reader.selected)) throw new Error();
     }
     const info = Buffer.from(JSON.stringify(["inky/remote/list", ...fields]));
     reader.sender = await suite.createSenderContext({ senderKey, recipientPublicKey, info });
     if (readers.get(id) === reader) await snapshot(id, reader);
+  }
+  async function input({ id, ct }: Frame, reader: Reader) {
+    if (!reader.input || reader.opening || !ct || ct.length > 1900) throw new Error();
+    reader.opening = true;
+    const raw = await reader.input.open(Buffer.from(ct, "base64"));
+    reader.opening = false;
+    if (readers.get(id) !== reader || !pinned(reader)) return;
+    const share = list().find(s => s.id === reader.selected);
+    const control = active(share, reader);
+    if (!share?.run || !control) throw new Error();
+    const request = JSON.parse(Buffer.from(raw).toString());
+    const { pending, grant, seen } = control;
+    if (request.confirm) {
+      if (!pending || pending.reader !== reader || request.confirm !== pending.challenge || pending.id !== request.id ||
+          pending.run !== share.run || Date.now() < pending.issued || Date.now() - pending.issued >= commandLifetime) throw new Error();
+      pending.challenge = undefined;
+      share.send?.({ confirmed: pending.id, grant: grant.id });
+      return;
+    }
+    const prompt: Prompt = request;
+    if (!uuid(prompt.id) || seen.has(prompt.id) || seen.size >= 4096 || pending) throw new Error();
+    seen.add(prompt.id);
+    if (!validPrompt(prompt, share.id, share.run, grant) || share.busy || share.conversation?.waiting) {
+      control.receipt = { id: prompt.id, status: "rejected" };
+    } else {
+      const timer = setTimeout(() => { cancelPending(share); publish(); }, 11000);
+      control.receipt = undefined;
+      control.pending = { id: prompt.id, reader, timer, run: prompt.run, issued: prompt.issued };
+      share.send?.({ prompt });
+    }
+    publish();
   }
   // HPKE contexts use implicit sequence numbers. Never seal concurrently,
   // skip a frame or reuse the context on reconnect.
@@ -83,14 +149,16 @@ export function remote(origin: string, account: string, device: Device, nonce: s
     reader.sending = true;
     try {
       const shares = list();
-      const update = payload(shares, reader, heartbeat);
+      const control = active(shares.find(s => s.id === reader.selected), reader);
+      const update = payload(shares, reader, heartbeat, control);
       if (!update) return;
       const ct = await reader.sender.seal(update.bytes);
       if (readers.get(id) !== reader) return;
       // Don't publish a share removed while sealing. A skipped sequence
       // requires a fresh context, so force this reader to reconnect.
       const current = list();
-      if (!pinned(reader) || shares.some(s => !current.some(c => c.id === s.id))) return drop(id);
+      if (!pinned(reader) || (control && active(current.find(s => s.id === reader.selected), reader) !== control) ||
+          shares.some(s => !current.some(c => c.id === s.id))) return drop(id);
       send({ id, enc: encode(reader.sender.enc), ct: encode(ct) });
       reader.sent = update.sent;
     } catch { if (readers.get(id) === reader) drop(id); }
@@ -111,13 +179,26 @@ export function remote(origin: string, account: string, device: Device, nonce: s
   const heartbeat = setInterval(() => { heartbeatDue = !!readers.size; publish(); }, 4000);
   return {
     publish,
-    close() { clearTimeout(scheduled); clearInterval(heartbeat); readers.clear(); },
+    check(share: Share, id: unknown) {
+      const pending = share.control?.pending;
+      if (!pending || pending.id !== id) return;
+      const reader = pending.reader;
+      if (!pinned(reader) || !active(share, reader) || share.run !== pending.run) return cancelPending(share);
+      pending.challenge = randomUUID();
+      publish();
+    },
+    close() {
+      clearTimeout(scheduled);
+      clearInterval(heartbeat);
+      for (const id of readers.keys()) drop(id, false);
+    },
     async receive(frame: Frame) {
       const { id, phone, invitation, view } = frame;
       if (!token(id)) throw new Error();
-      if (frame.close) { readers.delete(id); return; }
+      if (frame.close) { drop(id, false); publish(); return; }
       let reader = readers.get(id);
       try {
+        if (reader?.sender) return await input(frame, reader);
         if (reader) return await authorize(frame, reader);
         reader = { phone, invitation, fields: [origin, account, view, device.state.computer, phone, invitation, nonce, id] };
         if (readers.size >= 32 || !token(view) || !token(invitation) || !pinned(reader)) return drop(id);

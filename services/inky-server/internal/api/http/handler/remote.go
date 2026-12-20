@@ -22,6 +22,8 @@ type relay struct {
 	conn   *websocket.Conn
 	ctx    context.Context
 	routes sync.Map // random connection ID -> *route
+	writer chan struct{}
+	stop   context.CancelFunc
 }
 
 type packet struct {
@@ -66,10 +68,52 @@ func (h *relay) read() {
 	}
 }
 
+// A lost close leaves an authenticated reader and possibly a pending input
+// at the helper. Reset the presence lease if we cannot deliver the close.
+func (h *relay) closeRoute(id string) {
+	h.routes.Delete(id)
+	if h.send(gin.H{"id": id, "close": true}) != nil {
+		h.stop()
+	}
+}
+
 func (h *relay) send(frame any) error {
-	ctx, cancel := context.WithTimeout(h.ctx, 3*time.Second)
+	return h.dispatch(h.ctx, nil, frame)
+}
+
+// Serialize all helper writes before checking authorization. A cancelled
+// reader must not wait behind another route and then send a stale confirmation.
+func (h *relay) dispatch(parent context.Context, live func() bool, frame any) error {
+	ctx, cancel := context.WithTimeout(parent, 3*time.Second)
 	defer cancel()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-h.ctx.Done():
+		return h.ctx.Err()
+	case h.writer <- struct{}{}:
+		defer func() { <-h.writer }()
+	}
+	if (live != nil && !live()) || ctx.Err() != nil || h.ctx.Err() != nil {
+		return context.Canceled
+	}
 	return wsjson.Write(ctx, h.conn, frame)
+}
+
+// Route only opaque input on the connection which supplied the proof. Never
+// accept a destination, close, or new handshake from the phone here.
+func forwardInput(ctx context.Context, conn *websocket.Conn, id string, live func() bool, send func(any) error) {
+	budget := rate.NewLimiter(4, 8)
+	for {
+		var input struct{ CT string }
+		if wsjson.Read(ctx, conn, &input) != nil || !budget.Allow() || len(input.CT) > 1900 {
+			return
+		}
+		raw, err := base64.StdEncoding.DecodeString(input.CT)
+		if err != nil || len(raw) <= 16 || base64.StdEncoding.EncodeToString(raw) != input.CT || !live() || send(packet{ID: id, CT: input.CT}) != nil {
+			return
+		}
+	}
 }
 
 func (s *Invites) Remote(c *gin.Context) {
@@ -123,10 +167,14 @@ func (s *Invites) Remote(c *gin.Context) {
 	id := rand.Text()
 	r := &route{make(chan packet, 4), stop}
 	h.routes.Store(id, r)
-	defer h.send(gin.H{"id": id, "close": true})
-	defer h.routes.Delete(id)
+	defer func() {
+		stop()
+		h.closeRoute(id)
+	}()
 	defer context.AfterFunc(reader.Context(), stop)()
-	if !s.Auth.Live(reader) || h.send(gin.H{"id": id, "phone": link.Phone, "invitation": link.Invitation, "view": login.View}) != nil {
+	authorized := func() bool { return s.Auth.Live(reader) }
+	send := func(frame any) error { return h.dispatch(reader.Context(), authorized, frame) }
+	if send(gin.H{"id": id, "phone": link.Phone, "invitation": link.Invitation, "view": login.View}) != nil {
 		return
 	}
 	var hello packet
@@ -145,11 +193,30 @@ func (s *Invites) Remote(c *gin.Context) {
 	}
 	// Forward the optional encrypted selection only during the handshake.
 	proof.ID = id
-	if h.send(proof) != nil {
+	if send(proof) != nil {
 		return
 	}
-	// After key confirmation this is a read-only stream. Reject any input.
-	live := conn.CloseRead(reader.Context())
+	live := reader.Context()
+	var input chan any
+	if proof.Enc == "" {
+		live = conn.CloseRead(live)
+	} else {
+		conn.SetReadLimit(2048)
+		// Keep reading disconnects during writer contention. Bound buffering
+		// to one frame, never carried over to a new connection.
+		input = make(chan any, 1)
+		go func() {
+			defer stop()
+			forwardInput(live, conn, id, authorized, func(frame any) error {
+				select {
+				case input <- frame:
+					return nil
+				default:
+					return context.Canceled
+				}
+			})
+		}()
+	}
 	go func() { pingUntilClosed(live, conn, 5*time.Second); stop() }()
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
@@ -159,6 +226,10 @@ func (s *Invites) Remote(c *gin.Context) {
 			return
 		case <-tick.C:
 			if !s.Auth.Live(reader) {
+				return
+			}
+		case frame := <-input:
+			if send(frame) != nil {
 				return
 			}
 		case msg := <-r.in:

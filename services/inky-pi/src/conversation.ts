@@ -1,4 +1,5 @@
 import { parseSkillBlock, type ExtensionAPI, type ExtensionContext, type MessageUpdateEvent } from "@earendil-works/pi-coding-agent";
+import { promptType } from "./control.ts";
 
 export interface Conversation {
   messages: { role: "user" | "assistant"; text: string }[];
@@ -108,7 +109,11 @@ function recent(ctx: ExtensionContext, live: LiveTool[], pending: PendingResult[
   for (let i = 0; entry && i < 256; i++) {
     const { id } = entry;
     if (overlap.length) overlap = overlap.filter(item => item.before !== id);
-    if (entry.type === "message") {
+    if (entry.type === "custom_message" && entry.customType === promptType && entry.details === "accepted" &&
+        entry.display && typeof entry.content === "string") {
+      if (remaining > 40 && messages.length < 24) add({ role: "user", content: entry.content, timestamp: 0 });
+      else truncated = true;
+    } else if (entry.type === "message") {
       const { message } = entry;
       if (message.role === "toolResult" && tools.length < 8) {
         persisted(message.toolCallId, false, message.toolName, message.isError ? "Failed" : "Done");
@@ -203,7 +208,7 @@ export function conversation(pi: ExtensionAPI, changed: () => void) {
     if (message.role === "assistant") {
       if (!partial && !message.content?.some(block => block.type === "text")) return;
       partial = undefined;
-    } else if (message.role !== "user") return;
+    } else if (message.role !== "user" && !(message.role === "custom" && message.customType === promptType)) return;
     // Pi persists the finalized message after this hook; read it on the next flush.
     changed();
   });

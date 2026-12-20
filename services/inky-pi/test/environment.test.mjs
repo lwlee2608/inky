@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import inky, { helperOptions, registerInky } from "../src/index.ts";
+import inky, { deskReady, helperOptions, registerInky } from "../src/index.ts";
 
 const origin = "https://inky.test";
 const { env, execArgv } = process;
@@ -20,6 +20,21 @@ test("refuse invitations before opening the UI or spawning a helper if Pi record
   }
 });
 
+test("only an absent entry after Pi's preflight guard proves desk readiness", async () => {
+  let calls = 0;
+  const ctx = { mode: "tui", sessionManager: { getEntry: () => undefined }, async navigateTree(id) {
+    calls++;
+    throw new Error(`Entry ${id} not found`);
+  } };
+  assert(await deskReady(ctx));
+  assert(!await deskReady({ ...ctx, sessionManager: { getEntry: () => ({}) } }));
+  assert.equal(calls, 1);
+  assert(!await deskReady({ ...ctx, navigateTree: async () => ({ cancelled: true }) }));
+  for (const error of ["Wait for the current response", "Entry other not found", "unexpected failure"]) {
+    assert(!await deskReady({ ...ctx, navigateTree: async () => { throw new Error(error); } }));
+  }
+});
+
 test("compaction and branch summaries update shared status without agent events", async t => {
   process.env = { INKY_ORIGIN: origin };
   const hooks = {}, frames = [];
@@ -35,14 +50,15 @@ test("compaction and branch summaries update shared status without agent events"
   hooks.session_start();
   let compacting = true, summarizing = false, samples = 0;
   const ctx = {
-    mode: "tui", ui: { setWidget() {}, notify() {} },
+    mode: "tui", ui: { setWidget() {}, notify() {}, select: () => "Read-only" },
     sessionManager: { getLeafId: () => null, getLeafEntry: () => undefined },
+    waitForIdle: async () => {},
     isIdle() { samples++; return !compacting && !summarizing; },
   };
   // Share mid-compaction. Neither operation below emits an agent event.
   t.mock.timers.enable({ apis: ["setInterval"] });
   await command("share", ctx);
-  assert.equal(samples, 1);
+  assert.equal(samples, 2);
   t.mock.timers.tick(1000);
   compacting = false;
   t.mock.timers.tick(500);
@@ -57,7 +73,7 @@ test("compaction and branch summaries update shared status without agent events"
   const { id } = frames[0];
   assert.match(id, /^[0-9a-f]{8}-/);
   assert.deepEqual(frames, [
-    ...[true, false, true, false].map(busy => ({ id, name: "Desk", busy,
+    ...[true, false, true, false].map((busy, index) => ({ id, name: "Desk", busy, ...(index === 0 && { approval: null }),
       conversation: { messages: [], tools: [], waiting: false, truncated: false } })),
     { unshare: true },
   ]);
@@ -82,7 +98,7 @@ test("streaming hooks never read history or queue helper writes and unshare canc
   }, import.meta.url, origin => ({ origin, ready: true, send: frame => frames.push(frame) }));
   hooks.session_start();
   const ctx = {
-    mode: "tui", ui: { setWidget() {} }, isIdle: () => false,
+    mode: "tui", ui: { setWidget() {}, select: () => "Read-only" }, isIdle: () => false, waitForIdle: async () => {},
     sessionManager: { getLeafId: () => null, getLeafEntry() { reads++; } },
   };
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });

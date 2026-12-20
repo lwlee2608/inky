@@ -43,7 +43,14 @@ export function terminal(origin, name = "first", profile = name) {
       }
       return terminal(origin, name);
     },
-    command(args = "") { return this.type(`/inky${args}`); },
+    async command(args = "") {
+      await this.type(`/inky${args}`);
+      if (args === " share") {
+        await wait(/Share recent chat/);
+        send("Enter");
+        await wait(/Shared with linked phones/);
+      }
+    },
     async type(text) {
       await wait(/Fixture ready/);
       send("-l", text);

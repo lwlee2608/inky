@@ -159,7 +159,11 @@ export async function inventory(session: Session, signal: AbortSignal, remove = 
     const keep = new Set([...result.pending, ...result.links.map(link => link.invitation)]);
     if (ids?.size || result.revoked) await optionalLocal(() => prune(account, proof.phone, ids, keep, result.revoked));
   }
-  return { devices: result.devices, linked: linked ?? new Map<string, Link>(), phone: linked && proof?.phone, canReset: proof === null };
+  // Only a committed inventory can establish removal. A temporary local
+  // verification failure hides access but must not erase the unsent draft.
+  const invitations = new Set(result.links.map(link => link.invitation));
+  return { devices: result.devices, linked: linked ?? new Map<string, Link>(), invitations,
+    phone: linked && proof?.phone, canReset: proof === null };
 }
 
 async function verifiedLinks(account: string, phone: string, result: Inventory) {

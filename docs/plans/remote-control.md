@@ -12,6 +12,7 @@
 - **Scope** — Full control with local approval, not just read-only access or a local extension prototype.
 - **Read access** — Each terminal starts private. All signed-in phones linked to this computer can read a shared terminal, including newly linked phones.
 - **Control approval** — At /inky share, choose read-only or approve one linked phone for up to 12 hours. No need to open the phone first. Approval covers prompts, steer, stop and answers.
+- **Phone prompts** — Use a separate Inky message to reserve the run before asynchronous input hooks can race desk submissions. Pi sends the accepted text to the model as user input and Inky shows it in chat. Phone prompts bypass desk input hooks. Virtual model routers may treat them as continuations. This tradeoff protects desk input.
 - **History** — Include up to 24 recent user and assistant messages on the active branch, even from before the share, plus the latest eight tool statuses and live updates. Exclude raw tool data and reasoning.
 - **Questions** — Use the optional Ask User extension for full forms, previews and custom answers. Leave other dialogs at the desk.
 - **Sign-out** — Block reads and commands on sign-out or login expiry. The same linked phone can resume control after sign-in until the original deadline. Sign-out is not revocation.
@@ -24,7 +25,7 @@
 
 ## Progress
 
-Active: 3 · 6/13 tasks
+Active: 3 · 9/13 tasks
 
 ### Slice 1 — See which terminals are shared
 
@@ -60,11 +61,22 @@ Approve one phone at the desk before departure. Only that phone can send prompts
 
 **Blocked by:** 2
 
-- [ ] Offer read-only or explicit device approval at share time. Show and manage the controller and deadline locally (services/inky-pi).
-- [ ] Port prompt safeguards and tests. Enforce delivery rules at the helper and Pi (services/inky-pi).
-- [ ] Show prompt controls and confirmed, rejected or uncertain results only to the controller (services/inky-web).
+- [x] Offer read-only or explicit device approval at share time. Show and manage the controller and deadline locally (services/inky-pi).
+- [x] Port prompt safeguards and tests. Enforce delivery rules at the helper and Pi (services/inky-pi).
+- [x] Show prompt controls and confirmed, rejected or uncertain results only to the controller (services/inky-web).
 
 **Verify:** `make -C services/inky-server test-remote CASE=prompt` — Approve before the phone connects. A prompt starts once in the right terminal. Reject a second phone’s command. Sign out, then sign in again. Control resumes until the original simulated deadline. Forget and relink an approved phone: it can only read.
+
+**Pi compatibility:** Phone prompts require Pi 1.10.0. Its idle flag omits desk input preparation. Inky checks Pi’s navigation guard with a missing entry ID before admission. The check never changes the branch. Other versions keep read-only sharing until the guard is verified.
+
+**Prompt cancellation:** Inky rejects phone prompts if Pi reports a desk draft or queued input. If desk input interrupts phone startup, Inky cancels the phone prompt. It does not replay desk input or clear a separate draft.
+
+**Known issues (Pi 1.10.0):** Use one device at a time when you start a run.
+
+- **Desk commands:** Pi can hold a desk prompt in a queue that Inky cannot see while an extension command runs. A phone prompt can start first. Pi may then skip the desk prompt. Check chat and recall the text from editor history if necessary.
+- **Manual compaction:** The `/compact` command can release Pi’s idle wait before other extensions finish cleanup. Desk or phone input can resume too soon. Wait for cleanup to finish before you use `/compact`.
+
+**Receipt ownership:** The helper keeps only the latest result. The tab records the outstanding request ID before dispatch, scoped to the sign-in, link, share and approval. A reload can match that ID but cannot confirm or replay a prompt. An absent or different receipt leaves the outcome uncertain. If the tab cannot save the ID, Inky does not send the prompt.
 
 ### Slice 4 — Redirect or stop a run
 

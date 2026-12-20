@@ -87,4 +87,11 @@ func TestPairCommitAndRevocation(t *testing.T) {
 	if err := s.Link(ctx, spare, link, v, live); !errors.Is(err, ErrDevice) {
 		t.Fatal("revoked credential returned")
 	}
+	if _, err = s.Devices(ctx, spare, "", link.Computer); err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := s.Computer(ctx, a.Origin, link.Computer, "")
+	if err != nil || !receipt.Revoked || receipt.Account != "42" || receipt.FirstInvite != "first" || len(receipt.Links) != 0 {
+		t.Fatal("revocation lost the original account receipt or leaked active links")
+	}
 }

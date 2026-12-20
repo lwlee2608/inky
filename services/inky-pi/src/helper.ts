@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { Aes128Gcm, CipherSuite, DhkemP256HkdfSha256, HkdfSha256 } from "@hpke/core";
 import lockfile from "proper-lockfile";
 import WebSocket from "ws";
-import { approved, profile } from "./profile.ts";
+import { approved, profile, recoverAccount } from "./profile.ts";
 
 // One command-scoped helper. The only local channel is Pi's inherited IPC pipe.
 const dir = join(homedir(), ".inky");
@@ -52,15 +52,15 @@ async function manage(forget = "") {
   const result = await read(ws);
   ws.removeAllListeners("close");
   ws.close();
+  recoverAccount(state, result);
   if (result.revoked) {
     // The old credential can never return. Even a new key must pair afresh.
-    device = await profile(dir, origin, state.account ?? "");
+    device = await profile(dir, origin, state.account!);
     return;
   }
   // A receipt only confirms a pair we durably approved, never a server-supplied key.
   state.pins = state.pins.filter(pin => result.links.some((link: typeof pin) =>
     link.invitation === pin.invitation && link.phone === pin.phone));
-  state.account ??= state.pins[0]?.account;
   save();
 }
 

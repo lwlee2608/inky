@@ -332,6 +332,16 @@ try {
   await linked(a).first().waitFor();
   assert.equal(await linked(a).count(), 1);
   assert.equal((await list(a)).links.length, 3);
+  // Re-login after sign-out, but close before the first inventory request
+  // can tell the server which phone is here. Revocation must still find it.
+  await a.getByRole("button", { name: "Sign out" }).click();
+  await a.waitForURL("**/login");
+  await a.route("**/api/v1/pair/devices", route => route.abort());
+  await a.getByRole("link", { name: "Sign in with GitHub" }).click();
+  await a.getByText(/Could not check devices/).waitFor();
+  await a.goto("about:blank");
+  await a.goto(`${origin}/app`);
+  await a.getByText(/Could not check devices/).waitFor();
   await approve(a, pi);
   async function revoke(name) {
     await second.getByRole("button", { name: `Remove ${name}`, exact: true }).click();
@@ -343,6 +353,8 @@ try {
   await pi.wait(/Scan ended/);
   await pi.cancel();
   assert.equal((await a.context().request.get(`${origin}/api/v1/auth/session`)).status(), 401);
+  await a.unroute("**/api/v1/pair/devices");
+  console.log("Revocation found a re-login even though the browser closed before inventory");
   assert.equal((await list(second)).links.length, 2);
   assert.equal(await linked(second).count(), 2);
   await revoke(await second.getByText(/^Computer /).first().innerText());

@@ -1,0 +1,63 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { join } from "node:path";
+import test from "node:test";
+import { approved, profile, recoverAccount } from "../src/profile.ts";
+
+const origin = "https://inky.test";
+function fixture(t) {
+  const dir = mkdtempSync("/tmp/inky-profile-");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+test("store errors never create a plaintext profile", async t => {
+  const dir = fixture(t);
+  for (const code of ["NoStorageAccess", "PlatformFailure", "GenericFailure", "MODULE_NOT_FOUND"]) {
+    const fail = () => { throw Object.assign(new Error(), { code }); };
+    await assert.rejects(profile(dir, origin, undefined, fail), { code });
+    await assert.rejects(profile(dir, origin, undefined, async () => ({ setPassword: fail })), { code });
+    assert.deepEqual(readdirSync(dir), []);
+  }
+});
+
+test("fallback retries keychain storage and keeps the same credential", async t => {
+  const dir = fixture(t);
+  const absent = async () => null;
+  const { state } = await profile(dir, origin, undefined, absent);
+  const file = join(dir, readdirSync(dir)[0]);
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  assert.ok(state.local);
+  const store = new Map();
+  const open = async id => ({ setPassword: value => store.set(id, value), getPassword: () => store.get(id) });
+  await assert.rejects(profile(dir, origin, undefined, async () => ({ setPassword() {}, getPassword: () => null })));
+  assert.equal((await profile(dir, origin, undefined, absent)).state.computer, state.computer);
+  await profile(dir, origin, undefined, open);
+  assert.equal(JSON.parse(readFileSync(file)).local, undefined);
+  await assert.rejects(profile(dir, origin, undefined, absent));
+  const migrated = await profile(dir, origin, undefined, open);
+  assert.equal(migrated.state.computer, state.computer);
+  assert(await approved(state.computer, ["test"], await migrated.sign(["test"])));
+});
+
+test("a lost receipt followed by revocation rotates only the key, not the account", async t => {
+  const dir = fixture(t);
+  const absent = async () => null;
+  const device = await profile(dir, origin, undefined, absent);
+  device.state.pins.push({ account: "42", invitation: "invitation", phone: "phone" });
+  device.save();
+  const { state } = await profile(dir, origin, undefined, absent);
+  recoverAccount(state, { revoked: false });
+  assert.equal(state.account, undefined);
+  const receipt = { account: "42", firstInvite: "invitation", revoked: true };
+  assert.throws(() => recoverAccount(state, { revoked: true }));
+  assert.throws(() => recoverAccount(state, { ...receipt, account: "99" }));
+  assert.throws(() => recoverAccount(state, { ...receipt, firstInvite: "other" }));
+  recoverAccount(state, receipt);
+  await profile(dir, origin, state.account, absent);
+  const rotated = await profile(dir, origin, undefined, absent);
+  assert.equal(rotated.state.account, "42");
+  assert.notEqual(rotated.state.computer, device.state.computer);
+  assert.deepEqual(rotated.state.pins, []);
+  assert.throws(() => recoverAccount(rotated.state, { ...receipt, account: "99" }));
+});

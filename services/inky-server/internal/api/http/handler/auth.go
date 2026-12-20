@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"crypto/rand"
 	"errors"
 	"net/http"
 	"strconv"
@@ -13,6 +14,7 @@ import (
 )
 
 const (
+	deviceCookie  = "__Host-inky-device"
 	loginCookie   = "__Host-inky-login"
 	sessionCookie = "__Host-inky-session"
 )
@@ -50,13 +52,24 @@ func (h *AuthHandler) Callback(c *gin.Context) {
 	if !query.Has("error") && len(query["code"]) == 1 {
 		code = query.Get("code")
 	}
-	key, err := h.Auth.Finish(c.Request.Context(), browser, state, code)
+	var marker string
+	if h.Pairing {
+		marker, _ = c.Cookie(deviceCookie)
+		if len(marker) != 26 {
+			marker = rand.Text()
+		}
+	}
+	key, err := h.Auth.Finish(c.Request.Context(), browser, state, code, h.WebOrigin, marker)
 	if err != nil {
 		c.Redirect(http.StatusSeeOther, "/login?error=failed")
 		return
 	}
 	// A delayed callback must not clear a newer attempt's browser binding.
 	setCookie(c, sessionCookie, key, auth.SessionTTL)
+	if h.Pairing {
+		// Revocation handle only. Not a login credential or proof of a link.
+		setCookie(c, deviceCookie, marker, 365*24*time.Hour)
+	}
 	c.Redirect(http.StatusSeeOther, "/app")
 }
 

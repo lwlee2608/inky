@@ -22,9 +22,11 @@ type Device struct {
 }
 
 type Devices struct {
-	Devices []Device `json:"devices"`
-	Links   []Link   `json:"links"`
-	Revoked bool     `json:"revoked"`
+	Devices     []Device `json:"devices"`
+	Links       []Link   `json:"links"`
+	Revoked     bool     `json:"revoked"`
+	Account     string   `json:"account,omitempty"`
+	FirstInvite string   `json:"firstInvite,omitempty"`
 }
 
 type SignIn struct {
@@ -33,18 +35,29 @@ type SignIn struct {
 }
 
 // Keep the original login locked only after acquiring the SQLite writer, as in Finish.
-func (s *Service) commit(tx *sql.Tx, login SignIn, phone string, live func() bool) error {
+func (s *Service) commit(ctx context.Context, tx *sql.Tx, login SignIn, phone string, live func() bool) error {
 	b := s.lookup(login.Browser)
 	if b == nil {
 		return ErrSignedOut
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if login.View == "" || b.viewID != login.View || b.githubID != login.Account || !b.authenticated(login.Key, s.now()) {
+	if login.View == "" || b.viewID != login.View || b.githubID != login.Account {
 		return ErrSignedOut
 	}
 	if phone != "" && b.phone != "" && b.phone != phone {
 		return ErrDevice
+	}
+	if phone != "" && b.marker != "" && phone != b.remembered {
+		_, err := tx.ExecContext(ctx, `INSERT INTO phone_browsers(marker,origin,github_id,phone)
+			SELECT ?,origin,github_id,public FROM devices WHERE public=? AND origin=? AND github_id=? AND kind='phone' AND NOT revoked
+			ON CONFLICT(marker,origin,github_id) DO UPDATE SET phone=excluded.phone`, b.marker, phone, login.Origin, login.Account)
+		if err != nil {
+			return err
+		}
+	}
+	if !b.authenticated(login.Key, s.now()) {
+		return ErrSignedOut
 	}
 	if live != nil && !live() {
 		return ErrDevice
@@ -89,10 +102,10 @@ func (s *Service) Link(ctx context.Context, login SignIn, link Link, previous st
 	}
 	for _, d := range []Device{{link.Computer, "computer"}, {link.Phone, "phone"}} {
 		var public string
-		err = tx.QueryRowContext(ctx, `INSERT INTO devices(public, origin, github_id, kind) VALUES(?,?,?,?)
+		err = tx.QueryRowContext(ctx, `INSERT INTO devices(public, origin, github_id, kind, first_invite) VALUES(?,?,?,?,?)
    ON CONFLICT(public) DO UPDATE SET public=excluded.public
    WHERE origin=excluded.origin AND github_id=excluded.github_id AND kind=excluded.kind AND NOT revoked
-   RETURNING public`, d.Public, login.Origin, login.Account, d.Kind).Scan(&public)
+   RETURNING public`, d.Public, login.Origin, login.Account, d.Kind, link.Invitation).Scan(&public)
 		if err != nil {
 			return ErrDevice
 		}
@@ -102,7 +115,7 @@ func (s *Service) Link(ctx context.Context, login SignIn, link Link, previous st
 	if err != nil {
 		return err
 	}
-	return s.commit(tx, login, link.Phone, live)
+	return s.commit(ctx, tx, login, link.Phone, live)
 }
 
 func listLinks(ctx context.Context, tx *sql.Tx, origin string, account int64, computer string) ([]Link, error) {
@@ -132,10 +145,13 @@ func (s *Service) Computer(ctx context.Context, origin, computer, forget string)
 	defer tx.Rollback()
 	var account int64
 	var result Devices
-	err = tx.QueryRowContext(ctx, `SELECT github_id,revoked FROM devices WHERE origin=? AND public=? AND kind='computer'`, origin, computer).Scan(&account, &result.Revoked)
+	err = tx.QueryRowContext(ctx, `SELECT github_id,revoked,first_invite FROM devices WHERE origin=? AND public=? AND kind='computer'`, origin, computer).Scan(&account, &result.Revoked, &result.FirstInvite)
 	if errors.Is(err, sql.ErrNoRows) && forget == "" {
 		return Devices{Links: []Link{}}, nil
 	}
+	// Return the original binding even if all links are gone. This never
+	// grants a revoked credential access to the current list of phones.
+	result.Account = strconv.FormatInt(account, 10)
 	if err != nil || result.Revoked {
 		return result, err
 	}
@@ -202,7 +218,7 @@ func (s *Service) Devices(ctx context.Context, login SignIn, phone, remove strin
 	if err != nil {
 		return Devices{}, err
 	}
-	if err = s.commit(tx, login, phone, nil); err != nil {
+	if err = s.commit(ctx, tx, login, phone, nil); err != nil {
 		return Devices{}, err
 	}
 	if remove != "" {
@@ -210,7 +226,7 @@ func (s *Service) Devices(ctx context.Context, login SignIn, phone, remove strin
 		defer s.mu.Unlock()
 		for _, b := range s.browsers {
 			b.mu.Lock()
-			if b.githubID == login.Account && b.phone == remove {
+			if b.githubID == login.Account && (b.phone == remove || b.remembered == remove) {
 				b.key = ""
 			}
 			b.mu.Unlock()

@@ -1,5 +1,8 @@
 "use client";
 
+import { LogOut, Users } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { ErrorAlert } from "@/components/error-alert";
 import { useState } from "react";
 import { useForeground } from "../use-foreground";
 
@@ -29,17 +32,25 @@ export default function Account() {
     <>
       {user ? (
         <>
-          <p>Signed in as <strong>@{user.username}</strong></p>
-          <p>Joined <time dateTime={user.createdAt}>{user.createdAt.slice(0, 10)}</time> (UTC)</p>
-          {user.admin && <p><a href="/admin">Admin console</a></p>}
+          <div className="space-y-1">
+            <p>Signed in as <strong>@{user.username}</strong></p>
+            <p className="text-sm text-muted-foreground">
+              Joined <time dateTime={user.createdAt}>{user.createdAt.slice(0, 10)}</time> (UTC)
+            </p>
+          </div>
+          {user.admin && (
+            <Button className="w-full" asChild>
+              <a href="/admin"><Users aria-hidden /> Admin console</a>
+            </Button>
+          )}
         </>
       ) : (
-        <p role="alert">{loadError} <a href="/app">Retry</a></p>
+        loadError && <ErrorAlert message={loadError} retry="/app" />
       )}
-      {error && <p role="alert">{error}</p>}
-      <button className="action" disabled={signingOut} onClick={signOut}>
-        {signingOut ? "Signing out…" : "Sign out"}
-      </button>
+      {error && <ErrorAlert message={error} />}
+      <Button variant="outline" className="w-full" disabled={signingOut} onClick={signOut}>
+        <LogOut aria-hidden /> {signingOut ? "Signing out…" : "Sign out"}
+      </Button>
     </>
   );
 }

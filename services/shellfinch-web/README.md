@@ -14,6 +14,12 @@ pnpm dev
 
 The Docker image requires `BACKEND_URL`, the origin of the server, such as `http://server:8080`.
 
+## UI components
+
+Use Tailwind CSS v4 and the color tokens in `src/app/globals.css`. The shared shadcn/ui components
+live in `src/components/ui`. Add only what the app needs with `pnpm dlx shadcn@latest add <component>`.
+Review the diff before you replace a local component. Use Lucide for icons.
+
 ## Local GitHub sign-in
 
 1. Register a new GitHub **OAuth App** dedicated to Shellfinch. Do not reuse an app that has requested

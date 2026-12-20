@@ -160,6 +160,32 @@ test("stop waits for an aborted settlement and never reports a different run as 
   }
 });
 
+test("a desk steer during preparation blocks Stop through agent_start and retries until settlement", async () => {
+  const f = fixture();
+  f.emit("before_agent_start", { messageType: "user", prompt: "desk run" });
+  f.emit("input", { source: "interactive", streamingBehavior: "steer" });
+  // A later input hook still has the text; the queue and editor are empty.
+  for (const stage of ["startup", "retry"]) {
+    f.start();
+    const id = crypto.randomUUID();
+    const delivery = f.execute({ ...stop, id });
+    f.remote.reply(id, "grant", true);
+    await delivery;
+    assert(!f.ctx.signal.aborted, stage);
+    assert.deepEqual(f.receipts.shift(), { id, status: "rejected" });
+    if (stage === "startup") f.emit("agent_end");
+  }
+  f.settle();
+  await flush();
+  f.start();
+  const id = crypto.randomUUID();
+  const delivery = f.execute({ ...stop, id });
+  f.remote.reply(id, "grant", true);
+  await delivery;
+  f.settle();
+  assert.deepEqual(f.receipts, [{ id, status: "stopped" }]);
+});
+
 test("Stop refuses a desk submission in a later input hook until a fresh run", async () => {
   for (const streamingBehavior of ["steer", "followUp"]) {
     const f = fixture();

@@ -216,7 +216,6 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
     trackRun();
     // Deferred actions can start a new run before the old idle wait resolves.
     if (cycle) cycle.stopping = false;
-    deskInput = false;
     signal = ctx.signal;
     const source = advance(cycle?.startup, "prepared");
     if (source) {
@@ -277,6 +276,8 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
     else reset();
   });
   pi.on("agent_settled", ({ aborted }) => {
+    // Desk input can precede agent_start and span low-level retries.
+    deskInput = false;
     if (input?.stopping) finish(aborted ? "stopped" : "uncertain");
     discard();
     cancelledRun = undefined;

@@ -71,15 +71,42 @@ async function optionalLocal<T>(read: () => Promise<T>) {
   finally { clearTimeout(timer); }
 }
 
-export async function inventory(session: Session, signal: AbortSignal, remove = "") {
-  const { account, view } = session;
-  const proof = await optionalLocal(async () => {
-    const { phone, key } = await identity(account);
-    const fields = ["inky/devices", location.origin, account, view, remove];
+// Only a definite mismatch permits reset. Storage and crypto errors still
+// leave the key untouched and the account controls available.
+async function browserProof({ phone, key }: Identity, fields: string[]) {
+  if (typeof phone !== "string" || !(key instanceof CryptoKey) || key.type !== "private" ||
+      key.algorithm.name !== "ECDSA" || !key.usages.includes("sign")) return null;
+  try {
     const signature = await sign(key, fields);
     const pub = await crypto.subtle.importKey("raw", decode(phone), algorithm, false, ["verify"]);
-    if (await crypto.subtle.verify(signing, pub, decode(signature), bytes(fields))) return { phone, signature };
-  });
+    return await crypto.subtle.verify(signing, pub, decode(signature), bytes(fields)) ? { phone, signature } : null;
+  } catch (error) {
+    if (error instanceof DOMException && ["DataError", "InvalidCharacterError"].includes(error.name)) return null;
+    throw error;
+  }
+}
+
+export async function resetIdentity({ account, view }: Session) {
+  const db = await storage();
+  try {
+    const saved = await db.get("devices", account);
+    if (!saved || await browserProof(saved, ["inky/reset", location.origin, account, view])) throw new Error();
+    const response = await fetch("/api/v1/auth/logout", {
+      method: "POST", headers: { "X-Inky-View": view }, signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) throw new Error();
+    try {
+      const tx = db.transaction("devices", "readwrite");
+      if ((await tx.store.get(account))?.phone === saved.phone) await tx.store.delete(account);
+      await tx.done;
+    } finally { location.replace("/login?error=device"); }
+  } finally { db.close(); }
+}
+
+export async function inventory(session: Session, signal: AbortSignal, remove = "") {
+  const { account, view } = session;
+  const proof = await optionalLocal(async () => browserProof(await identity(account),
+    ["inky/devices", location.origin, account, view, remove]));
   const response = await fetch("/api/v1/pair/devices", {
     method: "POST", signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
     headers: { "Content-Type": "application/json" }, body: JSON.stringify({ view, ...proof, remove }),
@@ -93,7 +120,7 @@ export async function inventory(session: Session, signal: AbortSignal, remove = 
     throw new Error("Signed out");
   }
   const linked = proof && await optionalLocal(() => verifiedLinks(account, proof.phone, result));
-  return { devices: result.devices, linked: linked ?? new Set<string>(), phone: linked && proof?.phone };
+  return { devices: result.devices, linked: linked ?? new Set<string>(), phone: linked && proof?.phone, canReset: proof === null };
 }
 
 async function verifiedLinks(account: string, phone: string, result: Inventory) {

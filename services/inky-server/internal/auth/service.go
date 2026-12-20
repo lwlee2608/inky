@@ -257,12 +257,17 @@ func (s *Service) ListUsers(ctx context.Context, id, key string) ([]sqlc.User, s
 	return users, b.viewID, nil
 }
 
-func (s *Service) SignOut(id string) {
+func (s *Service) SignOut(id, key, view string) bool {
 	if b := s.lookup(id); b != nil {
 		b.mu.Lock()
 		defer b.mu.Unlock()
+		if view != "" && (view != b.viewID || !b.authenticated(key, s.now())) {
+			return false
+		}
 		b.state, b.verifier, b.key = "", "", ""
 		b.githubID = 0
 		b.expires = time.Time{}
+		return true
 	}
+	return view == ""
 }

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { ErrorAlert } from "@/components/error-alert";
-import { inventory } from "@/lib/devices";
+import { inventory, resetIdentity } from "@/lib/devices";
 import type { Session } from "@/lib/scan";
 
 export default function Devices({ session }: { session: Session }) {
@@ -17,6 +17,12 @@ export default function Devices({ session }: { session: Session }) {
     return () => controller.abort();
   }, [session]);
 
+  async function reset() {
+    setBusy(true);
+    try { await resetIdentity(session); }
+    catch { setError(true); setBusy(false); }
+  }
+
   async function confirm() {
     setBusy(true);
     try {
@@ -30,7 +36,10 @@ export default function Devices({ session }: { session: Session }) {
   if (!list) return <p role="status">Checking devices…</p>;
   return <section className="space-y-2 text-left" aria-label="Account devices">
     <h2 className="text-xl">Account devices</h2>
-    {!list.phone && <p className="text-sm">Browser links unavailable. You can still remove devices.</p>}
+    {list.canReset ? <>
+      <p className="text-sm">This browser’s key is invalid. Reset it to sign in and pair again. Other devices won’t change.</p>
+      <Button variant="outline" disabled={busy} onClick={reset}>Reset browser key and sign out</Button>
+    </> : !list.phone && <p className="text-sm">Browser links unavailable. You can still remove devices.</p>}
     {!list.devices.length && <p>No devices yet.</p>}
     {list.devices.map(device => {
       const id = device.public;

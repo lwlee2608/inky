@@ -310,10 +310,9 @@ try {
       await signIn(a);
     }
     if (loss === "privateKey") {
-      await a.getByText(/Browser links unavailable/).waitFor();
-      await a.evaluate(() => new Promise(resolve => { indexedDB.deleteDatabase("inky").onsuccess = () => resolve(); }));
-      await a.reload();
+      await a.getByRole("button", { name: "Reset browser key and sign out" }).click();
       await a.waitForURL("**/login?error=device");
+      assert.equal((await a.request.get(`${origin}/api/v1/auth/session`)).status(), 401);
       await signIn(a);
     }
     await a.getByText("No devices yet.").waitFor();
@@ -440,8 +439,17 @@ try {
   await second.reload();
   const unavailable = second.getByText(/Browser links unavailable/);
   await unavailable.waitFor();
+  assert.equal(await second.getByRole("button", { name: /Reset browser key/ }).count(), 0);
   assert.equal(await linked(second).count(), 0);
   assert.equal(await second.getByText("This browser", { exact: true }).count(), 0);
+  await second.evaluate(() => {
+    crypto.subtle.sign = async () => { throw new DOMException("Temporary", "OperationError"); };
+  });
+  await camera([], second);
+  await unavailable.waitFor();
+  assert.equal(await second.getByRole("button", { name: /Reset browser key/ }).count(), 0);
+  await second.reload();
+  await linked(second).nth(1).waitFor();
   await second.evaluate(() => {
     indexedDB.open = () => { throw new DOMException("Blocked", "SecurityError"); };
   });
@@ -450,6 +458,7 @@ try {
   await pi.wait(/Scan ended/);
   await pi.cancel();
   await unavailable.waitFor();
+  assert.equal(await second.getByRole("button", { name: /Reset browser key/ }).count(), 0);
   assert.equal(await linked(second).count(), 0);
   assert.equal((await list(second)).links.length, 2);
   const removal = second.waitForRequest(request => request.url().endsWith("/pair/devices") && !!request.postDataJSON().remove);

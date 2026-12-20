@@ -152,9 +152,15 @@ func (h *AuthHandler) Logout(c *gin.Context) {
 		c.Status(http.StatusForbidden)
 		return
 	}
-	browser, _ := c.Cookie(loginCookie)
-	h.Auth.SignOut(browser)
-	setCookie(c, sessionCookie, "", -time.Second)
-	setCookie(c, loginCookie, "", -time.Second)
+	browser, key := sessionCookies(c)
+	view := c.GetHeader("X-Inky-View")
+	if !h.Auth.SignOut(browser, key, view) {
+		c.Status(http.StatusUnauthorized)
+		return
+	}
+	if view == "" {
+		setCookie(c, sessionCookie, "", -time.Second)
+		setCookie(c, loginCookie, "", -time.Second)
+	}
 	c.Status(http.StatusNoContent)
 }

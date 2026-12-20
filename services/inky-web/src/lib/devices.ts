@@ -74,11 +74,14 @@ async function optionalLocal<T>(read: () => Promise<T>) {
 // Only a definite mismatch permits reset. Storage and crypto errors still
 // leave the key untouched and the account controls available.
 async function browserProof({ phone, key }: Identity, fields: string[]) {
-  if (typeof phone !== "string" || !(key instanceof CryptoKey) || key.type !== "private" ||
+  if (typeof phone !== "string" || phone.length !== 88 || !(key instanceof CryptoKey) || key.type !== "private" ||
       key.algorithm.name !== "ECDSA" || !key.usages.includes("sign")) return null;
   try {
+    // Match the server's canonical Base64 and uncompressed P-256 format.
+    const raw = decode(phone);
+    if (raw.length !== 65 || raw[0] !== 4 || encode(raw.buffer) !== phone) return null;
+    const pub = await crypto.subtle.importKey("raw", raw, algorithm, false, ["verify"]);
     const signature = await sign(key, fields);
-    const pub = await crypto.subtle.importKey("raw", decode(phone), algorithm, false, ["verify"]);
     return await crypto.subtle.verify(signing, pub, decode(signature), bytes(fields)) ? { phone, signature } : null;
   } catch (error) {
     if (error instanceof DOMException && ["DataError", "InvalidCharacterError"].includes(error.name)) return null;

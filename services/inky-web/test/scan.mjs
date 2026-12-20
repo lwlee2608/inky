@@ -497,6 +497,43 @@ try {
   await second.waitForURL("**/login");
   assert.equal((await second.request.get(`${origin}/api/v1/auth/session`)).status(), 401);
   console.log("Clearing IndexedDB transferred no links; removing the remembered or current phone immediately signed out this browser");
+
+  await signIn(second);
+  // The first inventory retires the revoked key. Start with a valid new one.
+  await second.reload();
+  await second.getByText("Account devices").waitFor();
+  for (const missingPadding of [true, false]) {
+    await second.evaluate(async missingPadding => {
+      const open = indexedDB.open("inky");
+      const db = await new Promise(resolve => { open.onsuccess = () => resolve(open.result); });
+      const tx = db.transaction("devices", "readwrite");
+      const store = tx.objectStore("devices");
+      const device = store.get("42");
+      device.onsuccess = () => {
+        const { phone, key } = device.result;
+        const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        const alias = missingPadding ? phone.slice(0, -1) : phone.slice(0, -2) + alphabet[alphabet.indexOf(phone.at(-2)) + 1] + "=";
+        if (atob(alias) !== atob(phone)) throw new Error("Expected identical decoded bytes");
+        store.put({ phone: alias, key }, "42");
+      };
+      await new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onabort = () => reject(tx.error); });
+      db.close();
+    }, missingPadding);
+    await second.reload();
+    const reset = second.getByRole("button", { name: "Reset browser key and sign out" });
+    await reset.waitFor();
+    assert.equal(await linked(second).count(), 0);
+    assert.equal(await second.getByText("This browser", { exact: true }).count(), 0);
+    if (!missingPadding) {
+      const request = second.waitForRequest(r => r.url().endsWith("/pair/devices") && !!r.postDataJSON().remove);
+      await revoke(await second.getByText(/^Computer /).first().innerText());
+      assert.deepEqual(Object.keys((await request).postDataJSON()).sort(), ["remove", "view"]);
+    }
+    await reset.click();
+    await second.waitForURL("**/login?error=device");
+    await signIn(second);
+  }
+  console.log("Noncanonical browser keys allowed account-only removal and explicit reset");
 } finally {
   await browser?.close();
   await stop();

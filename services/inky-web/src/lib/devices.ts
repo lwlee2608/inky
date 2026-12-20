@@ -44,13 +44,30 @@ export async function approve(device: Identity, fields: string[]) {
   } finally { db.close(); }
 }
 
+// Browser proof is optional only for account management. A blocked database
+// must not prevent removal, and a server denial must never trigger a retry.
+async function optionalLocal<T>(read: () => Promise<T>) {
+  let timer: number | undefined;
+  try {
+    return await Promise.race([read(), new Promise<undefined>(resolve => {
+      timer = window.setTimeout(resolve, 3000);
+    })]);
+  } catch { return undefined; }
+  finally { clearTimeout(timer); }
+}
+
 export async function inventory(session: Session, signal: AbortSignal, remove = "") {
   const { account, view } = session;
-  const { phone, key } = await identity(account);
-  const signature = await sign(key, ["inky/devices", location.origin, account, view, remove]);
+  const proof = await optionalLocal(async () => {
+    const { phone, key } = await identity(account);
+    const fields = ["inky/devices", location.origin, account, view, remove];
+    const signature = await sign(key, fields);
+    const pub = await crypto.subtle.importKey("raw", decode(phone), algorithm, false, ["verify"]);
+    if (await crypto.subtle.verify(signing, pub, decode(signature), bytes(fields))) return { phone, signature };
+  });
   const response = await fetch("/api/v1/pair/devices", {
     method: "POST", signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
-    headers: { "Content-Type": "application/json" }, body: JSON.stringify({ view, phone, signature, remove }),
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify({ view, ...proof, remove }),
   });
   if (response.status === 409) location.replace("/login?error=device");
   if (response.status === 401) location.replace("/login");
@@ -60,6 +77,11 @@ export async function inventory(session: Session, signal: AbortSignal, remove = 
     location.replace("/login");
     throw new Error("Signed out");
   }
+  const linked = proof && await optionalLocal(() => verifiedLinks(account, proof.phone, result));
+  return { devices: result.devices, linked: linked ?? new Set<string>(), phone: linked && proof?.phone };
+}
+
+async function verifiedLinks(account: string, phone: string, result: Inventory) {
   const db = await storage();
   const linked = new Set<string>();
   try {
@@ -76,5 +98,5 @@ export async function inventory(session: Session, signal: AbortSignal, remove = 
       if (await crypto.subtle.verify(signing, peer, decode(link.signature), bytes(pin))) linked.add(link.computer);
     }
   } finally { db.close(); }
-  return { devices: result.devices, linked, phone };
+  return linked;
 }

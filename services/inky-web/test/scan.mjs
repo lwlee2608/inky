@@ -377,7 +377,39 @@ try {
   console.log("Revocation found a re-login even though the browser closed before inventory");
   assert.equal((await list(second)).links.length, 2);
   assert.equal(await linked(second).count(), 2);
+  // Simulate an unreadable pin after a successful proof, then a blocked
+  // database before proof. Neither should hide account controls or show trust.
+  await second.evaluate(() => sessionStorage.setItem("failPins", "1"));
+  await second.addInitScript(() => {
+    if (!sessionStorage.getItem("failPins")) return;
+    sessionStorage.removeItem("failPins");
+    const get = IDBObjectStore.prototype.get;
+    IDBObjectStore.prototype.get = function (key) {
+      if (this.name === "devices" && key !== "42") throw new Error("Unreadable pin");
+      return get.call(this, key);
+    };
+  });
+  await second.reload();
+  const unavailable = second.getByText(/Browser links unavailable/);
+  await unavailable.waitFor();
+  assert.equal(await linked(second).count(), 0);
+  assert.equal(await second.getByText("This browser", { exact: true }).count(), 0);
+  await second.evaluate(() => {
+    indexedDB.open = () => { throw new DOMException("Blocked", "SecurityError"); };
+  });
+  await camera(await pi.invite(), second);
+  await second.getByText(/Scan ended or could not be verified/).waitFor();
+  await pi.wait(/Scan ended/);
+  await pi.cancel();
+  await unavailable.waitFor();
+  assert.equal(await linked(second).count(), 0);
+  assert.equal((await list(second)).links.length, 2);
+  const removal = second.waitForRequest(request => request.url().endsWith("/pair/devices") && !!request.postDataJSON().remove);
   await revoke(await second.getByText(/^Computer /).first().innerText());
+  assert.deepEqual(Object.keys((await removal).postDataJSON()).sort(), ["remove", "view"]);
+  await unavailable.waitFor();
+  assert.equal((await list(second)).links.length, 1);
+  console.log("Unreadable pins hid local trust and blocked storage still allowed account-only removal");
   await fixture("restart");
   await signIn(second);
   await signIn(a);

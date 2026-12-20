@@ -44,6 +44,8 @@ This preview cannot grant trust.
 
 **Verify:** In separate local checks, omit either approval or switch accounts before Pi confirms. Expect no link. Interrupt a valid approval and retry: at most one complete link. Pair two phones to two computers as A. B cannot list or remove A’s devices. Forget one pair in Pi, then revoke a phone from another browser. Verify the phone loses its sessions and links, other pairs survive and stale approvals fail.
 
+**Deferred (review 5):** If Pi stops after writing a new keychain entry but before saving its ID, the unused entry can remain. Track pending IDs for cleanup later. This grants no trust.
+
 ### Slice 3 — See the computer online whenever Pi runs
 
 **Blocked by:** 2

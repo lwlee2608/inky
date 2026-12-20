@@ -30,6 +30,7 @@ export default function Devices({ session }: { session: Session }) {
   if (!list) return <p role="status">Checking devices…</p>;
   return <section className="space-y-2 text-left" aria-label="Account devices">
     <h2 className="text-xl">Account devices</h2>
+    {!list.phone && <p className="text-sm">Browser links unavailable. You can still remove devices.</p>}
     {!list.devices.length && <p>No devices yet.</p>}
     {list.devices.map(device => {
       const id = device.public;

@@ -89,6 +89,8 @@ Steer at the next turn boundary or stop the current run without loss of desk inp
 
 **Verify:** `make -C services/inky-server test-remote CASE=run` — Observe a steer on the next turn. Stop a clean run. With queued input and a desk draft, Stop must refuse and preserve both.
 
+**Known limitation (Pi 1.10.0):** Pi reports queued user text to Inky, but not custom messages that extensions queue with `pi.sendMessage()` during a run. Stop can discard those messages without restoring them to the editor. Wait for Pi to take an extension’s queued message before using Stop.
+
 ### Slice 5 — Answer Pi away from the desk
 
 Answer or cancel a live Ask User form from the approved phone or the desk.

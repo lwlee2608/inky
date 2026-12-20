@@ -128,6 +128,9 @@ async function chat(browser) {
   await text("Earlier prompt").waitFor();
   await text("Done").waitFor();
   assert.equal(await privateText.count(), 0);
+  await beta.type("/name Beta live");
+  await phone.getByRole("button", { name: /Beta live/ }).waitFor();
+  await text("Earlier prompt").waitFor();
   await alpha.type("Check Alpha");
   await text("First fragment").waitFor();
   await select(/Beta/);

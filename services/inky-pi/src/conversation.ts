@@ -39,13 +39,14 @@ function redactSkills(text: string) {
 function recent(ctx: ExtensionContext, live: LiveTool[], partial?: Message) {
   const messages: Conversation["messages"] = [];
   const tools = live.map(item => item.tool);
-  // A call ID can recur. Match each completion once, only against results
-  // appended after the event. Older entries are distinct executions.
-  let overlap = live.filter(item => item.tool.status !== "Running");
+  // A call ID can recur. Match each execution once, only against results
+  // appended after it started. A parent can persist before its child ends.
+  let overlap = live.slice();
   function persisted(id: string, nested: boolean, name: string, status: Tool["status"]) {
     if (typeof name !== "string") return;
     const label = name.slice(0, 40);
-    const match = overlap.findIndex(item => item.id === id && item.nested === nested && item.tool.name === label);
+    const match = overlap.findIndex(item => item.id === id && item.nested === nested && item.tool.name === label &&
+      (item.tool.status !== "Running" || status === "Unfinished"));
     if (match >= 0) overlap.splice(match, 1);
     else tools.push({ name: label, status });
   }
@@ -131,6 +132,9 @@ export function conversation(pi: ExtensionAPI, changed: () => void) {
   let partial: Message | undefined;
   let waiting = false;
   let tools: LiveTool[] = [];
+  // Children can outlive settlement or the eight visible rows. Keep bounded
+  // start markers (not arguments or results) until completion or a branch switch.
+  const children: LiveTool[] = [];
   function clear() {
     tools = [];
     partial = undefined;
@@ -139,17 +143,29 @@ export function conversation(pi: ExtensionAPI, changed: () => void) {
   function tool(event: { toolCallId: string; toolName: string; parentToolCallId?: string }, status: Tool["status"], ctx: ExtensionContext) {
     const id = event.toolCallId, nested = event.parentToolCallId !== undefined;
     const name = event.toolName.slice(0, 40);
-    if (status !== "Running") {
-      const running = tools.findIndex(item => item.id === id && item.nested === nested &&
-        item.tool.name === name && item.tool.status === "Running");
-      if (running >= 0) tools.splice(running, 1);
+    const item = { id, nested, before: ctx.sessionManager.getLeafId(), tool: { name, status } };
+    if (status === "Running") {
+      if (nested) {
+        children.push(item);
+        if (children.length > 256) children.shift();
+      }
+    } else {
+      const pending = nested ? children : tools;
+      const running = pending.findIndex(call => call.id === id && call.nested === nested &&
+        call.tool.name === name && call.tool.status === "Running");
+      if (nested && running < 0) return;
+      if (running >= 0) {
+        const [start] = pending.splice(running, 1);
+        item.before = start.before;
+        if (nested) tools = tools.filter(call => call !== start);
+      }
     }
-    tools.unshift({ id, nested, before: ctx.sessionManager.getLeafId(), tool: { name, status } });
+    tools.unshift(item);
     if (tools.length > 8) tools.pop();
     changed();
   }
   pi.on("agent_start", clear);
-  pi.on("session_tree", clear);
+  pi.on("session_tree", () => { children.length = 0; clear(); });
   pi.on("agent_settled", () => {
     partial = undefined;
     tools = tools.filter(item => item.tool.status !== "Running");

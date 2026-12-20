@@ -21,7 +21,12 @@ test("a fresh signed exchange and exact local approval protect a single ordered 
   const claim = { phone, invitation, view, id };
   const list = [{ id: crypto.randomUUID(), name: "Private name", busy: false, conversation: { messages: ["not requested"] } }];
   const frames = [];
-  const stream = remote(origin, account, desk, nonce, () => list, frame => frames.push(frame));
+  t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+  let deliver;
+  const stream = remote(origin, account, desk, nonce, () => list, frame => {
+    if (deliver) { deliver(frame); deliver = undefined; }
+    else frames.push(frame);
+  });
   t.after(stream.close);
   await stream.receive(claim);
   assert.deepEqual(frames.shift(), { id });
@@ -68,12 +73,38 @@ test("a fresh signed exchange and exact local approval protect a single ordered 
   await stream.receive({ id, exchange, signature: await mobile.sign(["inky/remote/phone", ...bound]), ...choice });
   const chat = frames.shift();
   assert(Buffer.byteLength(JSON.stringify(chat)) < 24576);
-  const plain = await suite.open({ recipientKey, senderPublicKey: peer, enc: decode(chat.enc),
-    info: Buffer.from(JSON.stringify(["inky/remote/list", ...bound])) }, decode(chat.ct));
-  const rows = JSON.parse(Buffer.from(plain).toString());
+  const selected = await suite.createRecipientContext({ recipientKey, senderPublicKey: peer, enc: decode(chat.enc),
+    info: Buffer.from(JSON.stringify(["inky/remote/list", ...bound])) });
+  const open = async frame => JSON.parse(Buffer.from(await selected.open(decode(frame.ct))).toString());
+  const rows = await open(chat);
   assert.equal(rows.length, 16);
   assert.equal(rows[15].id, list[15].id);
   assert.deepEqual(rows.filter(r => r.conversation).map(r => r.conversation), [conversation]);
+
+  async function update(heartbeat = false) {
+    const frame = new Promise(resolve => { deliver = resolve; });
+    if (heartbeat) t.mock.timers.tick(4000);
+    else stream.publish();
+    t.mock.timers.tick(300);
+    return frame;
+  }
+  const alive = await update(true);
+  assert(alive.ct.length < 40);
+  assert.equal(await open(alive), null);
+  list[0].conversation = { messages: ["another terminal changed"] };
+  assert.equal(await open(await update()), null);
+  list[0].busy = true;
+  list[15].conversation = structuredClone(conversation);
+  const summaries = await open(await update());
+  assert.equal(summaries[0].busy, true);
+  assert.equal(summaries[15].unchanged, true);
+  assert(summaries.every(row => !row.conversation));
+  list[15].conversation.waiting = true;
+  const changed = await open(await update());
+  assert.deepEqual(changed[15].conversation, list[15].conversation);
+  assert.equal(await open(await update()), null);
+  list.pop();
+  assert.equal((await open(await update())).length, 15);
   await stream.receive({ id, close: true });
   await stream.receive(claim);
   const fresh = [...fields.slice(0, -1), frames.shift().exchange, exchange];

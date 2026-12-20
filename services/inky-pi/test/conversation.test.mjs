@@ -164,6 +164,42 @@ test("reused parent and nested IDs match only the current executions as results 
   assert(!JSON.stringify(f.read()).includes("private"));
 });
 
+test("a late child replaces its unfinished record even across settlement, but not an older use of its ID", () => {
+  for (const timing of ["live", "settled", "next run"]) {
+    const f = fixture();
+    const parent = { toolName: "script", toolCallId: "private" };
+    const child = { toolName: "read", toolCallId: "private/1", parentToolCallId: "private" };
+    const result = { role: "toolResult", ...parent, nestedCalls: { complete: false, calls: [
+      { id: child.toolCallId, name: child.toolName, status: "unfinished", arguments: { data: "private" } },
+    ] } };
+    f.add(result);
+    f.emit("tool_execution_start", parent);
+    f.emit("tool_execution_start", child);
+    f.emit("tool_execution_end", parent);
+    f.add(result);
+    const statuses = () => f.read().tools.filter(t => t.name === "read").map(t => t.status);
+    assert.deepEqual(statuses(), ["Unfinished", "Running"]);
+    if (timing !== "live") {
+      f.emit("agent_settled");
+      assert.deepEqual(statuses(), ["Unfinished", "Unfinished"]);
+    }
+    if (timing === "next run") f.emit("agent_start");
+    f.add({ role: "assistant", content: [{ type: "text", text: "Reply" }] });
+    f.emit("tool_execution_end", { ...child, isError: timing === "live", result: "private" });
+    assert.deepEqual(statuses(), ["Unfinished", timing === "live" ? "Failed" : "Done"]);
+    assert(!JSON.stringify(f.read()).includes("private"));
+  }
+});
+
+test("a child completing after navigation cannot appear on another branch", () => {
+  const f = fixture();
+  const child = { toolName: "private", toolCallId: "1/1", parentToolCallId: "1" };
+  f.emit("tool_execution_start", child);
+  f.emit("session_tree");
+  f.emit("tool_execution_end", child);
+  assert.deepEqual(f.read().tools, []);
+});
+
 test("oversized text and tool names stay bounded and preserve the latest reply", () => {
   const f = fixture();
   for (let i = 0; i < 100; i++) f.add({ role: "user", content: String(i) });

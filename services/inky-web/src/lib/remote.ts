@@ -37,9 +37,11 @@ async function handshake({ account, view }: Session, link: Link, data: string, s
     info: text.encode(JSON.stringify(["inky/remote/select", ...fields, ours])) }, text.encode(selected)) : undefined;
   let stream: RecipientContext | undefined;
   let initial: string;
+  // Only this authenticated, gap-free stream can refer to its last snapshot.
+  let previous: Share[] | undefined;
   return {
     proof: JSON.stringify({ exchange: ours, signature: proof, ...(choice && { enc: encode(choice.enc), ct: encode(choice.ct) }) }),
-    async open(data: string): Promise<Share[]> {
+    async open(data: string): Promise<Share[] | undefined> {
       const frame = JSON.parse(data);
       if (frame.id !== id) throw new Error();
       if (!stream) {
@@ -50,10 +52,18 @@ async function handshake({ account, view }: Session, link: Link, data: string, s
       // A replay, gap or reordering fails HPKE authentication. Start fresh.
       const raw = await stream.open(decode(frame.ct));
       const list = JSON.parse(new TextDecoder().decode(raw));
+      if (list === null && previous) return; // encrypted heartbeat
       if (!Array.isArray(list) || list.length > 16 || !list.every(item => typeof item.id === "string" &&
           /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(item.id) && typeof item.name === "string" &&
           item.name.length <= 128 && typeof item.busy === "boolean" &&
           (item.conversation === undefined || (item.id === selected && valid(item.conversation))))) throw new Error();
+      for (const item of list) {
+        if (item.unchanged !== true) continue;
+        const chat = previous?.find(row => row.id === selected)?.conversation;
+        if (item.id !== selected || !chat || item.conversation !== undefined) throw new Error();
+        item.conversation = chat;
+      }
+      previous = list;
       return list;
     },
   };
@@ -76,6 +86,7 @@ export function follow(session: Session, link: Link, show: (list?: Share[]) => v
     function end() {
       if (ended) return;
       ended = true;
+      channel = undefined;
       clearInterval(watchdog);
       socket.close();
       if (!stopped) {
@@ -104,7 +115,7 @@ export function follow(session: Session, link: Link, show: (list?: Share[]) => v
           wall = Date.now();
           last = performance.now();
           delay = 1000;
-          show(list);
+          if (list) show(list);
         }
         pending--;
       }).catch(end);

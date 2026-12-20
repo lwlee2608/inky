@@ -1,4 +1,5 @@
 import { Aes128Gcm, CipherSuite, DhkemP256HkdfSha256, HkdfSha256, type SenderContext } from "@hpke/core";
+import { createHash } from "node:crypto";
 import type { Conversation } from "./conversation.ts";
 import { approved, type profile } from "./profile.ts";
 
@@ -7,7 +8,7 @@ type Device = Awaited<ReturnType<typeof profile>>;
 type Frame = { id: string; phone: string; invitation: string; view: string; exchange: string; signature: string; enc?: string; ct?: string; close?: boolean };
 type Reader = {
   phone: string; invitation: string; fields: string[]; keys?: CryptoKeyPair; sender?: SenderContext;
-  selected?: string; sending?: boolean;
+  selected?: string; sending?: boolean; sent?: { list: string; chat?: string };
 };
 const suite = new CipherSuite({ kem: new DhkemP256HkdfSha256(), kdf: new HkdfSha256(), aead: new Aes128Gcm() });
 const encode = (data: ArrayBuffer) => Buffer.from(data).toString("base64");
@@ -15,15 +16,24 @@ const token = (s: string) => typeof s === "string" && /^[A-Z2-7]{26}$/.test(s);
 
 // Fit sixteen summaries and one chat in a 24 KiB frame after HPKE and base64.
 // Only shorten names if the combined frame would overflow.
-function payload(shares: Share[], selected?: string) {
-  const rows = shares.map(({ id, name, busy, conversation }) => ({ id, name, busy,
-    conversation: id === selected ? conversation : undefined }));
+function payload(shares: Share[], reader: Reader) {
+  const rows = shares.map(({ id, name, busy }) => ({ id, name, busy }));
+  const conversation = shares.find(s => s.id === reader.selected)?.conversation;
+  // Keep fingerprints, not an extra copy of each phone's previous chat.
+  const fingerprint = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+  const sent = { list: fingerprint(rows), chat: conversation && fingerprint(conversation) };
+  const same = reader.sent?.chat === sent.chat;
+  // List-only clients always expect an array. A selected stream can acknowledge
+  // liveness with encrypted null, or send just the summaries on a list change.
+  if (reader.selected && same && reader.sent?.list === sent.list) return { bytes: Buffer.from("null"), sent };
+  const selected = rows.find(row => row.id === reader.selected);
+  if (selected && conversation) Object.assign(selected, same ? { unchanged: true } : { conversation });
   const bytes = Buffer.from(JSON.stringify(rows));
-  if (bytes.length <= 18000) return bytes;
+  if (bytes.length <= 18000) return { bytes, sent };
   for (const row of rows) {
     while (Buffer.byteLength(JSON.stringify(row.name)) > 240) row.name = row.name.slice(0, -1);
   }
-  return Buffer.from(JSON.stringify(rows));
+  return { bytes: Buffer.from(JSON.stringify(rows)), sent };
 }
 
 // The helper challenges each reader with a fresh signed exchange key. Neither
@@ -70,13 +80,15 @@ export function remote(origin: string, account: string, device: Device, nonce: s
     reader.sending = true;
     try {
       const shares = list();
-      const ct = await reader.sender.seal(payload(shares, reader.selected));
+      const { bytes, sent } = payload(shares, reader);
+      const ct = await reader.sender.seal(bytes);
       if (readers.get(id) !== reader) return;
       // Don't publish a share removed while sealing. A skipped sequence
       // requires a fresh context, so force this reader to reconnect.
       const current = list();
       if (!pinned(reader) || shares.some(s => !current.some(c => c.id === s.id))) return drop(id);
       send({ id, enc: encode(reader.sender.enc), ct: encode(ct) });
+      reader.sent = sent;
     } catch { if (readers.get(id) === reader) drop(id); }
     finally { reader.sending = false; }
   }

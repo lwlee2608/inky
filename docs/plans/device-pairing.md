@@ -24,7 +24,7 @@
 - **Runtime** — One private TypeScript helper per OS user on macOS and Linux. Use the Go server and web origin, including the local proxy. Leave pi-extensions unchanged. `agent`
 
 ## Progress
-Active: 1 · 3/8 tasks
+Active: 2 · 3/8 tasks
 
 ### Slice 1 — Scan and verify the computer
 This preview cannot grant trust.

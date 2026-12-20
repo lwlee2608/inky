@@ -71,7 +71,7 @@ test("a live session bus without Secret Service permits fallback, but access err
 test("store errors never create a plaintext profile", async t => {
   const dir = fixture(t);
   for (const code of ["NoStorageAccess", "PlatformFailure", "GenericFailure", "MODULE_NOT_FOUND"]) {
-    const fail = () => { throw Object.assign(new Error(), { code }); };
+    const fail = async () => { throw Object.assign(new Error(), { code }); };
     await assert.rejects(profile(dir, origin, undefined, fail), { code });
     await assert.rejects(profile(dir, origin, undefined, async () => ({ setPassword: fail })), { code });
     assert.deepEqual(readdirSync(dir), []);
@@ -102,9 +102,13 @@ test("rotation persists the new credential before deleting the old one and retri
   const store = new Map();
   let failDelete = true;
   const open = async id => ({
-    setPassword: value => store.set(id, value),
-    getPassword: () => store.get(id),
-    deleteCredential() {
+    async setPassword(value) {
+      await new Promise(resolve => setImmediate(resolve));
+      store.set(id, value);
+    },
+    getPassword: async () => store.get(id),
+    async deleteCredential() {
+      await new Promise(resolve => setImmediate(resolve));
       const disk = JSON.parse(readFileSync(join(dir, readdirSync(dir)[0])));
       assert.equal(disk.retired, id);
       assert.notEqual(disk.entry, id);

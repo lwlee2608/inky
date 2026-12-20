@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { closeSync, existsSync, fsyncSync, lstatSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { MessageBus } from "@homebridge/dbus-native";
+import type { AsyncEntry } from "@napi-rs/keyring";
 
 type Pin = { phone: string; invitation: string; account: string };
 type Profile = { computer: string; entry?: string; retired?: string; local?: JsonWebKey; account?: string; pins: Pin[] };
@@ -50,11 +51,11 @@ export async function keyring(id: string) {
     };
     if (!await hasSecretService(sessionBus({ socket: path, authMethods: ["EXTERNAL"] }))) return null;
   }
-  const { Entry } = await import("@napi-rs/keyring");
-  return new Entry("inky.device", id, { linux: { store: "secret-service" } });
+  const { AsyncEntry } = await import("@napi-rs/keyring");
+  return new AsyncEntry("inky.device", id, { linux: { store: "secret-service" } });
 }
 
-export type OpenStore = (id: string) => Promise<{ getPassword(): string | null; setPassword(value: string): void; deleteCredential(): boolean } | null>;
+export type OpenStore = (id: string) => Promise<Pick<AsyncEntry, "getPassword" | "setPassword" | "deleteCredential"> | null>;
 
 export const profilePath = (dir: string, origin: string) => join(dir, createHash("sha256").update(origin).digest("hex") + ".json");
 
@@ -76,7 +77,8 @@ export async function profile(dir: string, origin: string, replace: Profile | un
     state = JSON.parse(readFileSync(file, "utf8"));
     // Never downgrade an existing keychain profile on a transient failure.
     if (state.entry) {
-      const stored = (await open(state.entry))?.getPassword();
+      const entry = await open(state.entry);
+      const stored = await entry?.getPassword();
       if (!stored) throw new Error("Inky keychain entry unavailable");
       jwk = JSON.parse(stored);
     } else jwk = state.local!;
@@ -91,11 +93,11 @@ export async function profile(dir: string, origin: string, replace: Profile | un
     const entry = await open(id);
     if (entry) {
       const value = JSON.stringify(jwk);
-      entry.setPassword(value);
+      await entry.setPassword(value);
       try {
-        if (entry.getPassword() !== value) throw new Error("Inky keychain write failed");
+        if (await entry.getPassword() !== value) throw new Error("Inky keychain write failed");
       } catch (error) {
-        entry.deleteCredential();
+        await entry.deleteCredential();
         throw error;
       }
       state.entry = id;
@@ -113,7 +115,7 @@ export async function profile(dir: string, origin: string, replace: Profile | un
     if (!state.entry || state.retired === state.entry) throw new Error("Invalid key rotation");
     const retired = await open(state.retired);
     if (!retired) throw new Error("Inky keychain unavailable during cleanup");
-    retired.deleteCredential();
+    await retired.deleteCredential();
     delete state.retired;
     save();
   }

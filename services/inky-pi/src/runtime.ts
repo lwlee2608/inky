@@ -19,6 +19,8 @@ export function serve(open: OpenStore) {
   let busy = false;
   let online: ReturnType<typeof presence> | undefined;
   let retry: NodeJS.Timeout | undefined;
+  // Keep profile writes serialized even while an async unlock prompt is open.
+  // The last session's exit timer must never await this promise.
   let loading: Promise<void> | undefined;
   async function resume() {
     clearTimeout(retry);

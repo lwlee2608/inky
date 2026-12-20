@@ -25,6 +25,7 @@ type browser struct {
 	mu              sync.Mutex
 	state, verifier string
 	key             string
+	viewID          string // Non-secret marker to reset admin controls on session changes.
 	githubID        int64
 	expires         time.Time
 }
@@ -131,6 +132,7 @@ func (s *Service) Finish(ctx context.Context, id, state, code string) (string, e
 	}
 	b.state = ""
 	b.key, b.githubID = key, user.ID
+	b.viewID = rand.Text()
 	b.expires = s.now().Add(SessionTTL)
 	return key, nil
 }
@@ -193,22 +195,28 @@ func (s *Service) IsAdmin(githubID int64) bool {
 	return slices.Contains(s.adminIDs, githubID)
 }
 
-func (s *Service) ListUsers(ctx context.Context, id, key string) ([]sqlc.User, error) {
+func (s *Service) ListUsers(ctx context.Context, id, key string) ([]sqlc.User, string, error) {
 	githubID, err := s.sessionID(id, key)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if !s.IsAdmin(githubID) {
-		return nil, ErrNotAdmin
+		return nil, "", ErrNotAdmin
 	}
 	users, err := sqlc.New(s.pool).ListUsers(ctx)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	if _, err := s.sessionID(id, key); err != nil {
-		return nil, err
+	b := s.lookup(id)
+	if b == nil {
+		return nil, "", ErrSignedOut
 	}
-	return users, nil
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.authenticated(key, s.now()) {
+		return nil, "", ErrSignedOut
+	}
+	return users, b.viewID, nil
 }
 
 func (s *Service) SignOut(id string) {

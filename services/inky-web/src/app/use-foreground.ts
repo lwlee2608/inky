@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { flushSync } from "react-dom";
 
-type Result<T> = { data?: T; error?: string; asOf?: string };
+type Result<T> = { data?: T; error?: string; asOf?: string; viewID?: string };
 
 // Never reuse an account or user list after a tab switch or history restore.
 export function useForeground<T>(path: string, method: "GET" | "POST") {
@@ -14,7 +14,7 @@ export function useForeground<T>(path: string, method: "GET" | "POST") {
       active?.abort();
       active = undefined;
       // Clear private content before the browser freezes a history entry.
-      flushSync(() => setResult({}));
+      flushSync(() => setResult(({ viewID }) => ({ viewID })));
     }
 
     async function show() {
@@ -32,7 +32,8 @@ export function useForeground<T>(path: string, method: "GET" | "POST") {
         if (!response.ok) throw new Error();
         const data: T = await response.json();
         const asOf = new Date(response.headers.get("Date") ?? Date.now()).toISOString();
-        if (!signal.aborted) setResult({ data, asOf });
+        const viewID = response.headers.get("X-Inky-View") || undefined;
+        if (!signal.aborted) setResult({ data, asOf, viewID });
       } catch {
         if (!signal.aborted) setResult({ error: "Could not load this page." });
       }

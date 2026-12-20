@@ -21,11 +21,17 @@ const columns = [
 const pageSize = 8;
 
 export default function Users() {
-  const { data: users, error, asOf } = useForeground<User[]>("/api/v1/admin/users", "GET");
+  const { data: users, error, asOf, viewID } = useForeground<User[]>("/api/v1/admin/users", "GET");
   if (error) return <ErrorAlert message={error} retry="/admin" />;
-  if (!users || !asOf) return <p role="status">Checking access…</p>;
+  return (
+    <>
+      {users && asOf ? <Metrics users={users} today={asOf.slice(0, 10)} /> : <p role="status">Checking access…</p>}
+      {(users || viewID) && <Directory key={viewID} users={users} />}
+    </>
+  );
+}
 
-  const today = asOf.slice(0, 10);
+function Metrics({ users, today }: { users: User[]; today: string }) {
   const metrics = [
     ["Registered", users.length, "All accounts"],
     ["Active today", users.filter(user => user.lastVisit?.startsWith(today)).length, "Since 00:00 UTC"],
@@ -33,29 +39,28 @@ export default function Users() {
   ];
 
   return (
-    <>
-      <dl className="arcade-panel grid grid-cols-3 divide-x py-6">
-        {metrics.map(([label, count, hint]) => (
-          <div key={label} className="activity-metric px-2 text-center sm:px-6 sm:text-left">
-            <dt className="text-[11px] font-semibold md:text-sm">{label}</dt>
-            <dd className="my-1 font-display text-[34px] leading-[1.05] font-semibold tracking-[-0.035em] md:text-5xl">
-              {count}
-            </dd>
-            <dd className="text-[11px] text-muted-foreground md:text-xs">{hint}</dd>
-          </div>
-        ))}
-      </dl>
-      <Directory users={users} />
-    </>
+    <dl className="arcade-panel grid grid-cols-3 divide-x py-6">
+      {metrics.map(([label, count, hint]) => (
+        <div key={label} className="activity-metric px-2 text-center sm:px-6 sm:text-left">
+          <dt className="text-[11px] font-semibold md:text-sm">{label}</dt>
+          <dd className="my-1 font-display text-[34px] leading-[1.05] font-semibold tracking-[-0.035em] md:text-5xl">
+            {count}
+          </dd>
+          <dd className="text-[11px] text-muted-foreground md:text-xs">{hint}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 
-function Directory({ users }: { users: User[] }) {
+function Directory({ users }: { users?: User[] }) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
-  const [page, setPage] = useState(0);
+  const [requestedPage, setPage] = useState(0);
   const [sort, setSort] = useState<keyof User>("lastVisit");
   const [desc, setDesc] = useState(true);
+  if (!users) return null;
+
   const term = query.trim().toLowerCase().replace(/^@/, "");
   const matches = users.filter(user => {
     if (!user.username.toLowerCase().includes(term)) return false;
@@ -78,6 +83,8 @@ function Directory({ users }: { users: User[] }) {
     setDesc(sort === key ? !desc : key !== "username");
     setPage(0);
   }
+  const page = Math.min(requestedPage, Math.max(0, Math.ceil(matches.length / pageSize) - 1));
+  if (page !== requestedPage) setPage(page);
   const start = page * pageSize;
   const rows = matches.slice(start, start + pageSize);
 

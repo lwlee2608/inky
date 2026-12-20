@@ -101,7 +101,7 @@ func (h *AuthHandler) account(c *gin.Context, user sqlc.User, err error) {
 
 func (h *AuthHandler) Users(c *gin.Context) {
 	browser, key := sessionCookies(c)
-	users, err := h.Auth.ListUsers(c.Request.Context(), browser, key)
+	users, viewID, err := h.Auth.ListUsers(c.Request.Context(), browser, key)
 	if err != nil {
 		sessionError(c, err)
 		return
@@ -118,6 +118,7 @@ func (h *AuthHandler) Users(c *gin.Context) {
 			"lastVisit": lastVisit, "activeDays": u.ActiveDays,
 		})
 	}
+	c.Header("X-Inky-View", viewID)
 	c.JSON(http.StatusOK, rows)
 }
 

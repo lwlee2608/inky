@@ -138,11 +138,16 @@ try {
   await accountTab.getByText("@operator", { exact: true }).waitFor();
   await fixture("later");
   await admin.click();
-  await page.getByRole("table").waitFor();
+  const search = page.getByRole("searchbox");
+  await search.fill("operator");
   await page.evaluate(() => window.dispatchEvent(new FocusEvent("blur")));
   assert.equal(await page.getByRole("table").count(), 0);
+  assert.equal(await search.count(), 0);
   await focus(page);
-  await page.getByRole("table").waitFor();
+  await search.waitFor();
+  assert.equal(await search.inputValue(), "operator");
+  assert.equal(await page.locator("tbody tr").count(), 1);
+  await search.fill("");
   const rows = await page.locator("tbody tr").evaluateAll((rows) =>
     rows.map((row) => [...row.cells].map((cell) => cell.textContent)));
   assert.deepEqual(rows, [
@@ -171,6 +176,13 @@ try {
   await page.getByRole("table").waitFor();
   await accountTab.goto(`${origin}/app`);
   await accountTab.getByText("@operator", { exact: true }).waitFor();
+  await search.fill("before-rename");
+  await logout.click();
+  await otherLogin.click();
+  await other.getByText("@operator", { exact: true }).waitFor();
+  await focus(page);
+  await search.waitFor();
+  assert.equal(await search.inputValue(), "");
   await holdResult(page, "/api/v1/admin/users");
   await holdResult(accountTab, "/api/v1/auth/visit");
   assert.equal(await page.getByRole("table").count(), 0);

@@ -4,7 +4,10 @@
   "type": "module",
   "pi": { "extensions": ["./src/index.ts"] },
   "engines": { "node": ">=22.19.0" },
-  "scripts": { "check": "tsc --noEmit" },
+  "scripts": {
+    "check": "tsc --noEmit",
+    "test": "node --test --test-timeout=10000 test/*.test.mjs"
+  },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*",
     "@earendil-works/pi-tui": "*"

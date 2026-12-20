@@ -16,6 +16,16 @@ function renderQR(text: string) {
   return rows;
 }
 
+// Preserve local CA trust, never arbitrary Node flags, credentials or TLS bypasses.
+export function helperOptions(origin: string) {
+  const { HOME, NODE_EXTRA_CA_CERTS, NODE_USE_SYSTEM_CA, SSL_CERT_FILE, SSL_CERT_DIR, NODE_OPTIONS } = process.env;
+  const args = [...(NODE_OPTIONS ?? "").split(/\s+/), ...process.execArgv];
+  return {
+    env: { HOME, INKY_ORIGIN: origin, NODE_EXTRA_CA_CERTS, NODE_USE_SYSTEM_CA, SSL_CERT_FILE, SSL_CERT_DIR },
+    execArgv: args.filter(arg => arg === "--use-system-ca" || arg === "--use-openssl-ca"),
+  };
+}
+
 export default function inky(pi: ExtensionAPI) {
   let cancel: (() => void) | undefined;
   pi.on("session_shutdown", () => cancel?.());
@@ -26,11 +36,15 @@ export default function inky(pi: ExtensionAPI) {
         ctx.ui.notify("Set INKY_ORIGIN to your Inky web origin and run /inky in interactive Pi.", "error");
         return;
       }
+      if (process.env.PI_TUI_DEBUG === "1" || process.env.PI_TUI_WRITE_LOG) {
+        ctx.ui.notify("Disable PI_TUI_DEBUG and PI_TUI_WRITE_LOG and restart Pi before scanning.", "error");
+        return;
+      }
       const origin = process.env.INKY_ORIGIN;
       await ctx.ui.custom<void>((tui, theme, kb, done) => {
         let lines = ["Starting Inky…"];
         const child = fork(new URL("./helper.ts", import.meta.url), {
-          env: { HOME: process.env.HOME, INKY_ORIGIN: origin }, execArgv: [], stdio: ["ignore", "ignore", "ignore", "ipc"],
+          ...helperOptions(origin), stdio: ["ignore", "ignore", "ignore", "ipc"],
         });
         let closed = false;
         function close() {

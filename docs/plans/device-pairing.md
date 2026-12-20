@@ -7,6 +7,7 @@
 
 ## Decisions
 - **Interview depth** — Key decisions only.
+- **Build mode** — Orchestrator. Workers and reviewers: `velocirouter/gpt-6.3-astra-fast`, high effort.
 - **Scope** — Pairing and automatic reconnect. No terminal sharing, chat or control.
 - **Phone entry** — Scan inside Inky in a browser or installed app. No install required. Explain that iPhone Safari and the home-screen app need separate pairings.
 - **Confirmation** — Show the account, computer and matching digits on both devices. Require **Link this computer** on the phone before approval in Pi. No code entry.

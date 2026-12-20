@@ -162,7 +162,7 @@ export default function fixture(pi: ExtensionAPI) {
         if (data !== key) return;
         off();
         resolve();
-        if (key === "~") return { consume: true };
+        if (key !== "\x1b") return { consume: true };
       });
       ctx.ui.notify(phase);
     });
@@ -213,6 +213,7 @@ export default function fixture(pi: ExtensionAPI) {
   // These handlers run *after* Inky. Phone messages must skip the first
   // hook and reserve their run before entering the slow startup hook.
   pi.on("input", async (event, ctx) => {
+    if (event.text === "Preparing desk steer") await pause(ctx, "Preparing after Inky", "^");
     if (race && event.source === "extension") {
       ctx.ui.notify("Unexpected phone input hook");
       await sleep(800);

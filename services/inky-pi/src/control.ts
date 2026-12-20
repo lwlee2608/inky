@@ -37,6 +37,7 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
   let run = randomUUID();
   let waiting = false, compacting = false;
   let signal: AbortSignal | undefined;
+  let deskInput = false;
   type Pending = { command: Command; source?: Submission; timer: NodeJS.Timeout; deadline: number;
     dequeue?: () => void; unwatch?: () => void; competing?: boolean; stopping?: boolean; confirm?: (ok: boolean) => void };
   let input: Pending | undefined;
@@ -56,6 +57,7 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
     return !waiting && !compacting && !ctx.hasPendingMessages() && ctx.ui.getEditorText() === "";
   }
   function valid(request: Command, ctx: ExtensionContext) {
+    if (request.action === "stop" && deskInput) return false;
     return !input?.competing && !!share && !!grant && validCommand(request, share, run, grant) && safe(ctx);
   }
   function active(ctx: ExtensionContext) {
@@ -171,10 +173,12 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
   let omit: (() => void) | undefined;
   pi.on("input", event => {
     if (input) input.competing = true;
-    // Hold desk submissions, not extension input that Pi may be awaiting.
-    if (event.source !== "interactive" || !event.streamingBehavior || !cycle) return;
-    if (cycle.stopping) return cycle.idle;
-    if (!cycle.startup) return;
+    if (event.source !== "interactive" || !event.streamingBehavior) return;
+    // Later input hooks can still be preparing text after the editor clears.
+    // Pi gives no completion signal, so refuse Stop for the rest of this run.
+    deskInput = true;
+    if (cycle?.stopping) return cycle.idle;
+    if (!cycle?.startup) return;
     const { idle } = cycle;
     finish("rejected"); // unblock confirmation before waiting for settlement
     return idle;
@@ -210,6 +214,7 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
   });
   pi.on("agent_start", (_, ctx) => {
     trackRun();
+    deskInput = false;
     signal = ctx.signal;
     const source = advance(cycle?.startup, "prepared");
     if (source) {

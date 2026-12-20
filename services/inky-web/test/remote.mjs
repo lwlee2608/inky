@@ -713,6 +713,21 @@ async function run(browser) {
   assert.equal(await text("Change direction").count(), 1);
   console.log("run: one steer reached the next model turn, stayed in the same run and returned in chat after reload");
 
+  await desk.type("Hold run for preparation");
+  await button("Stop").waitFor();
+  await desk.type("Preparing desk steer");
+  await desk.wait(/Preparing after Inky/);
+  await button("Stop").click();
+  await phone.getByText(/Stop rejected/).waitFor();
+  desk.send("-l", "^");
+  await desk.wait(/Steering: Preparing desk steer/);
+  desk.send("-l", "~");
+  await text("Preparing desk steer").waitFor();
+  await desk.wait(/Settled 2 · Model requests 4/);
+  await button(/Redirect.*Idle/).waitFor();
+  assert.equal(await text("Preparing desk steer").count(), 1);
+  console.log("run: Stop refused during a later input hook and Pi took the desk steer once");
+
   await phone.getByRole("textbox", { name: "Prompt Pi" }).fill("Hold run two");
   await button("Send prompt").click();
   await phone.getByText("Prompt started.").waitFor();
@@ -723,10 +738,10 @@ async function run(browser) {
   await desk.type("During Stop");
   await desk.wait(/Desk submission during Stop/);
   desk.send("-l", "~");
-  await desk.wait(/Settled 2 · Model requests 3 · Aborted/);
+  await desk.wait(/Settled 3 · Model requests 5 · Aborted/);
   await desk.wait(/Resumed safely: During Stop/);
   await phone.getByText("Run stopped.").waitFor();
-  await desk.wait(/Settled 3 · Model requests 4/);
+  await desk.wait(/Settled 4 · Model requests 6/);
   await text("During Stop").waitFor();
   assert.equal(await text("During Stop").count(), 1);
   await button(/Redirect.*Idle/).waitFor();
@@ -745,7 +760,7 @@ async function run(browser) {
   assert.equal(await text("Separate desk draft").count(), 0);
   desk.send("-l", "~");
   await text("Queued at desk").waitFor();
-  assert((await desk.wait(/Settled 4 · Model requests 6/)).includes("Separate desk draft"));
+  assert((await desk.wait(/Settled 5 · Model requests 8/)).includes("Separate desk draft"));
   assert.equal(await text("Queued at desk").count(), 1);
   console.log("run: Stop refused with desk input, Pi consumed the queue once and kept the separate draft");
 }

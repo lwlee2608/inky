@@ -160,6 +160,39 @@ test("stop waits for an aborted settlement and never reports a different run as 
   }
 });
 
+test("Stop refuses a desk submission in a later input hook until a fresh run", async () => {
+  for (const streamingBehavior of ["steer", "followUp"]) {
+    const f = fixture();
+    f.start();
+    assert.equal(f.emit("input", { source: "interactive", streamingBehavior }), undefined);
+    // A later hook is still preparing the input: no draft or queue yet.
+    const attempt = async () => {
+      const id = crypto.randomUUID();
+      const delivery = f.execute({ ...stop, id });
+      f.remote.reply(id, "grant", true);
+      await delivery;
+      assert.deepEqual(f.receipts.shift(), { id, status: "rejected" });
+      assert(!f.ctx.signal.aborted);
+    };
+    await attempt();
+    f.ctx.pending = "desk";
+    await attempt();
+    f.ctx.pending = undefined;
+    await f.user("desk");
+    await attempt(); // no reliable signal that every input hook finished
+    f.settle();
+    await flush();
+    f.start();
+    const id = crypto.randomUUID();
+    const delivery = f.execute({ ...stop, id });
+    f.remote.reply(id, "grant", true);
+    await delivery;
+    assert(f.ctx.signal.aborted);
+    f.settle();
+    assert.deepEqual(f.receipts, [{ id, status: "stopped" }]);
+  }
+});
+
 test("desk submissions wait for Stop cleanup, even after the receipt expires", async t => {
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 100000 });
   for (const streamingBehavior of ["steer", "followUp"]) {
@@ -171,7 +204,6 @@ test("desk submissions wait for Stop cleanup, even after the receipt expires", a
       const refused = await f.execute(stop);
       assert.deepEqual(f.receipts.shift(), { id: refused, status: "rejected" });
       assert.equal(f.ctx.pending, "before stop");
-      assert.equal(f.emit("input", desk), undefined);
       f.ctx.pending = undefined;
       const id = crypto.randomUUID();
       const delivery = f.execute({ ...stop, id });

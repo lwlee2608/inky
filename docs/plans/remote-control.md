@@ -25,7 +25,7 @@
 
 ## Progress
 
-Active: 4 · 11/13 tasks
+Active: 5 · 11/13 tasks
 
 ### Slice 1 — See which terminals are shared
 

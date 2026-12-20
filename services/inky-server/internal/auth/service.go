@@ -28,6 +28,7 @@ type browser struct {
 	viewID          string // Non-secret marker to reset admin controls on session changes.
 	githubID        int64
 	expires         time.Time
+	sessionWallEnd  time.Time
 }
 
 type Service struct {
@@ -134,11 +135,20 @@ func (s *Service) Finish(ctx context.Context, id, state, code string) (string, e
 	b.key, b.githubID = key, user.ID
 	b.viewID = rand.Text()
 	b.expires = s.now().Add(SessionTTL)
+	// UTC drops Go's monotonic reading, which can pause during system sleep.
+	b.sessionWallEnd = b.expires.UTC()
 	return key, nil
 }
 
 func (b *browser) authenticated(key string, now time.Time) bool {
-	return key != "" && b.key == key && now.Before(b.expires)
+	if key == "" || b.key != key {
+		return false
+	}
+	if !now.Before(b.expires) || !now.Before(b.sessionWallEnd) {
+		b.key = "" // Never reactivate an expired session after a clock correction.
+		return false
+	}
+	return true
 }
 
 func (s *Service) sessionID(id, key string) (int64, error) {

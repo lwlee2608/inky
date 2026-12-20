@@ -199,6 +199,18 @@ try {
   assert(altered);
   assert(!(await pi.wait(/Scan ended/)).includes("Code:"));
   console.log("Replacing the phone public key prevented comparison");
+  await pi.cancel();
+
+  // Expire the browser session with 119 seconds left on the invitation.
+  assert((await fetch(`${provider}/last-second`, { method: "POST", signal: AbortSignal.timeout(3000) })).ok);
+  await camera(await pi.invite(), stale);
+  await stale.getByText(/^\d{8}$/).waitFor();
+  assert((await fetch(`${provider}/session-end`, { method: "POST", signal: AbortSignal.timeout(3000) })).ok);
+  await stale.getByText(/Scan ended or could not be verified/).waitFor();
+  await pi.wait(/Scan ended/);
+  const denied = await stale.context().request.get(`${origin}/api/v1/pair/phone`, { headers: { Origin: origin } });
+  assert.equal(denied.status(), 401);
+  console.log("Session expiry closed a live comparison and denied new scans with retained cookies");
 } finally {
   await browser?.close();
   await stop();

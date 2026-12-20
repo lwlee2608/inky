@@ -97,6 +97,12 @@ func browserCheck(t *testing.T, script string) {
 				return
 			}
 			json.NewEncoder(w).Encode(map[string]any{"id": githubID, "login": username})
+		case "/last-second":
+			now = first.Add(24*time.Hour - time.Second)
+			w.WriteHeader(204)
+		case "/session-end":
+			now = first.Add(24*time.Hour)
+			w.WriteHeader(204)
 		case "/late":
 			now = now.Add(118 * time.Second)
 			w.WriteHeader(204)

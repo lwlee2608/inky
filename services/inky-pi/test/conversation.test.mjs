@@ -8,6 +8,7 @@ function fixture() {
   let leaf = null;
   const events = new EventEmitter();
   const ctx = { sessionManager: {
+    getLeafId: () => leaf,
     getLeafEntry: () => leaf && entries.get(leaf),
     getEntry: id => entries.get(id),
   } };
@@ -114,6 +115,53 @@ test("recent tool statuses survive runs and follow the active branch without raw
   f.add({ role: "user", content: "Different" }, root);
   f.emit("session_tree");
   assert.deepEqual(f.read().tools, []);
+});
+
+test("nested history shows only names and states, bounded across existing and new runs", () => {
+  const f = fixture();
+  const calls = Array.from({ length: 10 }, (_, i) => ({
+    id: `private/${i}`, name: `task${i}`, status: i === 8 ? "error" : i === 9 ? "unfinished" : "ok",
+    arguments: { path: "private file" }, error: "private error",
+  }));
+  f.add({ role: "toolResult", toolCallId: "private", toolName: "parent", content: "private result",
+    nestedCalls: { calls, complete: false } });
+  const expected = [
+    ...[3, 4, 5, 6, 7].map(i => ({ name: `task${i}`, status: "Done" })),
+    { name: "task8", status: "Failed" }, { name: "task9", status: "Unfinished" }, { name: "parent", status: "Done" },
+  ];
+  assert.deepEqual(f.read().tools, expected);
+  f.emit("agent_start");
+  assert.deepEqual(f.read().tools, expected);
+  assert(!JSON.stringify(f.read()).includes("private"));
+});
+
+test("reused parent and nested IDs match only the current executions as results persist", () => {
+  const f = fixture();
+  const parent = { toolName: "check", toolCallId: "private" };
+  const child = { toolName: "read", toolCallId: "private/1", parentToolCallId: "private" };
+  const result = { role: "toolResult", ...parent, content: "private", nestedCalls: { complete: true, calls: [
+    { id: child.toolCallId, name: child.toolName, status: "error", error: "private", arguments: { data: "private" } },
+  ] } };
+  const pair = [{ name: "read", status: "Failed" }, { name: "check", status: "Done" }];
+  f.add(result);
+  f.add(result);
+  const previous = [...pair, ...pair];
+  assert.deepEqual(f.read().tools, previous);
+  for (let i = 0; i < 2; i++) {
+    f.emit("tool_execution_start", parent);
+    f.emit("tool_execution_start", child);
+    assert.deepEqual(f.read().tools, [...previous, { name: "check", status: "Running" }, { name: "read", status: "Running" }]);
+    f.emit("tool_execution_end", { ...child, isError: true, result: "private" });
+    f.emit("tool_execution_end", parent);
+    previous.push(...pair);
+    assert.deepEqual(f.read().tools, previous);
+    f.add(result);
+    assert.deepEqual(f.read().tools, previous);
+  }
+  f.emit("agent_settled");
+  f.emit("agent_start");
+  assert.deepEqual(f.read().tools, previous);
+  assert(!JSON.stringify(f.read()).includes("private"));
 });
 
 test("oversized text and tool names stay bounded and preserve the latest reply", () => {

@@ -4,7 +4,7 @@ import type { Session } from "./scan";
 
 export type Conversation = {
   messages: { role: "user" | "assistant"; text: string }[];
-  tools: { name: string; status: "Running" | "Done" | "Failed" }[];
+  tools: { name: string; status: "Running" | "Done" | "Failed" | "Unfinished" }[];
   waiting: boolean;
   truncated: boolean;
 };
@@ -15,7 +15,7 @@ function valid(chat: Conversation) {
     Array.isArray(chat.messages) && chat.messages.length <= 24 && chat.messages.every(m =>
       (m.role === "user" || m.role === "assistant") && typeof m.text === "string") &&
     Array.isArray(chat.tools) && chat.tools.length <= 8 && chat.tools.every(t =>
-      typeof t.name === "string" && t.name.length <= 40 && ["Running", "Done", "Failed"].includes(t.status));
+      typeof t.name === "string" && t.name.length <= 40 && ["Running", "Done", "Failed", "Unfinished"].includes(t.status));
 }
 
 const suite = new CipherSuite({ kem: new DhkemP256HkdfSha256(), kdf: new HkdfSha256(), aead: new Aes128Gcm() });

@@ -2,12 +2,14 @@ import { parseSkillBlock, type ExtensionAPI, type ExtensionContext, type Message
 
 export interface Conversation {
   messages: { role: "user" | "assistant"; text: string }[];
-  tools: { name: string; status: "Running" | "Done" | "Failed" }[];
+  tools: { name: string; status: "Running" | "Done" | "Failed" | "Unfinished" }[];
   waiting: boolean;
   truncated: boolean;
 }
 
 type Message = MessageUpdateEvent["message"];
+type Tool = Conversation["tools"][number];
+type LiveTool = { id: string; nested: boolean; before: string | null; tool: Tool };
 
 // Restoring a queue joins expanded skills, plain prompts and the editor draft.
 // Scan before truncation and hide the whole message if boundaries are unclear.
@@ -34,9 +36,19 @@ function redactSkills(text: string) {
 
 // Walk back from the leaf, never through sibling branches. Budget escaped UTF-8,
 // not characters: even one pasted message can exceed the entire relay frame.
-function recent(ctx: ExtensionContext, live: Map<string, Conversation["tools"][number]>, partial?: Message) {
+function recent(ctx: ExtensionContext, live: LiveTool[], partial?: Message) {
   const messages: Conversation["messages"] = [];
-  const tools = new Map([...live].reverse());
+  const tools = live.map(item => item.tool);
+  // A call ID can recur. Match each completion once, only against results
+  // appended after the event. Older entries are distinct executions.
+  let overlap = live.filter(item => item.tool.status !== "Running");
+  function persisted(id: string, nested: boolean, name: string, status: Tool["status"]) {
+    if (typeof name !== "string") return;
+    const label = name.slice(0, 40);
+    const match = overlap.findIndex(item => item.id === id && item.nested === nested && item.tool.name === label);
+    if (match >= 0) overlap.splice(match, 1);
+    else tools.push({ name: label, status });
+  }
   // Leave room for eight escaped tool names plus sixteen share summaries.
   let remaining = 10300;
   let scan = 512 * 1024;
@@ -91,43 +103,56 @@ function recent(ctx: ExtensionContext, live: Map<string, Conversation["tools"][n
   const session = ctx.sessionManager;
   let entry = session.getLeafEntry();
   for (let i = 0; entry && i < 256; i++) {
+    const { id } = entry;
+    if (overlap.length) overlap = overlap.filter(item => item.before !== id);
     if (entry.type === "message") {
       const { message } = entry;
-      if (message.role === "toolResult" && tools.size < 8 && !tools.has(message.toolCallId) && typeof message.toolName === "string") {
-        tools.set(message.toolCallId, { name: message.toolName.slice(0, 40), status: message.isError ? "Failed" : "Done" });
+      if (message.role === "toolResult" && tools.length < 8) {
+        persisted(message.toolCallId, false, message.toolName, message.isError ? "Failed" : "Done");
+        const calls = message.nestedCalls?.calls ?? [];
+        for (let j = calls.length - 1; j >= 0 && j >= calls.length - 256 && tools.length < 8; j--) {
+          const call = calls[j];
+          persisted(call.id, true, call.name, call.status === "ok" ? "Done" : call.status === "error" ? "Failed" : "Unfinished");
+        }
       } else if (message.role === "user" || message.role === "assistant") {
         if (remaining > 40 && messages.length < 24) add(message);
         else {
           truncated = true;
-          if (tools.size === 8) break;
+          if (tools.length === 8) break;
         }
       }
     }
     entry = entry.parentId ? session.getEntry(entry.parentId) : undefined;
   }
-  return { messages: messages.reverse(), tools: [...tools.values()].reverse(), truncated: truncated || !!entry };
+  return { messages: messages.reverse(), tools: tools.reverse(), truncated: truncated || !!entry };
 }
 
 export function conversation(pi: ExtensionAPI, changed: () => void) {
   let partial: Message | undefined;
   let waiting = false;
-  const tools = new Map<string, Conversation["tools"][number]>();
+  let tools: LiveTool[] = [];
   function clear() {
-    tools.clear();
+    tools = [];
     partial = undefined;
     changed();
   }
-  function tool(id: string, name: string, status: Conversation["tools"][number]["status"]) {
-    tools.delete(id);
-    tools.set(id, { name: name.slice(0, 40), status });
-    if (tools.size > 8) tools.delete(tools.keys().next().value!);
+  function tool(event: { toolCallId: string; toolName: string; parentToolCallId?: string }, status: Tool["status"], ctx: ExtensionContext) {
+    const id = event.toolCallId, nested = event.parentToolCallId !== undefined;
+    const name = event.toolName.slice(0, 40);
+    if (status !== "Running") {
+      const running = tools.findIndex(item => item.id === id && item.nested === nested &&
+        item.tool.name === name && item.tool.status === "Running");
+      if (running >= 0) tools.splice(running, 1);
+    }
+    tools.unshift({ id, nested, before: ctx.sessionManager.getLeafId(), tool: { name, status } });
+    if (tools.length > 8) tools.pop();
     changed();
   }
   pi.on("agent_start", clear);
   pi.on("session_tree", clear);
   pi.on("agent_settled", () => {
     partial = undefined;
-    for (const [id, item] of tools) if (item.status === "Running") tools.delete(id);
+    tools = tools.filter(item => item.tool.status !== "Running");
     changed();
   });
   pi.on("message_update", ({ message, assistantMessageEvent: event }) => {
@@ -143,8 +168,8 @@ export function conversation(pi: ExtensionAPI, changed: () => void) {
     // Pi persists the finalized message after this hook; read it on the next flush.
     changed();
   });
-  pi.on("tool_execution_start", e => tool(e.toolCallId, e.toolName, "Running"));
-  pi.on("tool_execution_end", e => tool(e.toolCallId, e.toolName, e.isError ? "Failed" : "Done"));
+  pi.on("tool_execution_start", (event, ctx) => tool(event, "Running", ctx));
+  pi.on("tool_execution_end", (event, ctx) => tool(event, event.isError ? "Failed" : "Done", ctx));
   pi.on("ui_prompt_start", () => { waiting = true; changed(); });
   pi.on("ui_prompt_end", () => { waiting = false; changed(); });
   pi.on("session_info_changed", changed);

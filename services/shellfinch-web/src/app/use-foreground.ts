@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { flushSync } from "react-dom";
 
-type Result<T> = { data?: T; error?: string };
+type Result<T> = { data?: T; error?: string; asOf?: string };
 
 // Never reuse an account or user list after a tab switch or history restore.
 export function useForeground<T>(path: string, method: "GET" | "POST") {
@@ -31,7 +31,8 @@ export function useForeground<T>(path: string, method: "GET" | "POST") {
         }
         if (!response.ok) throw new Error();
         const data: T = await response.json();
-        if (!signal.aborted) setResult({ data });
+        const asOf = new Date(response.headers.get("Date") ?? Date.now()).toISOString();
+        if (!signal.aborted) setResult({ data, asOf });
       } catch {
         if (!signal.aborted) setResult({ error: "Could not load this page." });
       }

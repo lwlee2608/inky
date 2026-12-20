@@ -3,6 +3,9 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
+  --font-sans: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+  --radius-md: 10px;
+  --radius-xl: 18px;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -25,14 +28,14 @@
 
 :root {
   color-scheme: dark;
-  --background: #101113;
+  --background: #121212;
   --foreground: #fafafa;
-  --card: #191a1e;
-  --primary: #ffc667;
-  --muted: #27282d;
-  --muted-foreground: #b1b2ba;
+  --card: #202020;
+  --primary: #8dcaff;
+  --muted: #303030;
+  --muted-foreground: #bcbcbc;
   --destructive: #ff9595;
-  --border: #35363c;
+  --border: #373737;
 }
 
 @layer base {

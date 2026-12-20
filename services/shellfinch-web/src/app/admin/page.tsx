@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, Bird } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import Users from "./users";
 
@@ -10,12 +10,23 @@ export const metadata: Metadata = {
 
 export default function AdminPage() {
   return (
-    <main className="max-w-5xl space-y-5">
-      <Button asChild size="sm" variant="link" className="px-0 has-[>svg]:px-0">
-        <a href="/app"><ArrowLeft aria-hidden /> Back to the app</a>
-      </Button>
-      <h1>Registered users</h1>
-      <Users />
-    </main>
+    <>
+      <header className="border-b">
+        <div className="mx-auto flex h-16 max-w-6xl items-center gap-3 px-5">
+          <a href="/" className="flex items-center gap-2 text-lg font-semibold tracking-[-0.045em]">
+            <Bird className="size-6 text-primary" aria-hidden /> Shellfinch
+          </a>
+          <span className="hidden text-sm text-muted-foreground sm:inline">/</span>
+          <span className="hidden text-sm text-muted-foreground sm:inline">Admin console</span>
+          <Button asChild variant="link" className="ml-auto px-0 has-[>svg]:px-0">
+            <a href="/app"><ArrowLeft aria-hidden /> Back to the app</a>
+          </Button>
+        </div>
+      </header>
+      <main className="max-w-6xl space-y-7 py-8 sm:py-10">
+        <h1 className="text-[clamp(32px,4vw,46px)] leading-[1.12] tracking-[-0.05em]">User activity</h1>
+        <Users />
+      </main>
+    </>
   );
 }

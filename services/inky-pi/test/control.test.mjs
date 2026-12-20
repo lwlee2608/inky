@@ -231,6 +231,28 @@ test("desk submissions wait for Stop cleanup, even after the receipt expires", a
   }
 });
 
+test("a deferred run accepts steering while earlier Stop submissions still wait for idle", async () => {
+  const f = fixture();
+  f.start();
+  const id = crypto.randomUUID();
+  const delivery = f.execute({ ...stop, id });
+  f.remote.reply(id, "grant", true);
+  await delivery;
+  const desk = { source: "interactive", streamingBehavior: "steer" };
+  let resumed = false;
+  const held = f.emit("input", desk).then(() => { resumed = true; });
+  f.beginSettlement();
+  // Pi starts a deferred action before it resolves the original idle wait.
+  f.start();
+  assert.equal(f.emit("input", desk), undefined);
+  await flush();
+  assert(!resumed);
+  f.settle();
+  await held;
+  assert(resumed);
+  assert.deepEqual(f.receipts, [{ id, status: "stopped" }]);
+});
+
 for (const command of [steer, stop]) {
   test(`${command.action} requires an active, matching and unblocked run`, async () => {
     const f = fixture();

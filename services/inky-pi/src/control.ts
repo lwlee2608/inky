@@ -214,6 +214,8 @@ export function control(pi: ExtensionAPI, send: (frame: object) => boolean) {
   });
   pi.on("agent_start", (_, ctx) => {
     trackRun();
+    // Deferred actions can start a new run before the old idle wait resolves.
+    if (cycle) cycle.stopping = false;
     deskInput = false;
     signal = ctx.signal;
     const source = advance(cycle?.startup, "prepared");

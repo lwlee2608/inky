@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { createConnection } from "node:net";
 import { fileURLToPath } from "node:url";
 import { local, messages } from "./local.ts";
@@ -87,7 +88,7 @@ export default function inky(pi: ExtensionAPI) {
 export function registerInky(pi: ExtensionAPI, helper: URL, connect = attach) {
   let cancel: (() => void) | undefined;
   let session: ReturnType<typeof attach> | undefined;
-  let shared: { ctx: ExtensionContext; timer: NodeJS.Timeout; name?: string; busy?: boolean } | undefined;
+  let shared: { id: string; ctx: ExtensionContext; timer: NodeJS.Timeout; name?: string; busy?: boolean } | undefined;
   function end(lost = false) {
     if (!shared) return;
     const { ctx, timer } = shared;
@@ -103,7 +104,7 @@ export function registerInky(pi: ExtensionAPI, helper: URL, connect = attach) {
     if (shared.name === name && shared.busy === busy) return;
     shared.name = name;
     shared.busy = busy;
-    if (!session?.send({ name, busy })) end(true);
+    if (!session?.send({ id: shared.id, name, busy })) end(true);
   }
   pi.on("session_info_changed", update);
   pi.on("agent_start", update);
@@ -142,9 +143,10 @@ export function registerInky(pi: ExtensionAPI, helper: URL, connect = attach) {
       if (action === "share") {
         if (shared) return ctx.ui.notify("Already sharing this terminal.", "info");
         if (!active.ready) return ctx.ui.notify("Helper unavailable. Retry /inky share.", "warning");
+        const id = randomUUID();
         // Manual compaction and branch summaries can change isIdle without agent events.
-        shared = { ctx, timer: setInterval(update, 500).unref() };
-        ctx.ui.setWidget("inky", ["● Shared with linked phones · Read-only · /inky unshare"]);
+        shared = { id, ctx, timer: setInterval(update, 500).unref() };
+        ctx.ui.setWidget("inky", [`● Shared with linked phones · Read-only · #${id.slice(0, 8)} · /inky unshare`]);
         update();
         return;
       }

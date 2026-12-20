@@ -56,7 +56,12 @@ async function list(browser) {
   await pi.wait(/Phone forgotten/);
   await pi.cancel();
   await pi.type("/name Next release");
+  const deskID = async desk => {
+    const pattern = /Read-only · (#[0-9a-f]{8})/;
+    return (await desk.wait(pattern)).match(pattern)[1];
+  };
   await pi.command(" share");
+  const releaseID = await deskID(pi);
   await shared(b, "Next release");
   await a.context().setOffline(false);
   await online(a).waitFor({ timeout: 15000 });
@@ -71,6 +76,7 @@ async function list(browser) {
   await b.context().setOffline(false);
   await online(b).waitFor({ timeout: 15000 });
   await shared(b, "After reconnect");
+  await terminals(b).getByText(releaseID, { exact: true }).waitFor();
   assert((await b.request.post(`${origin}/api/v1/auth/logout`, { headers: { Origin: origin } })).ok());
   await b.waitForURL("**/login");
   await signIn(b);
@@ -78,6 +84,22 @@ async function list(browser) {
   await pi.type("/new");
   await empty(b);
   console.log("list: reconnected with live state, signed in again without a scan, and cleared the list on a session switch");
+
+  await privatePi.type("/new");
+  await pi.command(" share");
+  const first = await deskID(pi);
+  assert.notEqual(first, releaseID);
+  await privatePi.command(" share");
+  const second = await deskID(privatePi);
+  assert.notEqual(first, second);
+  const row = id => terminals(b).getByRole("listitem").filter({ hasText: id });
+  for (const id of [first, second]) await row(id).getByText("Untitled", { exact: true }).waitFor();
+  for (const desk of [pi, privatePi]) await desk.type("/name Same name");
+  for (const id of [first, second]) await row(id).getByText("Same name", { exact: true }).waitFor();
+  await privatePi.type("Desk activity");
+  await row(second).getByText("Busy").waitFor();
+  await row(first).getByText("Idle").waitFor();
+  console.log("list: matching desk and phone IDs distinguished two unnamed shares, then two with the same name");
 }
 
 let browser;

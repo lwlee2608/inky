@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, unlinkSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { join } from "node:path";
@@ -59,9 +58,13 @@ export function serve(open: OpenStore) {
         const current = shares.get(client);
         if (message.unshare) shares.delete(client);
         else {
-          const { name, busy } = message;
-          if (typeof name !== "string" || name.length > 128 || typeof busy !== "boolean" || (!current && shares.size >= 16)) return client.destroy();
-          shares.set(client, { id: current?.id ?? randomUUID(), name, busy });
+          const { id, name, busy } = message;
+          if (typeof name !== "string" || name.length > 128 || typeof busy !== "boolean" ||
+              typeof id !== "string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(id)) return client.destroy();
+          // The displayed prefix must identify one live share on this computer.
+          if (current && current.id !== id) return client.destroy();
+          if (!current && (shares.size >= 16 || [...shares.values()].some(s => s.id.startsWith(id.slice(0, 8))))) return client.destroy();
+          shares.set(client, { id, name, busy });
         }
         online?.update();
         return;

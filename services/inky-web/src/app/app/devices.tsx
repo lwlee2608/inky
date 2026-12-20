@@ -45,7 +45,10 @@ function Terminals({ session, link }: { session: Session; link: Link }) {
     {!shares ? <p role="status">Checking shared terminals…</p> : !shares.length ? <p>No shared terminals.</p> : <>
       <h3 className="font-medium">Shared terminals · Read-only</h3>
       <ul className="space-y-1">{shares.map(share => <li key={share.id} className="flex justify-between gap-2">
-        <bdi className="min-w-0 wrap-anywhere">{share.name}</bdi>
+        <div className="min-w-0">
+          <bdi className="wrap-anywhere">{share.name}</bdi>{" "}
+          <span className="font-mono text-xs text-muted-foreground">#{share.id.slice(0, 8)}</span>
+        </div>
         <span className={share.busy ? "text-primary" : "text-muted-foreground"}>{share.busy ? "Busy" : "Idle"}</span>
       </li>)}</ul>
     </>}

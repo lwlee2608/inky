@@ -53,12 +53,15 @@ test("compaction and branch summaries update shared status without agent events"
   const before = samples;
   t.mock.timers.tick(1000);
   assert.equal(samples, before);
+  const { id } = frames[0];
+  assert.match(id, /^[0-9a-f]{8}-/);
   assert.deepEqual(frames, [
-    ...[true, false, true, false].map(busy => ({ name: "Desk", busy })),
+    ...[true, false, true, false].map(busy => ({ id, name: "Desk", busy })),
     { unshare: true },
   ]);
   for (const end of [lost, hooks.session_shutdown]) {
     await command("share", ctx);
+    assert.notEqual(frames.at(-1).id, id);
     const count = samples;
     end();
     t.mock.timers.tick(1000);

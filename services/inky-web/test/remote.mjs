@@ -351,7 +351,7 @@ async function chat(browser) {
   await text("After reload").waitFor();
   const failure = phone.getByText("Could not sign out. Please try again.");
   const marker = () => phone.evaluate(() => sessionStorage.getItem("inky:logout-failed"));
-  for (const from of ["drawer", "offline", "wide", "wide-offline", "unknown-offline", "devices"]) {
+  for (const from of ["drawer", "offline", "wide", "wide-offline", "unknown-offline", "stale-offline", "devices"]) {
     const unknown = from === "unknown-offline";
     if (unknown) await phone.evaluate(() => localStorage.removeItem("inky:last-terminal"));
     const landscape = from.startsWith("wide");
@@ -359,6 +359,17 @@ async function chat(browser) {
     if (landscape) {
       await phone.setViewportSize(wide);
       await button("Scan QR code").waitFor();
+    }
+    if (from === "stale-offline") {
+      await background();
+      const other = await phone.context().newPage();
+      assert((await other.request.post(`${origin}/api/v1/auth/logout`, { headers: { Origin: origin } })).ok());
+      await signIn(other);
+      await other.close();
+      await phone.evaluate(() => {
+        const prior = JSON.parse(localStorage.getItem("inky:last-terminal"));
+        sessionStorage.setItem("inky:logout-failed", prior.view);
+      });
     }
     if (offlineVisit) {
       await phone.route("**/api/v1/auth/visit", route => route.abort());
@@ -371,8 +382,9 @@ async function chat(browser) {
     await phone.route("**/api/v1/auth/logout", route => route.fulfill({ status: 503 }), { times: 1 });
     await button("Sign out").click();
     await failure.waitFor();
+    await button("Sign out").waitFor();
     assert.equal(await phone.evaluate(() => localStorage.getItem("inky:last-terminal")), null);
-    assert.equal(await marker() === "", unknown);
+    assert.equal(await marker() === "", offlineVisit);
     if (offlineVisit) {
       await phone.unroute("**/api/v1/auth/visit");
       await phone.getByRole("link", { name: "Retry" }).click();

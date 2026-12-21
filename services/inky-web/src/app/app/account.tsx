@@ -44,8 +44,8 @@ export default function Account() {
 
   async function signOut() {
     setSigningOut(true);
-    const previous = forgetOnLogout();
-    const attempted = view ?? previous ?? failedView ?? "";
+    forgetOnLogout();
+    const attempted = view ?? "";
     // Preserve the block across reloads, including an interrupted retry.
     try { sessionStorage.setItem(failureKey, attempted); } catch { /* Storage is optional. */ }
     try {

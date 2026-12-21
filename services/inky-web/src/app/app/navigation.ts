@@ -11,12 +11,7 @@ const last = "inky:last-terminal";
 export function forgetOnLogout() {
   // A failed visit may leave no session to match. Discard the pointer
   // anyway, even if the tab closes before logout completes.
-  try {
-    const value = localStorage.getItem(last);
-    localStorage.removeItem(last);
-    const view = JSON.parse(value ?? "null")?.view;
-    if (typeof view === "string") return view;
-  } catch { /* Storage is optional. */ }
+  try { localStorage.removeItem(last); } catch { /* Storage is optional. */ }
 }
 
 export function recall({ account, view }: Pick<Session, "account" | "view">): Choice | undefined {

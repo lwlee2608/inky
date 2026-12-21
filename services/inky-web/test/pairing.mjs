@@ -95,7 +95,7 @@ export function pairing(browser) {
   async function approve(phone, computer) {
     await compare(phone, computer);
     await phone.getByRole("button", { name: "Link this computer" }).click();
-    await phone.getByText(/Wait for Confirm here in Pi.*Then press Enter in Pi/).waitFor();
+    await phone.getByText(/Wait for Pi to ask you to confirm the link.*press the key shown in Pi.*Enter by default/).waitFor();
     const ready = await computer.wait(/press Enter to link/);
     assert(ready.includes("Confirm here in Pi"));
   }

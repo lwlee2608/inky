@@ -68,28 +68,24 @@ function Chat({ chat, hidden, mobile }: { chat: Conversation; hidden: boolean; m
     pinned.current = node.scrollHeight - node.scrollTop - node.clientHeight < (narrow ? 2 : 24);
     mark.current = narrow && !pinned.current ? bookmark(node) : undefined;
   }
-  function followBottom() {
+  function reconcile(narrow: boolean) {
     const node = panel.current;
-    if (node && pinned.current) node.scrollTop = node.scrollHeight;
+    if (!node?.clientHeight) return;
+    if (pinned.current) node.scrollTop = node.scrollHeight;
+    if (narrow) trackPosition(node, narrow);
   }
   useLayoutEffect(() => {
-    const node = panel.current;
-    if (!node || hidden) return;
-    if (pinned.current) followBottom();
-    else if (mobile) {
-      if (mark.current) restore(node, mark.current);
-      mark.current = bookmark(node);
-    }
+    if (hidden) return;
+    if (mobile && !pinned.current && mark.current) restore(panel.current!, mark.current);
+    reconcile(mobile);
   }, [chat, hidden, mobile]);
   useLayoutEffect(() => {
     if (!mobile || hidden) return;
-    // The keyboard and control approval can resize the panel without a new message.
+    // The keyboard can resize the panel; opening or closing tools resizes its contents.
     const node = panel.current!;
-    const observer = new ResizeObserver(() => {
-      followBottom();
-      trackPosition(node, mobile);
-    });
+    const observer = new ResizeObserver(() => reconcile(mobile));
     observer.observe(node);
+    observer.observe(node.firstElementChild!);
     return () => observer.disconnect();
   }, [hidden, mobile]);
   const notice = chat.truncated && <p className="text-xs text-muted-foreground">Showing recent text only. Some history was cut.</p>;
@@ -105,17 +101,19 @@ function Chat({ chat, hidden, mobile }: { chat: Conversation; hidden: boolean; m
   </div>);
   // Keep activity in the same scroll area, above the text we follow.
   if (mobile && tools) messages.splice(chat.messages.at(-1)?.role === "assistant" ? -1 : messages.length, 0,
-    <details key="tools" onToggle={followBottom}>
+    <details key="tools">
       <summary className="cursor-pointer py-3 text-sm text-muted-foreground">Tool details ({chat.tools.length})</summary>
       {tools}
     </details>);
   return <section aria-label="Conversation" hidden={hidden} className="space-y-2 pt-2">
     {!mobile && notice}
-    <div ref={panel} tabIndex={0} className="max-h-[50svh] space-y-3 overflow-y-auto rounded-md border bg-background p-3"
+    <div ref={panel} tabIndex={0} className="max-h-[50svh] overflow-y-auto rounded-md border bg-background p-3"
       onScroll={({ currentTarget }) => { if (!hidden) trackPosition(currentTarget, mobile); }}>
-      {mobile && notice}
-      {!chat.messages.length && <p className="text-muted-foreground">No messages yet.</p>}
-      {messages}
+      <div className="space-y-3">
+        {mobile && notice}
+        {!chat.messages.length && <p className="text-muted-foreground">No messages yet.</p>}
+        {messages}
+      </div>
     </div>
     {chat.waiting && !chat.questionnaire && <p role="status" className="text-primary">Pi needs input at the desk.</p>}
     {!mobile && tools}

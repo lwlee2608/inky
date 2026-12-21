@@ -346,6 +346,25 @@ async function chat(browser) {
   assert.equal(await view.getByText(/First fragment/).count(), 1);
   await view.getByText(/Tool details/).click();
   await view.getByText(/local_check · Done/).waitFor();
+  // Leave just enough room for the collapsed chat, then read from the top.
+  await phone.setViewportSize(keyboard);
+  await inView(button("Menu"));
+  const overflow = await panel.evaluate(node => node.scrollHeight - node.clientHeight);
+  await phone.setViewportSize({ ...keyboard, height: keyboard.height + overflow - 10 });
+  await inView(button("Menu"));
+  await panel.evaluate(node => { node.scrollTop = 0; });
+  await inView(button("Menu"));
+  assert(await gap() > 2);
+  await view.getByText(/Tool details/).click();
+  await inView(button("Menu"));
+  assert.equal(await gap(), 0);
+  await alpha.type("After collapse");
+  await text("After collapse").waitFor();
+  await phone.getByText(/Live · Idle/).waitFor();
+  assert(await panel.evaluate(node => node.scrollHeight > node.clientHeight));
+  assert(await gap() < 2);
+  await phone.setViewportSize(mobile.viewport);
+  console.log("chat: collapsing tools to fit the panel resumed following the next reply");
   assert.equal(await text("Pi needs input at the desk.").count(), 0);
   assert.equal(await privateText.count(), 0);
   await background();

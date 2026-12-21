@@ -62,22 +62,23 @@ function restore(panel: HTMLElement, mark: NonNullable<ReturnType<typeof bookmar
 function Chat({ chat, hidden, mobile }: { chat: Conversation; hidden: boolean; mobile: boolean }) {
   const panel = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
+  const width = useRef(0);
   const mark = useRef<ReturnType<typeof bookmark>>(undefined);
   function trackPosition(node: HTMLElement, narrow: boolean) {
     if (!node.clientHeight) return;
     pinned.current = node.scrollHeight - node.scrollTop - node.clientHeight < (narrow ? 2 : 24);
     mark.current = narrow && !pinned.current ? bookmark(node) : undefined;
   }
-  function reconcile(narrow: boolean) {
+  function reconcile(narrow: boolean, contentChanged = false) {
     const node = panel.current;
     if (!node?.clientHeight) return;
     if (pinned.current) node.scrollTop = node.scrollHeight;
+    else if (narrow && mark.current && (contentChanged || width.current !== node.clientWidth)) restore(node, mark.current);
+    width.current = node.clientWidth;
     if (narrow) trackPosition(node, narrow);
   }
   useLayoutEffect(() => {
-    if (hidden) return;
-    if (mobile && !pinned.current && mark.current) restore(panel.current!, mark.current);
-    reconcile(mobile);
+    if (!hidden) reconcile(mobile, true);
   }, [chat, hidden, mobile]);
   useLayoutEffect(() => {
     if (!mobile || hidden) return;
@@ -108,7 +109,10 @@ function Chat({ chat, hidden, mobile }: { chat: Conversation; hidden: boolean; m
   return <section aria-label="Conversation" hidden={hidden} className="space-y-2 pt-2">
     {!mobile && notice}
     <div ref={panel} tabIndex={0} className="max-h-[50svh] overflow-y-auto rounded-md border bg-background p-3"
-      onScroll={({ currentTarget }) => { if (!hidden) trackPosition(currentTarget, mobile); }}>
+      onScroll={({ currentTarget }) => {
+        // A reflow can fire scroll before ResizeObserver restores the old anchor.
+        if (!hidden && (!mobile || currentTarget.clientWidth === width.current)) trackPosition(currentTarget, mobile);
+      }}>
       <div className="space-y-3">
         {mobile && notice}
         {!chat.messages.length && <p className="text-muted-foreground">No messages yet.</p>}

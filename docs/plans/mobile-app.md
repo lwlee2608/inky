@@ -183,6 +183,8 @@ Use Back and reopen the form. Pi must receive no response. Test submit and cance
 Verify that readers cannot act and that the first valid response closes the form on all devices.
 Scroll back during a reply. Text stays in place. Expand tool activity. Check that code stays within the screen.
 
+**Limitation:** If history cuts off an opening code fence, Markdown can misformat the rest of the reply because Pi does not mark individual messages as truncated.
+
 ## Demo
 
 After final verification, the agent runs `make -C services/inky-server test-remote CASE=demo` locally.

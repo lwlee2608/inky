@@ -1520,6 +1520,30 @@ async function run(browser) {
   await phone.setViewportSize({ ...keyboard, height: 300 });
   await desk.type("Long history");
   await text("History ends").waitFor();
+  await panel.evaluate(node => { node.scrollTop = node.scrollHeight; });
+  await inView(prompt);
+  assert(await atBottom());
+  for (const width of [330, 430]) {
+    await phone.setViewportSize({ width, height: 300 });
+    await inView(prompt);
+    assert(await atBottom());
+  }
+  await panel.evaluate(node => { node.scrollTop = node.scrollHeight / 2; });
+  await inView(prompt);
+  for (const width of [330, 390]) {
+    const point = await panel.evaluateHandle(node => {
+      const { left, top, width, height } = node.getBoundingClientRect();
+      const range = document.caretRangeFromPoint(left + width / 2, top + height / 2);
+      range.setEnd(range.startContainer, range.startOffset + 1);
+      return range;
+    });
+    const y = await point.evaluate(range => range.getBoundingClientRect().top);
+    await phone.setViewportSize({ width, height: 300 });
+    await inView(prompt);
+    assert.equal(await point.evaluate(range => range.getBoundingClientRect().top), y);
+    await point.dispose();
+  }
+  console.log("run: narrower and wider layouts kept the bottom or the same visible character");
   const code = chat.locator("pre").first();
   await code.evaluate(node => node.scrollIntoView({ block: "start" }));
   await panel.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));

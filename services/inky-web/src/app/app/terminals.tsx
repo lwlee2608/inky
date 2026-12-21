@@ -52,7 +52,10 @@ function restore(panel: HTMLElement, mark: NonNullable<ReturnType<typeof bookmar
       const range = document.createRange();
       range.setStart(node, offset);
       range.setEnd(node, offset + 1);
-      panel.scrollTop += range.getBoundingClientRect().top - panel.getBoundingClientRect().top - mark.y;
+      const rect = range.getBoundingClientRect();
+      const bounds = panel.getBoundingClientRect();
+      const y = Math.max(0, Math.min(mark.y, Math.floor(bounds.height - rect.height)));
+      panel.scrollTop += rect.top - bounds.top - y;
       return;
     }
     offset -= length;

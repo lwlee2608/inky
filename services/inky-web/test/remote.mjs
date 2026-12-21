@@ -1530,7 +1530,12 @@ async function run(browser) {
   }
   await panel.evaluate(node => { node.scrollTop = node.scrollHeight / 2; });
   await inView(prompt);
-  for (const width of [330, 390]) {
+  for (const size of [{ width: 330, height: 300 }, { width: 390, height: 300 }, { width: 740, height: 360 }]) {
+    const rotation = size.width === 740;
+    if (rotation) {
+      await phone.setViewportSize({ width: 360, height: 740 });
+      await inView(prompt);
+    }
     const point = await panel.evaluateHandle(node => {
       const { left, top, width, height } = node.getBoundingClientRect();
       const range = document.caretRangeFromPoint(left + width / 2, top + height / 2);
@@ -1538,12 +1543,17 @@ async function run(browser) {
       return range;
     });
     const y = await point.evaluate(range => range.getBoundingClientRect().top);
-    await phone.setViewportSize({ width, height: 300 });
+    await phone.setViewportSize(size);
     await inView(prompt);
-    assert.equal(await point.evaluate(range => range.getBoundingClientRect().top), y);
+    const rect = await point.evaluate(range => range.getBoundingClientRect());
+    const bounds = await panel.boundingBox();
+    assert(rect.top >= bounds.y && rect.bottom <= bounds.y + bounds.height);
+    if (!rotation) assert.equal(rect.top, y);
     await point.dispose();
   }
-  console.log("run: narrower and wider layouts kept the bottom or the same visible character");
+  await phone.setViewportSize({ ...keyboard, height: 300 });
+  await inView(prompt);
+  console.log("run: resizing and rotation kept the bottom or the same visible character");
   const code = chat.locator("pre").first();
   await code.evaluate(node => node.scrollIntoView({ block: "start" }));
   await panel.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));

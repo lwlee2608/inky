@@ -1,16 +1,18 @@
+import { randomUUID } from "node:crypto";
 import { parseSkillBlock, type ExtensionAPI, type ExtensionContext, type MessageUpdateEvent } from "@earendil-works/pi-coding-agent";
 import { promptType, steerType } from "./control.ts";
 import type { Questionnaire } from "./questions.ts";
 
 export interface Conversation {
   questionnaire?: Questionnaire;
-  messages: { role: "user" | "assistant"; text: string }[];
+  messages: { id: string; role: "user" | "assistant"; text: string }[];
   tools: { name: string; status: "Running" | "Done" | "Failed" | "Unfinished" }[];
   waiting: boolean;
   truncated: boolean;
 }
 
 type Message = MessageUpdateEvent["message"];
+const historyLimit = 256;
 type Tool = Conversation["tools"][number];
 type LiveTool = { id: string; nested: boolean; before: string | null; tool: Tool };
 type PendingResult = { record: WeakRef<object>; execution: LiveTool };
@@ -40,7 +42,8 @@ function redactSkills(text: string) {
 
 // Walk back from the leaf, never through sibling branches. Budget escaped UTF-8,
 // not characters: even one pasted message can exceed the entire relay frame.
-function recent(ctx: ExtensionContext, live: LiveTool[], pending: PendingResult[], remaining: number, partial?: Message) {
+function recent(ctx: ExtensionContext, live: LiveTool[], pending: PendingResult[], remaining: number,
+  messageId: (source: object) => string, partial?: { id: string; message: Message }) {
   const messages: Conversation["messages"] = [];
   const tools = live.map(item => item.tool);
   // A call ID can recur. Match each execution once, only against results
@@ -56,7 +59,7 @@ function recent(ctx: ExtensionContext, live: LiveTool[], pending: PendingResult[
   }
   let scan = 512 * 1024;
   let truncated = false;
-  function add(message: Message) {
+  function add(message: Message, id: string) {
     const { role } = message;
     // Raw legacy entries can lack content before Pi normalizes the transcript.
     if ((role !== "user" && role !== "assistant") || message.content == null) return;
@@ -86,7 +89,7 @@ function recent(ctx: ExtensionContext, live: LiveTool[], pending: PendingResult[
       if (content.length > 256) truncated = true;
     }
     if (!text) return;
-    const size = (length: number) => Buffer.byteLength(JSON.stringify({ role, text: text.slice(text.length - length) })) + 1;
+    const size = (length: number) => Buffer.byteLength(JSON.stringify({ id, role, text: text.slice(text.length - length) })) + 1;
     let length = Math.min(remaining, text.length);
     if (size(length) > remaining) {
       let low = 0, high = length;
@@ -100,18 +103,18 @@ function recent(ctx: ExtensionContext, live: LiveTool[], pending: PendingResult[
     if (length < text.length) truncated = true;
     if (length > 0) {
       remaining -= size(length);
-      messages.push({ role, text: text.slice(-length).replace(/^[\uDC00-\uDFFF]/, "�") });
+      messages.push({ id, role, text: text.slice(-length).replace(/^[\uDC00-\uDFFF]/, "�") });
     } else remaining = 0;
   }
-  if (partial) add(partial);
+  if (partial) add(partial.message, partial.id);
   const session = ctx.sessionManager;
   let entry = session.getLeafEntry();
-  for (let i = 0; entry && i < 256; i++) {
+  for (let i = 0; entry && i < historyLimit; i++) {
     const { id } = entry;
     if (overlap.length) overlap = overlap.filter(item => item.before !== id);
     if (entry.type === "custom_message" && (entry.customType === promptType || entry.customType === steerType) && entry.details === "accepted" &&
         entry.display && typeof entry.content === "string") {
-      if (remaining > 40 && messages.length < 24) add({ role: "user", content: entry.content, timestamp: 0 });
+      if (remaining > 40 && messages.length < 24) add({ role: "user", content: entry.content, timestamp: 0 }, messageId(entry));
       else truncated = true;
     } else if (entry.type === "message") {
       const { message } = entry;
@@ -130,7 +133,7 @@ function recent(ctx: ExtensionContext, live: LiveTool[], pending: PendingResult[
           }
         }
       } else if (message.role === "user" || message.role === "assistant") {
-        if (remaining > 40 && messages.length < 24) add(message);
+        if (remaining > 40 && messages.length < 24) add(message, messageId(message));
         else {
           truncated = true;
           if (tools.length === 8) break;
@@ -143,7 +146,16 @@ function recent(ctx: ExtensionContext, live: LiveTool[], pending: PendingResult[
 }
 
 export function conversation(pi: ExtensionAPI, changed: () => void) {
-  let partial: Message | undefined;
+  // Keep session and provider identifiers private. Weak keys don't retain history.
+  const ids = new WeakMap<object, string>();
+  function messageId(source: object) {
+    const id = ids.get(source);
+    if (id) return id;
+    const next = randomUUID();
+    ids.set(source, next);
+    return next;
+  }
+  let partial: { id: string; message: Message } | undefined;
   let waiting = false;
   let tools: LiveTool[] = [];
   // Children can outlive settlement or the eight visible rows. Keep bounded
@@ -153,6 +165,7 @@ export function conversation(pi: ExtensionAPI, changed: () => void) {
   // unchanged. Bind before persistence, even if nobody is watching yet.
   const pendingResults: PendingResult[] = [];
   pi.on("message_start", ({ message }) => {
+    partial = undefined;
     if (message.role !== "toolResult") return;
     for (const call of message.nestedCalls?.calls ?? []) {
       if (call.status !== "unfinished") continue;
@@ -201,13 +214,18 @@ export function conversation(pi: ExtensionAPI, changed: () => void) {
   });
   pi.on("message_update", ({ message, assistantMessageEvent: event }) => {
     if (message.role !== "assistant" || (event.type !== "text_delta" && event.type !== "text_end")) return;
-    partial = message;
+    partial = { id: partial && !ids.has(partial.message) ? partial.id : randomUUID(), message };
     changed();
   });
   pi.on("message_end", ({ message }) => {
     if (message.role === "assistant") {
       if (!partial && !message.content?.some(block => block.type === "text")) return;
-      partial = undefined;
+      // Later hooks may delay persistence. Keep the final object visible once,
+      // even if a snapshot runs before Pi appends that same object to history.
+      if (partial) {
+        ids.set(message, partial.id);
+        partial.message = message;
+      }
     } else if (message.role !== "user" && !(message.role === "custom" && message.customType === promptType)) return;
     // Pi persists the finalized message after this hook; read it on the next flush.
     changed();
@@ -218,9 +236,21 @@ export function conversation(pi: ExtensionAPI, changed: () => void) {
   pi.on("ui_prompt_end", () => { waiting = false; changed(); });
   pi.on("session_info_changed", changed);
   return (ctx: ExtensionContext, questionnaire?: Questionnaire): Conversation => {
+    // Once saved, read the reply in branch order: a steer may already follow it.
+    if (partial && ids.has(partial.message)) {
+      const session = ctx.sessionManager;
+      let entry = session.getLeafEntry();
+      for (let i = 0; entry && i < historyLimit; i++) {
+        if (entry.type === "message" && entry.message === partial.message) {
+          partial = undefined;
+          break;
+        }
+        entry = entry.parentId ? session.getEntry(entry.parentId) : undefined;
+      }
+    }
     // Reserve space for the entire live form, including previews, before chat.
     const form = waiting && questionnaire ? { questionnaire } : undefined;
     const remaining = 10300 - (form ? Buffer.byteLength(JSON.stringify(form)) : 0);
-    return { ...recent(ctx, tools, pendingResults, remaining, partial), waiting, ...form };
+    return { ...recent(ctx, tools, pendingResults, remaining, messageId, partial), waiting, ...form };
   };
 }

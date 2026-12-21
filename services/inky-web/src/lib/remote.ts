@@ -10,7 +10,7 @@ export type Response = { cancelled: true } | {
 };
 export type Conversation = {
   questionnaire?: Questionnaire;
-  messages: { role: "user" | "assistant"; text: string }[];
+  messages: { id?: string; role: "user" | "assistant"; text: string }[];
   tools: { name: string; status: "Running" | "Done" | "Failed" | "Unfinished" }[];
   waiting: boolean;
   truncated: boolean;
@@ -39,9 +39,15 @@ function valid(chat: Conversation) {
         optional(q.header) && (q.multiSelect === undefined || typeof q.multiSelect === "boolean") && Array.isArray(q.options) &&
         q.options.length >= 2 && q.options.length <= 8 && q.options.every(o => typeof o.label === "string" &&
           optional(o.description) && optional(o.preview))))) return false;
+  const ids = new Set<string>();
   return typeof chat.waiting === "boolean" && typeof chat.truncated === "boolean" &&
-    Array.isArray(chat.messages) && chat.messages.length <= 24 && chat.messages.every(m =>
-      (m.role === "user" || m.role === "assistant") && typeof m.text === "string") &&
+    Array.isArray(chat.messages) && chat.messages.length <= 24 && chat.messages.every(m => {
+      if (m.id !== undefined) {
+        if (typeof m.id !== "string" || !m.id || m.id.length > 36 || ids.has(m.id)) return false;
+        ids.add(m.id);
+      }
+      return (m.role === "user" || m.role === "assistant") && typeof m.text === "string";
+    }) &&
     Array.isArray(chat.tools) && chat.tools.length <= 8 && chat.tools.every(t =>
       typeof t.name === "string" && t.name.length <= 40 && ["Running", "Done", "Failed", "Unfinished"].includes(t.status));
 }

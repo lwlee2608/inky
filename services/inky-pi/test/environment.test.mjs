@@ -207,7 +207,9 @@ test("streaming hooks never read history or queue helper writes and unshare canc
   t.mock.timers.tick(250);
   assert.equal(reads, 2);
   assert.equal(frames.length, 2);
-  assert.deepEqual(frames[1].conversation.messages, [{ role: "assistant", text: "999" }]);
+  const [{ id }] = frames[1].conversation.messages;
+  assert.match(id, /^[\da-f-]{36}$/);
+  assert.deepEqual(frames[1].conversation.messages, [{ id, role: "assistant", text: "999" }]);
   delta("cancelled");
   await command("unshare", ctx);
   t.mock.timers.tick(1000);

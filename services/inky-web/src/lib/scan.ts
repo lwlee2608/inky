@@ -8,7 +8,7 @@ export type Comparison = { computer: string; phone: string; digits: string; appr
 const suite = new CipherSuite({ kem: new DhkemP256HkdfSha256(), kdf: new HkdfSha256(), aead: new Aes128Gcm() });
 const text = new TextEncoder();
 
-export function compare(qr: string, session: Session, signal: AbortSignal, show: (result?: Comparison | "refresh") => void) {
+export function compare(qr: string, session: Session, signal: AbortSignal, show: (result?: Comparison | { refresh: string }) => void) {
   const match = /^INKY1 ([A-Z2-7]{26}) ([\w-]{43})$/.exec(qr);
   if (!match) return show();
   const [, id, secret] = match;
@@ -28,7 +28,7 @@ export function compare(qr: string, session: Session, signal: AbortSignal, show:
     ended = true;
     clearTimeout(timer);
     clearInterval(wakeCheck);
-    if (!signal.aborted) show(sent ? "refresh" : undefined);
+    if (!signal.aborted) show(sent ? { refresh: id } : undefined);
     socket.close();
   }
   async function confirm(event: MessageEvent, fields: string[], signature: string) {

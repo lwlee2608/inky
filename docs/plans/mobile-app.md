@@ -23,6 +23,7 @@ Keep the first valid Ask User response final.
 - **Reset** — Restore only after fresh checks of the same sign-in, link and live share. Never open another share as a fallback. `agent`
 - **Navigation** — Use a menu button and swipe drawer. Group shares by computer. Keep Account devices → Shared terminals reachable. `agent`
 - **Chat** — Use one scroll area. Treat Markdown as untrusted text. Block raw HTML and automatic remote loads. `agent`
+- **Reading position** — Pi keeps the same message ID from the first live update through save. On mobile, use the visible message ID and its vertical offset. Older Pi versions can omit IDs.
 
 ## Mobile layouts
 
@@ -143,7 +144,7 @@ Only **Cancel questionnaire** sends a cancellation to Pi.
 
 ## Progress
 
-Active: 2 · 4/8 tasks
+Active: none · 8/8 tasks
 
 ### Slice 1 — Find, switch and resume terminals
 

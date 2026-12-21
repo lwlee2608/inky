@@ -4,7 +4,7 @@ import { follow, validText, type Conversation, type Share, type Submit } from "@
 import type { Action, Outcome } from "@/lib/prompt-result";
 import { Button } from "@/components/ui/button";
 import Questions from "./questions";
-import { MobileChatHeader } from "./mobile";
+import { MobileChatHeader, type ComputerName } from "./mobile";
 import Reply from "./reply";
 import { useChatViewport, useSwipe, type Navigation } from "./navigation";
 import type { Session } from "@/lib/scan";
@@ -151,7 +151,7 @@ function Controls({ share, submit, result, action, value, change, mobile }: {
   </form>;
 }
 
-type Props = { computerName: string;
+type Props = { computerName: ComputerName;
   session: Session; link: Link; selected?: string; select: (id?: string) => void; nav?: Navigation;
   draft?: Draft; setDraft: React.Dispatch<React.SetStateAction<Draft | undefined>> };
 

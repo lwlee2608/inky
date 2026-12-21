@@ -174,7 +174,17 @@ async function chat(browser) {
   await phone.getByText("No messages yet.").waitFor();
   assert.equal(await phone.evaluate(() => window.stopWatchingNames()), undefined);
   const header = phone.locator(".mobile-chat header");
-  assert(names.includes(await header.locator("bdi").first().innerText()));
+  async function checkComputerId(id) {
+    await phone.setViewportSize({ width: 320, height: 640 });
+    const label = header.getByText(id);
+    await inView(label);
+    assert(await label.evaluate(node => node.scrollWidth <= node.clientWidth), "Computer ID is clipped");
+    await phone.setViewportSize(mobile.viewport);
+  }
+  const label = await header.innerText();
+  const laptop = names.find(name => label.includes(name.slice(-8)));
+  assert(laptop);
+  await checkComputerId(laptop.slice(-8));
   second.close();
   const offline = phone.getByText("Offline", { exact: true });
   await offline.waitFor();
@@ -222,7 +232,9 @@ async function chat(browser) {
   await text("Earlier prompt").waitFor();
   await text("Done").waitFor();
   assert.equal(await view.locator("[data-message]").count(), 0);
-  await header.getByText(/^Computer /).waitFor();
+  const fallback = (await header.innerText()).match(/Computer\s+([A-Za-z0-9+/]{8})/);
+  assert(fallback);
+  await checkComputerId(fallback[1]);
   assert.equal(await privateText.count(), 0);
   await beta.type("/name Beta live");
   await menu(phone);

@@ -132,8 +132,9 @@ export default function Devices({ session, choice, setChoice, draft, setDraft, m
       const link = list.linked.get(id);
       const hostname = link && hosts.get(link.invitation);
       const short = id.slice(2, 10);
-      const fallback = `${device.kind === "computer" ? "Computer" : "Phone"} ${short}`;
-      const name = hostname && counts.get(hostname.toLowerCase()) !== 1 ? `${hostname} · ${short}` : hostname ?? fallback;
+      const label = hostname ?? (device.kind === "computer" ? "Computer" : "Phone");
+      const suffix = !hostname ? short : counts.get(hostname.toLowerCase()) === 1 ? undefined : `· ${short}`;
+      const name = suffix ? `${label} ${suffix}` : label;
       if (!manage && !link) return null;
       const selected = link && choice?.account === session.account && choice.view === session.view &&
         choice.invitation === link.invitation ? choice.id : undefined;
@@ -154,7 +155,7 @@ export default function Devices({ session, choice, setChoice, draft, setDraft, m
           {manage && remove !== id && <Button variant="ghost" className="h-11 px-2 text-muted-foreground" disabled={busy} aria-label={`Remove ${name}`} onClick={() => setRemove(id)}>Remove</Button>}
         </div>
         {!busy && link && online?.has(id) && <Terminals key={link.invitation} session={session} link={link}
-          registerHost={registerHost} computerName={name} nav={mobile ? nav : undefined}
+          registerHost={registerHost} computerName={{ label, suffix }} nav={mobile ? nav : undefined}
           draft={selected ? draft : undefined} setDraft={setDraft} selected={selected} select={id => {
             if (mobile && id && id === selected) return setChoice(choice);
             setChoice(id ? { account: session.account, view: session.view, invitation: link.invitation, id } : undefined);

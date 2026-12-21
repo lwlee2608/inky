@@ -1470,6 +1470,13 @@ async function run(browser) {
   await chat.getByText(/No changes needed/).waitFor({ state: "hidden" });
   await inView(chat.getByText(/Some history was cut/));
   console.log("run: rolling history preserved a retained code block and showed the cutoff when it expired");
+  await desk.type("Nested quote");
+  await text(">".repeat(80) + " Quoted <img src=x>").waitFor();
+  assert.equal(await chat.locator("blockquote, img").count(), 0);
+  await desk.type("Run the tests");
+  await latest.locator("strong").waitFor();
+  await inView(prompt);
+  console.log("run: deep quote rendered as text without affecting the next formatted reply");
 }
 
 let browser;

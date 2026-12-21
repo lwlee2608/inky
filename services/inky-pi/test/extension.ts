@@ -112,6 +112,7 @@ export default function fixture(pi: ExtensionAPI) {
           : prompt.includes("After Escape") ? [clean ? "Clean model history" : "Unexpected model history"]
           : exact ? ["Received exact phone text"] : check ? ["First fragment", " and second fragment"] : last?.role === "toolResult" ? ["Alpha complete"]
           : prompt.includes("Run the tests") ? ["**All 12 tests passed.**\n\nI checked the new `search` command:\n\n- Exact matches\n- Empty results\n- Case sensitivity\n\n```js\nconst hits = search(\"inky\");\nconsole.log(hits.length);\n```\n\nNo changes needed."]
+          : prompt.includes("Nested quote") ? [">".repeat(80) + " Quoted <img src=x>"]
           : prompt.includes("Replace history") ? ["z".repeat(12000)]
           : prompt.includes("Long history") ? ["a".repeat(12000) + "\n\n```js\nconst line = '" + "b".repeat(500) + "';\n```\n\n" +
             '<img src="https://invalid.invalid/html">\n\n![image](https://invalid.invalid/markdown) [link](javascript:alert)\n\nHistory ends'] : ["Done"];

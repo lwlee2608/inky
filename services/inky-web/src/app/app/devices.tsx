@@ -5,6 +5,8 @@ import { ErrorAlert } from "@/components/error-alert";
 import { inventory, resetIdentity } from "@/lib/devices";
 import Terminals, { type Draft } from "./terminals";
 import type { Session } from "@/lib/scan";
+import { Drawer } from "./mobile";
+import type { Choice, Navigation } from "./navigation";
 
 function usePresence({ account, view }: Session, enabled: boolean) {
   const [online, setOnline] = useState<Set<string>>();
@@ -35,11 +37,12 @@ function usePresence({ account, view }: Session, enabled: boolean) {
   return online;
 }
 
-export type Choice = { account: string; view: string; invitation: string; id: string };
 type Props = { session: Session; choice?: Choice; setChoice: (choice?: Choice) => void;
+  mobile: boolean; nav: Navigation; actions: React.ReactNode; pair: React.ReactNode;
+  checkReceipt?: (invitations: Set<string>) => void;
   draft?: Draft; setDraft: React.Dispatch<React.SetStateAction<Draft | undefined>> };
 
-export default function Devices({ session, choice, setChoice, draft, setDraft }: Props) {
+export default function Devices({ session, choice, setChoice, draft, setDraft, mobile, nav, actions, pair, checkReceipt }: Props) {
   const [list, setList] = useState<Awaited<ReturnType<typeof inventory>>>();
   const [remove, setRemove] = useState("");
   const [error, setError] = useState(false);
@@ -85,44 +88,59 @@ export default function Devices({ session, choice, setChoice, draft, setDraft }:
   }
 
   useEffect(() => {
-    if (list && choice && !list.invitations.has(choice.invitation)) setDraft(undefined);
-  }, [list, choice, setDraft]);
-  if (error) return <ErrorAlert message="Could not check devices. Reload to try again." retry="/app" />;
-  if (!list) return <p role="status">Checking devices…</p>;
-  return <section className="space-y-2 text-left" aria-label="Account devices">
-    <h2 className="text-xl">Account devices</h2>
+    if (list) checkReceipt?.(list.invitations);
+  }, [list, checkReceipt]);
+  useEffect(() => {
+    if (list && choice && !list.invitations.has(choice.invitation)) setChoice(undefined);
+  }, [list, choice, setChoice]);
+  if (error || !list) return <div className={mobile ? "space-y-5 p-5" : undefined}>
+    {error ? <ErrorAlert message="Could not check devices. Reload to try again." retry="/app" /> : <p role="status">Checking devices…</p>}
+    {mobile && error && pair}
+    {mobile && actions}
+  </div>;
+  const manage = !mobile || nav.screen === "devices";
+  const pairing = mobile && !manage && (nav.screen === "pair" || !list.linked.size);
+  return <Drawer mobile={mobile} nav={nav} actions={actions} pair={pair} username={session.username}
+    linked={!!list.linked.size} selected={!!choice}>
+    {pairing && list.canReset && <p>This browser’s key is invalid. Go to Account devices → Reset browser key and sign out.</p>}
+    {pairing && !list.phone && !list.canReset && <p>Browser links unavailable. You can still remove devices.</p>}
+    <section className="space-y-2 text-left" aria-label={manage ? "Account devices" : "Computers"} hidden={pairing}>
+    {!mobile && <h2 className="text-xl">Account devices</h2>}
+    {manage && <>
     {list.canReset ? <>
       <p className="text-sm">This browser’s key is invalid. Reset it to sign in and pair again. Other devices won’t change.</p>
       <Button variant="outline" disabled={busy} onClick={reset}>Reset browser key and sign out</Button>
     </> : !list.phone && <p className="text-sm">Browser links unavailable. You can still remove devices.</p>}
     {!list.devices.length && <p>No devices yet.</p>}
+    </>}
     {list.devices.map(device => {
       const id = device.public;
       const name = `${device.kind === "computer" ? "Computer" : "Phone"} ${id.slice(2, 10)}`;
       const link = list.linked.get(id);
+      if (!manage && !link) return null;
       const selected = link && choice?.account === session.account && choice.view === session.view &&
         choice.invitation === link.invitation ? choice.id : undefined;
       const Icon = device.kind === "computer" ? Monitor : Smartphone;
       return <div key={id} className="space-y-2 border-t pt-3">
-        <div className="flex items-start gap-2">
+        <div className="drawer-row flex items-start gap-2">
           <Icon aria-hidden className="mt-1 size-4 shrink-0 text-muted-foreground" />
           <div className="grow">
             <p className="font-medium">{name}</p>
             {id === list.phone && <p className="text-sm text-primary">This browser</p>}
-            {list.linked.has(id) && <p className="text-sm text-primary">Linked to this browser</p>}
+            {manage && list.linked.has(id) && <p className="text-sm text-primary">Linked to this browser</p>}
             {device.kind === "computer" && <p className="flex items-center gap-1.5 text-sm text-muted-foreground" role="status">
               {online && <span aria-hidden className={online.has(id) ? "size-2 bg-primary" : "size-2 border border-muted-foreground"} />}
               {!online ? "Status unavailable" : online.has(id) ? "Online" : "Offline"}
             </p>}
           </div>
-          {remove !== id && <Button variant="ghost" className="h-11 px-2 text-muted-foreground" disabled={busy} aria-label={`Remove ${name}`} onClick={() => setRemove(id)}>Remove</Button>}
+          {manage && remove !== id && <Button variant="ghost" className="h-11 px-2 text-muted-foreground" disabled={busy} aria-label={`Remove ${name}`} onClick={() => setRemove(id)}>Remove</Button>}
         </div>
         {!busy && link && online?.has(id) && <Terminals key={`${link.invitation}:${selected}`} session={session} link={link}
-          draft={selected ? draft : undefined} setDraft={setDraft} selected={selected} select={id => {
-            setDraft(undefined);
+          nav={mobile ? nav : undefined} draft={selected ? draft : undefined} setDraft={setDraft} selected={selected} select={id => {
+            if (mobile && id && id === selected) return setChoice(choice);
             setChoice(id ? { account: session.account, view: session.view, invitation: link.invitation, id } : undefined);
           }} />}
-        {remove === id && <>
+        {manage && remove === id && <>
           <p>Remove all links for this device? {device.kind === "phone" && "This signs it out of Inky."}</p>
           <div className="flex gap-2">
             <Button disabled={busy} onClick={confirm}>Remove device</Button>
@@ -131,5 +149,6 @@ export default function Devices({ session, choice, setChoice, draft, setDraft }:
         </>}
       </div>;
     })}
-  </section>;
+    </section>
+  </Drawer>;
 }

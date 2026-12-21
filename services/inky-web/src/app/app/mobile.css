@@ -1,0 +1,62 @@
+/* Keep the same stream and controls mounted through drawer and width changes. */
+.account-page:has(.mobile-app) {
+  display: block;
+  max-width: none;
+  padding: 0;
+}
+
+.account-page:has(.mobile-app) [data-slot="card-header"] {
+  display: none;
+}
+
+.account-page:has(.mobile-app) :is([data-slot="card"], [data-slot="card-content"]) {
+  display: contents;
+}
+
+.mobile-app {
+  height: 100dvh;
+  background: var(--background);
+}
+
+.terminal-drawer:has(.mobile-chat:not([hidden])) {
+  overflow: hidden;
+}
+
+.terminal-drawer:not(:has(.mobile-chat)) .drawer-close,
+.terminal-drawer:has(.mobile-chat:not([hidden])) > :is(header, footer),
+.terminal-drawer:has(.mobile-chat:not([hidden])) .drawer-row {
+  display: none;
+}
+
+.mobile-chat:not([hidden]) {
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  background: var(--background);
+  font-size: 1rem;
+  line-height: 1.5;
+}
+
+.mobile-chat > :not(header) {
+  padding-inline: 1rem;
+}
+
+.mobile-chat > :last-child {
+  padding-bottom: 1rem;
+}
+
+.mobile-chat > [aria-label="Conversation"] {
+  flex: 1 0 10rem;
+  display: flex;
+  flex-direction: column;
+}
+
+.mobile-chat > [aria-label="Conversation"] > [tabindex] {
+  flex: 1 1 0;
+  max-height: none;
+  border: 0;
+  padding-inline: 0;
+}

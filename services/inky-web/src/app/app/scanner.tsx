@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import Devices, { type Choice } from "./devices";
+import Devices from "./devices";
+import { recall, remember, type Choice, type Screen } from "./navigation";
 import type { Draft } from "./terminals";
 import { ScanLine } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -34,14 +35,34 @@ async function scan(video: HTMLVideoElement, stream: MediaStream, signal: AbortS
 
 type Attempt = { session: Session; controller: AbortController; stream?: MediaStream };
 
-export default function Scanner({ session }: { session?: Session }) {
-  // Keep the selection and draft only in memory while the foreground check
-  // hides Devices. A new sign-in must never resume the previous view.
+export default function Scanner({ session, mobile, actions, dismissFailure }: {
+  session?: Session; mobile: boolean; actions: React.ReactNode; dismissFailure?: () => void;
+}) {
+  const [view, setView] = useState<string>();
+  const [screen, open] = useState<Screen>("chat");
+  const [receipt, setReceipt] = useState<string>();
   const [choice, setChoice] = useState<Choice>();
   const [draft, setDraft] = useState<Draft>();
-  if (session && choice && (choice.account !== session.account || choice.view !== session.view)) {
-    setChoice(undefined);
+  // Survive foreground checks in memory. Only a fresh mobile visit reads
+  // storage, never a resize or a return from another tab.
+  if (session && session.view !== view) {
+    setView(session.view);
+    setReceipt(undefined);
+    setChoice(mobile && !dismissFailure ? recall(session) : undefined);
     setDraft(undefined);
+    open("chat");
+  }
+
+  function choose(next?: Choice) {
+    remember(next, choice);
+    setChoice(next);
+    // An explicit tap on the same choice updates storage, not the draft.
+    if (next !== choice) setDraft(undefined);
+    if (next) {
+      setReceipt(undefined);
+      dismissFailure?.();
+      open("chat");
+    }
   }
   const video = useRef<HTMLVideoElement>(null);
   const [attempt, setAttempt] = useState<Attempt>();
@@ -66,37 +87,47 @@ export default function Scanner({ session }: { session?: Session }) {
     return () => controller.abort();
   }, [controller]);
 
-  // A permission prompt can blur the window. Wait for the original sign-in to
-  // return before attaching the stream. An active scan never survives blur.
+  // useForeground clears the session synchronously on blur. Permission can
+  // arrive before focus returns or while the new visit is still in flight.
+  const foreground = useRef(session);
+  const retry = useRef<AbortController | null>(null);
+  useLayoutEffect(() => { foreground.current = session; }, [session]);
   const same = session && session.view === attempt?.session.view && session.account === attempt.session.account;
   useEffect(() => {
-    if (!attempt) return;
-    if (same === undefined && status === "camera") {
-      if (!attempt.stream) return;
-      const timer = setTimeout(cancel, 5000);
-      return () => clearTimeout(timer);
+    if (!same || !attempt || status !== "camera" || !video.current) return;
+    if (retry.current === attempt.controller) {
+      retry.current = null;
+      void capture(attempt.session, attempt.controller, false);
+      return;
     }
-    if (!same || !attempt.stream || status !== "camera" || !video.current) return;
+    if (!attempt.stream) return;
     const { signal } = attempt.controller;
     scan(video.current, attempt.stream, signal).then(qr => {
       if (signal.aborted) return;
       setStatus("checking");
       compare(qr, attempt.session, signal, result => {
-        if (result === "refresh") cancel();
-        else if (result) setStatus(result);
+        if (result && "refresh" in result) {
+          cancel();
+          setReceipt(result.refresh);
+        } else if (result) setStatus(result);
         else cancel("Scan ended or could not be verified. In Pi, run /inky and choose Link a phone for a new QR code.");
       });
     }).catch(() => { if (!signal.aborted) cancel("Camera unavailable. Please try again."); });
-    window.addEventListener("blur", () => { attempt.controller.abort(); cancel(); }, { signal });
   }, [attempt, same, status]);
 
-  async function start() {
+  function start() {
     if (!session) return;
     const controller = new AbortController();
-    const { signal } = controller;
+    open("pair");
+    setReceipt(undefined);
     setAttempt({ session, controller });
     setStatus("camera");
     setError("");
+    void capture(session, controller, true);
+  }
+
+  async function capture(session: Session, controller: AbortController, canRetry: boolean) {
+    const { signal } = controller;
     let stream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
@@ -107,7 +138,14 @@ export default function Scanner({ session }: { session?: Session }) {
     try {
       const stop = () => stream.getTracks().forEach(track => track.stop());
       if (signal.aborted) return stop();
+      if (foreground.current?.view !== session.view || foreground.current.account !== session.account) {
+        stop();
+        if (canRetry) retry.current = controller;
+        else cancel("Camera paused. Please try again.");
+        return;
+      }
       signal.addEventListener("abort", stop, { once: true });
+      window.addEventListener("blur", () => { controller.abort(); cancel(); }, { signal });
       // Cookies may have changed in another window without a focus event.
       const response = await fetch("/api/v1/auth/session", { signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]) });
       const current = response.ok && (await response.json()).pairing;
@@ -126,23 +164,34 @@ export default function Scanner({ session }: { session?: Session }) {
   if (attempt && !same && (session || status !== "camera")) cancel();
   if (!session || (attempt && !same)) return null;
 
+  const pair = <>
+    <div className="space-y-1 text-left">
+      {!mobile && <h2 className="text-xl">Pair a computer</h2>}
+      <p>In Pi on your computer, run <code className="text-primary">/inky</code> and choose <strong>Link a phone</strong> to show the QR code.</p>
+      <p className="text-sm text-muted-foreground">Only scan a QR code from your own Pi.</p>
+    </div>
+    {error && <ErrorAlert message={error} />}
+    <Button size="lg" className="w-full" onClick={start}><ScanLine aria-hidden /> Scan QR code</Button>
+    <p className="text-left text-sm text-muted-foreground">On iPhone, Safari and the home-screen app need separate pairings.</p>
+  </>;
   return (
-    <section className="space-y-3" aria-label="Scan a computer">
+    <section className={mobile ? `mobile-app ${status === "ready" ? "" : "space-y-6 overflow-y-auto p-5 pt-10"}` : "space-y-3"} aria-label={mobile && status === "ready" ? "Inky" : "Scan a computer"}>
       {status === "ready" && <>
-        <div className="space-y-1 text-left">
-          <h2 className="text-xl">Pair a computer</h2>
-          <p>In Pi on your computer, run <code className="text-primary">/inky</code> and choose <strong>Link a phone</strong> to show the QR code.</p>
-          <p className="text-sm text-muted-foreground">Only scan a QR code from your own Pi.</p>
-        </div>
-        {error && <ErrorAlert message={error} />}
-        <Button size="lg" className="w-full" onClick={start}><ScanLine aria-hidden /> Scan QR code</Button>
-        <p className="text-left text-sm text-muted-foreground">On iPhone, Safari and the home-screen app need separate pairings.</p>
-        <Devices key={session.view} session={session} choice={choice} setChoice={setChoice} draft={draft} setDraft={setDraft} />
+        {!mobile && pair}
+        <Devices key={session.view} session={session} choice={choice} setChoice={choose} draft={draft} setDraft={setDraft}
+          mobile={mobile} nav={{ screen, open }} actions={actions} pair={pair}
+          checkReceipt={receipt ? invitations => {
+            setReceipt(undefined);
+            if (screen !== "pair") return;
+            if (invitations.has(receipt)) open("drawer");
+            else setError("Link not confirmed. In Pi, run /inky and choose Link a phone for a new QR code.");
+          } : undefined} />
       </>}
+      {mobile && status === "camera" && <h2 className="text-2xl">Scan QR code</h2>}
       {status === "camera" && <p role="status" className="text-sm">
         {attempt?.stream ? "Fit the QR code inside the square." : "Waiting for camera access…"}
       </p>}
-      <video muted playsInline ref={video} hidden={status !== "camera"} className="mx-auto aspect-square w-full max-w-[40svh] rounded-md bg-background object-cover" />
+      <video muted playsInline ref={video} hidden={status !== "camera"} className="mx-auto aspect-square w-full max-w-[40svh] rounded-md bg-background object-cover max-md:max-w-[55svh] max-md:border-2 max-md:border-primary" />
       {status === "checking" && <p role="status">Checking the computer…</p>}
       {typeof status === "object" && <div role="status" className="space-y-2">
         <h2 className="text-2xl">Compare with Pi</h2>
@@ -161,7 +210,7 @@ export default function Scanner({ session }: { session?: Session }) {
           <Button size="lg" className="w-full" onClick={status.approve}>Link this computer</Button>
         </> : <p>Wait for Pi to ask you to confirm the link. On your computer, <strong>press the key shown in Pi</strong> (Enter by default).</p>}
       </div>}
-      {status !== "ready" && <Button variant="outline" size="lg" className="w-full" onClick={() => cancel()}>Cancel</Button>}
+      {status !== "ready" && <Button variant="outline" size="lg" className="w-full" onClick={() => cancel()}>{mobile && status === "camera" ? "Back" : "Cancel"}</Button>}
     </section>
   );
 }

@@ -151,10 +151,10 @@ The selected chat fills the phone screen. Account controls stay out of the conve
 
 **Blocked by:** none
 
-- [ ] Adapt the scanner for full-screen use on first visit and from the drawer. Keep both approvals and retry options (services/inky-web).
-- [ ] Add the drawer with terminal IDs, live status and account actions. Keep device removal, key reset and sign-out accessible before pairing. Retain admin access (services/inky-web).
-- [ ] Show one active chat with all controls. Keep it active when the drawer closes or the layout changes (services/inky-web).
-- [ ] Restore the last valid choice. Handle first use, offline computers, removed shares and sign-in changes (services/inky-web).
+- [x] Adapt the scanner for full-screen use on first visit and from the drawer. Keep both approvals and retry options (services/inky-web).
+- [x] Add the drawer with terminal IDs, live status and account actions. Keep device removal, key reset and sign-out accessible before pairing. Retain admin access (services/inky-web).
+- [x] Show one active chat with all controls. Keep it active when the drawer closes or the layout changes (services/inky-web).
+- [x] Restore the last valid choice. Handle first use, offline computers, removed shares and sign-in changes (services/inky-web).
 
 **Verify:** Extend and run `make -C services/inky-server test-remote CASE=chat` locally.
 Without a link or camera permission, remove a lost device and sign out. Test reset with an invalid browser key.
@@ -176,6 +176,8 @@ The latest reply, access state and available actions stay in view as Pi works.
 
 **Verify:** Extend the local mobile checks. Run `make -C services/inky-server test-remote`.
 At phone width, reduce the viewport height. The prompt or **View questions** stays visible.
+With no new messages, open the keyboard or approve control so the conversation panel shrinks.
+If already at the bottom, the latest reply stays visible. If scrolled back, the reading position stays put.
 With the keyboard open, expand a preview and reach the last note in an eight-question form.
 Use Back and reopen the form. Pi must receive no response. Test submit and cancel on separate forms.
 Verify that readers cannot act and that the first valid response closes the form on all devices.

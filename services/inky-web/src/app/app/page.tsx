@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import Account from "./account";
+import "./mobile.css";
 
 export const metadata: Metadata = {
   title: "App",

@@ -12,6 +12,7 @@ export interface Conversation {
 }
 
 type Message = MessageUpdateEvent["message"];
+const historyLimit = 256;
 type Tool = Conversation["tools"][number];
 type LiveTool = { id: string; nested: boolean; before: string | null; tool: Tool };
 type PendingResult = { record: WeakRef<object>; execution: LiveTool };
@@ -108,7 +109,7 @@ function recent(ctx: ExtensionContext, live: LiveTool[], pending: PendingResult[
   if (partial) add(partial.message, partial.id);
   const session = ctx.sessionManager;
   let entry = session.getLeafEntry();
-  for (let i = 0; entry && i < 256; i++) {
+  for (let i = 0; entry && i < historyLimit; i++) {
     const { id } = entry;
     if (overlap.length) overlap = overlap.filter(item => item.before !== id);
     if (entry.type === "custom_message" && (entry.customType === promptType || entry.customType === steerType) && entry.details === "accepted" &&
@@ -131,7 +132,7 @@ function recent(ctx: ExtensionContext, live: LiveTool[], pending: PendingResult[
             tools.push({ name, status: status === "Running" ? "Unfinished" : status });
           }
         }
-      } else if (message !== partial?.message && (message.role === "user" || message.role === "assistant")) {
+      } else if (message.role === "user" || message.role === "assistant") {
         if (remaining > 40 && messages.length < 24) add(message, messageId(message));
         else {
           truncated = true;
@@ -235,6 +236,18 @@ export function conversation(pi: ExtensionAPI, changed: () => void) {
   pi.on("ui_prompt_end", () => { waiting = false; changed(); });
   pi.on("session_info_changed", changed);
   return (ctx: ExtensionContext, questionnaire?: Questionnaire): Conversation => {
+    // Once saved, read the reply in branch order: a steer may already follow it.
+    if (partial && ids.has(partial.message)) {
+      const session = ctx.sessionManager;
+      let entry = session.getLeafEntry();
+      for (let i = 0; entry && i < historyLimit; i++) {
+        if (entry.type === "message" && entry.message === partial.message) {
+          partial = undefined;
+          break;
+        }
+        entry = entry.parentId ? session.getEntry(entry.parentId) : undefined;
+      }
+    }
     // Reserve space for the entire live form, including previews, before chat.
     const form = waiting && questionnaire ? { questionnaire } : undefined;
     const remaining = 10300 - (form ? Buffer.byteLength(JSON.stringify(form)) : 0);

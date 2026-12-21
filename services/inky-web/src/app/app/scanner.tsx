@@ -66,7 +66,8 @@ export default function Scanner({ session, mobile, actions, dismissFailure }: {
     if (mobileView.current === view) remember(next, choice);
     else desktopEdit.current = view;
     setChoice(next);
-    setDraft(undefined);
+    // An explicit tap on the same choice updates storage, not the draft.
+    if (next !== choice) setDraft(undefined);
     if (next) {
       setReceipt(undefined);
       dismissFailure?.();

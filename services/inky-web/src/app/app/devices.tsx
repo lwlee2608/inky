@@ -137,7 +137,7 @@ export default function Devices({ session, choice, setChoice, draft, setDraft, m
         </div>
         {!busy && link && online?.has(id) && <Terminals key={`${link.invitation}:${selected}`} session={session} link={link}
           nav={mobile ? nav : undefined} draft={selected ? draft : undefined} setDraft={setDraft} selected={selected} select={id => {
-            if (mobile && id && id === selected) return nav.open("chat");
+            if (mobile && id && id === selected) return setChoice(choice);
             setChoice(id ? { account: session.account, view: session.view, invitation: link.invitation, id } : undefined);
           }} />}
         {manage && remove === id && <>

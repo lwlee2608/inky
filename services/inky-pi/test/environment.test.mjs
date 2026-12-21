@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import inky, { helperOptions } from "../src/index.ts";
+import inky, { deskReady, helperOptions, registerInky } from "../src/index.ts";
 
 const origin = "https://inky.test";
 const { env, execArgv } = process;
@@ -18,6 +18,107 @@ test("refuse invitations before opening the UI or spawning a helper if Pi record
     await command("", { mode: "tui", ui: { notify(message) { warning = message; } } });
     assert.match(warning, /restart Pi before scanning/);
   }
+});
+
+test("only an absent entry after Pi's preflight guard proves desk readiness", async () => {
+  let calls = 0;
+  const ctx = { mode: "tui", sessionManager: { getEntry: () => undefined }, async navigateTree(id) {
+    calls++;
+    throw new Error(`Entry ${id} not found`);
+  } };
+  assert(await deskReady(ctx));
+  assert(!await deskReady({ ...ctx, sessionManager: { getEntry: () => ({}) } }));
+  assert.equal(calls, 1);
+  assert(!await deskReady({ ...ctx, navigateTree: async () => ({ cancelled: true }) }));
+  for (const error of ["Wait for the current response", "Entry other not found", "unexpected failure"]) {
+    assert(!await deskReady({ ...ctx, navigateTree: async () => { throw new Error(error); } }));
+  }
+});
+
+test("compaction and branch summaries update shared status without agent events", async t => {
+  process.env = { INKY_ORIGIN: origin };
+  const hooks = {}, frames = [];
+  let command, lost;
+  registerInky({
+    events: { on: () => () => {} },
+    on(event, handler) { hooks[event] = handler; },
+    registerCommand(_, options) { command = options.handler; },
+    getSessionName: () => "Desk",
+  }, import.meta.url, (origin, _, onLost) => {
+    lost = onLost;
+    return { origin, ready: true, send: frame => frames.push(frame), close() {} };
+  });
+  hooks.session_start();
+  let compacting = true, summarizing = false, samples = 0;
+  const ctx = {
+    mode: "tui", ui: { setWidget() {}, notify() {}, select: () => "Read-only" },
+    sessionManager: { getLeafId: () => null, getLeafEntry: () => undefined },
+    waitForIdle: async () => {},
+    isIdle() { samples++; return !compacting && !summarizing; },
+  };
+  // Share mid-compaction. Neither operation below emits an agent event.
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  await command("share", ctx);
+  assert.equal(samples, 2);
+  t.mock.timers.tick(1000);
+  compacting = false;
+  t.mock.timers.tick(500);
+  summarizing = true;
+  t.mock.timers.tick(500);
+  summarizing = false;
+  t.mock.timers.tick(500);
+  await command("unshare", ctx);
+  const before = samples;
+  t.mock.timers.tick(1000);
+  assert.equal(samples, before);
+  const { id } = frames[0];
+  assert.match(id, /^[0-9a-f]{8}-/);
+  assert.deepEqual(frames, [
+    ...[true, false, true, false].map((busy, index) => ({ id, name: "Desk", busy, ...(index === 0 && { approval: null }),
+      conversation: { messages: [], tools: [], waiting: false, truncated: false } })),
+    { unshare: true },
+  ]);
+  for (const end of [lost, hooks.session_shutdown]) {
+    await command("share", ctx);
+    assert.notEqual(frames.at(-1).id, id);
+    const count = samples;
+    end();
+    t.mock.timers.tick(1000);
+    assert.equal(samples, count);
+  }
+});
+
+test("streaming hooks never read history or queue helper writes and unshare cancels the flush", async t => {
+  process.env = { INKY_ORIGIN: origin };
+  const hooks = {}, frames = [];
+  let command, reads = 0;
+  registerInky({
+    events: { on: () => () => {} },
+    on(event, handler) { hooks[event] = handler; },
+    registerCommand(_, options) { command = options.handler; },
+    getSessionName: () => "Desk",
+  }, import.meta.url, origin => ({ origin, ready: true, send: frame => frames.push(frame) }));
+  hooks.session_start();
+  const ctx = {
+    mode: "tui", ui: { setWidget() {}, select: () => "Read-only" }, isIdle: () => false, waitForIdle: async () => {},
+    sessionManager: { getLeafId: () => null, getLeafEntry() { reads++; } },
+  };
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  await command("share", ctx);
+  const delta = text => hooks.message_update({ message: { role: "assistant", content: [{ type: "text", text }] },
+    assistantMessageEvent: { type: "text_delta" } });
+  for (let i = 0; i < 1000; i++) delta(String(i));
+  assert.equal(reads, 1);
+  assert.equal(frames.length, 1);
+  t.mock.timers.tick(250);
+  assert.equal(reads, 2);
+  assert.equal(frames.length, 2);
+  assert.deepEqual(frames[1].conversation.messages, [{ role: "assistant", text: "999" }]);
+  delta("cancelled");
+  await command("unshare", ctx);
+  t.mock.timers.tick(1000);
+  assert.equal(reads, 2);
+  assert.deepEqual(frames.slice(2), [{ unshare: true }]);
 });
 
 test("only pass CA settings and helper configuration to Node", () => {

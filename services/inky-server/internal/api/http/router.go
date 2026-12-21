@@ -43,6 +43,7 @@ func SetupRoute(engine *gin.Engine, srvs *Services) {
 		api.GET("/pair/presence", invites.Presence)
 		api.POST("/pair/presence", invites.Online)
 		api.GET("/pair/phone", invites.Phone)
+		api.GET("/pair/remote", invites.Remote)
 		api.POST("/pair/devices", invites.Devices)
 		api.POST("/pair/confirm", invites.Confirm)
 	}

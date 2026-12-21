@@ -1,0 +1,950 @@
+import assert from "node:assert/strict";
+import { setTimeout as sleep } from "node:timers/promises";
+import { chromium } from "playwright-core";
+import { terminal } from "../../inky-pi/test/terminal.mjs";
+import { origin, provider, ready, stop } from "./local.mjs";
+import { pairing } from "./pairing.mjs";
+
+async function list(browser) {
+  const { fixture, login, pair, linked, signIn } = pairing(browser);
+  await fixture("rename");
+  const pi = terminal(origin);
+  const privatePi = terminal(origin, "private", "first");
+  await privatePi.type("/name Private desk");
+  const a = await login("after-rename");
+  await pair(a, pi, 1);
+  const online = phone => phone.getByText("Online", { exact: true });
+  const terminals = phone => phone.getByRole("region", { name: "Shared terminals" });
+  const empty = phone => terminals(phone).getByText("No shared terminals.").waitFor();
+  const shared = async (phone, name, status = "Idle") => {
+    const row = terminals(phone).getByRole("listitem");
+    await row.getByText(name, { exact: true }).waitFor();
+    await row.getByText(status, { exact: true }).waitFor();
+    assert.equal(await row.count(), 1);
+    assert.equal(await phone.getByText("Private desk").count(), 0);
+  };
+  const connections = async () => (await fetch(`${provider}/connections`, { signal: AbortSignal.timeout(3000) })).json();
+  await empty(a);
+  const before = await connections();
+  assert.equal(before.active, 1);
+  const unlinked = await login("after-rename");
+  await online(unlinked).waitFor();
+  await pi.type("/name Release checklist");
+  await pi.command(" share");
+  await pi.wait(/Shared with linked phones · Read-only/);
+  await shared(a, "Release checklist");
+  const b = await login("after-rename");
+  await pair(b, pi, 1);
+  await shared(b, "Release checklist");
+  await pi.type("Desk activity");
+  for (const phone of [a, b]) await shared(phone, "Release checklist", "Busy");
+  for (const phone of [a, b]) await shared(phone, "Release checklist");
+  assert.equal(await terminals(unlinked).count(), 0);
+  assert.equal(await unlinked.getByText("Release checklist").count(), 0);
+  console.log("list: only linked profiles saw the shared name and live Idle → Busy → Idle status");
+  await pi.command(" unshare");
+  await empty(a);
+  await empty(b);
+  const lost = await a.getByText("This browser", { exact: true }).locator("..").locator("p").first().innerText();
+  await a.context().setOffline(true);
+  await terminals(a).waitFor({ state: "hidden", timeout: 12000 });
+  await pi.command(" forget");
+  const choice = await pi.wait(/Forget a phone/);
+  if (!choice.includes(lost)) { pi.send("Down"); await pi.wait(new RegExp(lost.replaceAll("+", "\\+"))); }
+  pi.send("Enter");
+  assert((await pi.wait(/Enter to forget/)).includes(lost));
+  pi.send("Enter");
+  await pi.wait(/Phone forgotten/);
+  await pi.cancel();
+  await pi.type("/name Next release");
+  const deskID = async desk => {
+    const pattern = /Read-only · (#[0-9a-f]{8})/;
+    return (await desk.wait(pattern)).match(pattern)[1];
+  };
+  await pi.command(" share");
+  const releaseID = await deskID(pi);
+  await shared(b, "Next release");
+  await a.context().setOffline(false);
+  await online(a).waitFor({ timeout: 15000 });
+  await linked(a).waitFor({ state: "hidden", timeout: 12000 });
+  assert.equal(await terminals(a).count(), 0);
+  assert.equal(await a.getByText("Next release").count(), 0);
+  assert.deepEqual(await connections(), before);
+  console.log("list: unshare cleared both lists; after offline forget, only the remaining phone saw the new share on one helper connection");
+  await b.context().setOffline(true);
+  await terminals(b).waitFor({ state: "hidden", timeout: 12000 });
+  await pi.type("/name After reconnect");
+  await b.context().setOffline(false);
+  await online(b).waitFor({ timeout: 15000 });
+  await shared(b, "After reconnect");
+  await terminals(b).getByText(releaseID, { exact: true }).waitFor();
+  assert((await b.request.post(`${origin}/api/v1/auth/logout`, { headers: { Origin: origin } })).ok());
+  await b.waitForURL("**/login");
+  await signIn(b);
+  await shared(b, "After reconnect");
+  await pi.type("/new");
+  await empty(b);
+  console.log("list: reconnected with live state, signed in again without a scan, and cleared the list on a session switch");
+
+  await privatePi.type("/new");
+  await pi.command(" share");
+  const first = await deskID(pi);
+  assert.notEqual(first, releaseID);
+  await privatePi.command(" share");
+  const second = await deskID(privatePi);
+  assert.notEqual(first, second);
+  const row = id => terminals(b).getByRole("listitem").filter({ hasText: id });
+  for (const id of [first, second]) await row(id).getByText("Untitled", { exact: true }).waitFor();
+  for (const desk of [pi, privatePi]) await desk.type("/name Same name");
+  for (const id of [first, second]) await row(id).getByText("Same name", { exact: true }).waitFor();
+  await privatePi.type("Desk activity");
+  await row(second).getByText("Busy").waitFor();
+  await row(first).getByText("Idle").waitFor();
+  console.log("list: matching desk and phone IDs distinguished two unnamed shares, then two with the same name");
+}
+
+async function chat(browser) {
+  const { fixture, login, pair, signIn } = pairing(browser);
+  await fixture("rename");
+  const alpha = terminal(origin, "alpha");
+  const beta = terminal(origin, "beta", "alpha");
+  const phone = await login("after-rename");
+  await pair(phone, alpha, 1);
+  await alpha.type("Earlier prompt");
+  await alpha.wait(/Done/);
+  await alpha.type("Private abandoned branch");
+  await alpha.type("/fixture-branch");
+  await alpha.wait(/Fixture branch ready/);
+  await alpha.type("/name Alpha");
+  await alpha.command(" share");
+  await beta.type("Long history");
+  await beta.wait(/History ends/);
+  await beta.type("/name Beta");
+  await beta.command(" share");
+  const select = name => phone.getByRole("button", { name }).click();
+  const view = phone.getByRole("region", { name: "Conversation" });
+  const text = value => view.getByText(value, { exact: true });
+  const privateText = phone.getByText(/Private|abandoned branch/i);
+  await select(/Alpha/);
+  await text("Earlier prompt").waitFor();
+  await text("Done").waitFor();
+  assert.equal(await privateText.count(), 0);
+  await beta.type("/name Beta live");
+  await phone.getByRole("button", { name: /Beta live/ }).waitFor();
+  await text("Earlier prompt").waitFor();
+  const background = async () => {
+    await phone.evaluate(() => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    assert.equal(await view.count(), 0);
+    assert.equal(await phone.getByText("Earlier prompt").count(), 0);
+  };
+  const foreground = () => phone.evaluate(() => {
+    delete document.visibilityState;
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await background();
+  await alpha.type("While hidden");
+  await foreground();
+  await text("While hidden").waitFor();
+  await background();
+  const tab = await phone.context().newPage();
+  assert((await tab.request.post(`${origin}/api/v1/auth/logout`, { headers: { Origin: origin } })).ok());
+  await signIn(tab);
+  await tab.close();
+  await foreground();
+  await phone.getByRole("button", { name: /Alpha/, pressed: false }).waitFor();
+  assert.equal(await view.count(), 0);
+  await select(/Alpha/);
+  await text("While hidden").waitFor();
+  console.log("chat: foreground rechecked access, refreshed the choice without retaining chat, and reset it on a new login");
+  await alpha.type("Check Alpha");
+  await text("First fragment").waitFor();
+  await select(/Beta/);
+  await view.getByText(/History ends$/).waitFor();
+  await view.getByText(/Some history was cut/).waitFor();
+  assert.equal(await text("First fragment").count(), 0);
+  await select(/Alpha/);
+  await text("First fragment").waitFor();
+  assert.equal(await view.getByText(/History ends$/).count(), 0);
+  await text("First fragment and second fragment").waitFor();
+  await text("Pi needs input at the desk.").waitFor();
+  await view.getByText(/local_check · Running/).waitFor();
+  assert.equal(await privateText.count(), 0);
+  console.log("chat: switched during streaming; active branch, partial reply, truncation, running tool and desk input verified");
+  await phone.context().setOffline(true);
+  await view.waitFor({ state: "hidden", timeout: 12000 });
+  await alpha.wait(/Private desk question/);
+  alpha.send("Enter");
+  await alpha.wait(/Alpha complete/);
+  await phone.context().setOffline(false);
+  await text("Alpha complete").waitFor({ timeout: 15000 });
+  assert.equal(await text("Alpha complete").count(), 1);
+  assert.equal(await view.getByText(/First fragment/).count(), 1);
+  await view.getByText(/local_check · Done/).waitFor();
+  assert.equal(await text("Pi needs input at the desk.").count(), 0);
+  assert.equal(await privateText.count(), 0);
+  await background();
+  await alpha.command(" forget");
+  await alpha.wait(/Forget a phone/);
+  alpha.send("Enter");
+  await alpha.wait(/Enter to forget/);
+  alpha.send("Enter");
+  await alpha.wait(/Phone forgotten/);
+  await alpha.cancel();
+  await foreground();
+  await phone.getByText("Account devices").waitFor();
+  assert.equal(await view.count(), 0);
+  await pair(phone, alpha, 1);
+  await phone.getByRole("button", { name: /Alpha/, pressed: false }).waitFor();
+  assert.equal(await view.count(), 0);
+  await select(/Alpha/);
+  await text("Alpha complete").waitFor();
+  console.log("chat: a new link did not inherit the old selection");
+  await alpha.command(" unshare");
+  await view.waitFor({ state: "hidden" });
+  await phone.getByRole("button", { name: /Beta/ }).waitFor();
+  console.log("chat: reconnected to the same share, one final reply and completed tool, no private text; unshare cleared the chat");
+}
+
+// Ignore the handshake. Input 1 is the command, input 2 is its confirmation.
+function interceptInput(page, frame, action) {
+  return page.evaluate(({ frame, action }) => {
+    const send = WebSocket.prototype.send;
+    delete window.heldInput;
+    WebSocket.prototype.send = function (data) {
+      if (!this.url.endsWith("/pair/remote")) return send.call(this, data);
+      const { ct, enc } = JSON.parse(data);
+      if (!ct || enc || --frame !== 0) return send.call(this, data);
+      WebSocket.prototype.send = send;
+      switch (action) {
+        case "hold": window.heldInput = { socket: this, release: () => send.call(this, data) }; return;
+        case "disconnect": return this.close();
+        case "fail": throw new Error("Fixture send failure");
+        case "ignore replies": this.onmessage = null; return send.call(this, data);
+        default: throw new Error("Unknown input action");
+      }
+    };
+  }, { frame, action });
+}
+
+async function prompt(browser) {
+  const { fixture, login, pair, signIn, linked } = pairing(browser);
+  await fixture("rename");
+  const desk = terminal(origin, "prompt");
+  const other = terminal(origin, "other", "prompt");
+  const a = await login("after-rename");
+  const b = await login("after-rename");
+  await pair(a, desk, 1);
+  await pair(b, desk, 1);
+  const id = await a.getByText("This browser", { exact: true }).locator("..").locator("p").first().innerText();
+  const otherID = await b.getByText("This browser", { exact: true }).locator("..").locator("p").first().innerText();
+  const approve = async (phone = id) => {
+    await desk.type("/inky share");
+    assert((await desk.wait(/Share recent chat/)).includes(`Approve ${phone}`));
+    if (phone === otherID) desk.send("Down");
+    desk.send("Down", "Enter");
+    assert((await desk.wait(/run commands and change files/)).includes(`Approve ${phone}`));
+    desk.send("Enter");
+    await desk.wait(new RegExp(`Shared #[0-9a-f]{8} ${phone.replaceAll("+", "\\+")} until`));
+  };
+  const select = (phone, name = /Target/) => phone.getByRole("button", { name }).click();
+  const editor = phone => phone.getByRole("textbox", { name: "Prompt Pi" });
+  const readOnly = async phone => {
+    await phone.getByText("Shared terminals · Read-only").waitFor();
+    assert.equal(await editor(phone).count(), 0);
+    assert.equal(await phone.getByText(/Prompt started|Prompt rejected|outcome uncertain/).count(), 0);
+  };
+  const submit = async text => {
+    await editor(a).fill(text);
+    await a.getByRole("button", { name: "Send prompt" }).click();
+  };
+  await a.goto("about:blank");
+  await desk.type("/name Target");
+  await other.type("/name Other desk");
+  await other.command(" share");
+  await approve();
+  await select(b);
+  await readOnly(b);
+  await a.goto(`${origin}/app`);
+  await select(a);
+  await editor(a).waitFor();
+  const deadline = () => a.locator("form time").getAttribute("datetime");
+  const original = await deadline();
+  const paste = "a".repeat(998) + " Do not act until I confirm.";
+  await editor(a).focus();
+  await a.keyboard.insertText(paste);
+  assert.equal(await editor(a).inputValue(), paste);
+  await a.getByText(/Use a shorter prompt/).waitFor();
+  assert(await a.getByRole("button", { name: "Send prompt" }).isDisabled());
+  await editor(a).fill("a".repeat(998));
+  assert(await a.getByRole("button", { name: "Send prompt" }).isEnabled());
+  console.log("prompt: oversized paste retained its last instruction and could not be sent");
+  desk.send("-l", "Untouched desk draft");
+  await desk.wait(/Untouched desk draft/);
+  await submit("Not with a draft");
+  await a.getByText(/Prompt rejected/).waitFor();
+  assert.equal(await editor(a).inputValue(), "Not with a draft");
+  await desk.wait(/Untouched desk draft/);
+  desk.send("C-u");
+  // Drop snapshots after confirmation, not the confirmation itself. The
+  // original tab must recover the exact receipt without a second dispatch.
+  await interceptInput(a, 2, "ignore replies");
+  await submit("First phone prompt");
+  await desk.wait(/Settled 1 · Model requests 1/);
+  await b.getByText("Received exact phone text", { exact: true }).waitFor();
+  await a.getByText("Sending prompt…").waitFor();
+  await a.reload();
+  await select(a);
+  await a.getByText("Prompt started.").waitFor();
+  assert.equal(await a.evaluate(() => Object.keys(sessionStorage).filter(k => k.startsWith("inky:prompt:")).length), 0);
+  for (const phone of [a, b]) {
+    await phone.getByText("Received exact phone text", { exact: true }).waitFor();
+    assert.equal(await phone.getByText("First phone prompt", { exact: true }).count(), 1);
+    assert.equal(await phone.getByText("Not with a draft").count(), 0);
+  }
+  await readOnly(b);
+  await select(b, /Other desk/);
+  await b.getByText("No messages yet.").waitFor();
+  console.log("prompt: approved offline, protected the desk draft, recovered the matching receipt after reload and started once on Target only");
+  await desk.wait(/Settled 1 · Model requests 1/);
+  assert.equal(await editor(a).inputValue(), "");
+  for (const failure of ["stale", "send"]) {
+    const draft = `Unsent on ${failure}`;
+    await editor(a).fill(draft);
+    if (failure === "send") await interceptInput(a, 1, "fail");
+    await a.evaluate(failure => {
+      const now = Date.now;
+      if (failure === "stale") Date.now = () => now() + 11000;
+      document.querySelector("form textarea").form.requestSubmit();
+      Date.now = now;
+    }, failure);
+    await a.getByText(/Prompt not sent/).waitFor();
+    assert.equal(await editor(a).inputValue(), draft);
+    assert.equal(await a.getByText("Prompt started.").count(), 0);
+    assert.equal(await a.getByRole("region", { name: "Conversation" }).getByText(draft).count(), 0);
+  }
+  console.log("prompt: stale and failed sends retained the draft without showing an earlier success");
+  // A successful send only means the browser accepted the bytes. Drop the
+  // first encrypted command before the helper can replace its old receipt.
+  await interceptInput(a, 1, "disconnect");
+  await editor(a).fill("Lost before helper admission");
+  await editor(a).evaluate(field => {
+    field.form.requestSubmit();
+    // Edit the next draft while the retry awaits encryption.
+    field.focus();
+    field.select();
+    document.execCommand("insertText", false, "New draft");
+  });
+  await a.getByText(/outcome uncertain/).waitFor();
+  assert.equal(await editor(a).inputValue(), "New draft");
+  await a.reload();
+  await select(a);
+  await editor(a).waitFor();
+  assert.equal(await a.getByText("Prompt started.").count(), 0);
+  await a.getByText(/outcome uncertain/).waitFor();
+  assert.equal(await a.getByText("Lost before helper admission").count(), 0);
+  assert.equal(await editor(a).inputValue(), "");
+  assert(!await a.evaluate(() => JSON.stringify(sessionStorage).includes("Lost before helper admission")));
+  console.log("prompt: reload after a lost first frame did not claim the previous success or replay text");
+  // Pause the final frame so the desk can interrupt startup.
+  async function holdConfirmation(text) {
+    await interceptInput(a, 2, "hold");
+    await submit(text);
+    await a.waitForFunction(() => !!window.heldInput);
+    assert.equal(await editor(a).inputValue(), "");
+  }
+  const observer = await a.context().newPage();
+  await observer.goto(`${origin}/app`);
+  await select(observer);
+  await editor(observer).waitFor();
+  assert.equal(await observer.getByText(/Prompt started|outcome uncertain/).count(), 0);
+  for (const edited of [false, true]) {
+    await holdConfirmation("Cancelled before model");
+    await observer.getByText("Another prompt is pending.").waitFor();
+    if (edited) await editor(a).fill("Newer phone edit");
+    else {
+      await observer.reload();
+      await select(observer);
+      await observer.getByText("Another prompt is pending.").waitFor();
+      assert.equal(await observer.getByText("Prompt started.").count(), 0);
+    }
+    desk.send("-l", "Local editor text");
+    await desk.wait(/Local editor text/);
+    await a.evaluate(() => window.heldInput.release());
+    const screen = await desk.wait(edited ? /Settled 3 · Model requests 1/ : /Settled 2 · Model requests 1/);
+    assert(screen.includes("Local editor text"));
+    await a.getByText(/Prompt rejected/).waitFor();
+    await a.getByRole("button", { name: /Target.*Idle/ }).waitFor();
+    await observer.getByText("Another prompt is pending.").waitFor({ state: "hidden" });
+    assert.equal(await observer.getByText(/Prompt started|Prompt rejected/).count(), 0);
+    assert.equal(await editor(a).inputValue(), edited ? "Newer phone edit" : "Cancelled before model");
+    assert.equal(await a.getByRole("region", { name: "Conversation" }).getByText("Cancelled before model").count(), 0);
+    desk.send("C-u");
+  }
+  await observer.close();
+  console.log("prompt: racing drafts stayed editable; only the submitting tab claimed the rejection");
+  await desk.type("/fixture-delay");
+  await desk.wait(/Fixture delay ready/);
+  await submit("Must not survive logout");
+  await desk.wait(/Waiting before startup/);
+  assert((await a.request.post(`${origin}/api/v1/auth/logout`, { headers: { Origin: origin } })).ok());
+  await a.waitForURL("**/login");
+  await signIn(a);
+  await select(a);
+  await a.getByText(/prior prompt has an uncertain outcome/).waitFor();
+  await desk.wait(/Settled 4 · Model requests 1/);
+  assert.equal(await deadline(), original);
+  await submit("After login");
+  await a.getByText("Prompt started.").waitFor();
+  await a.getByText("After login", { exact: true }).waitFor();
+  assert.equal(await a.getByText("Must not survive logout").count(), 0);
+  // Drop the phone on its second encrypted input, the reply to Pi's
+  // delivery challenge. A reconnect must not repeat either input.
+  await interceptInput(a, 2, "disconnect");
+  await submit("Lost at final delivery");
+  await a.getByText(/outcome uncertain/).waitFor();
+  await a.getByRole("button", { name: /Target.*Idle/ }).waitFor();
+  await desk.wait(/Settled 6 · Model requests 2/);
+  assert.equal(await a.getByText("Lost at final delivery").count(), 0);
+  assert.equal(await editor(a).inputValue(), "");
+  assert.equal(await deadline(), original);
+  console.log("prompt: loss of the phone at final confirmation left an uncertain result and no replay");
+  await desk.type("/fixture-admission");
+  await desk.wait(/Admission left Pi unchanged/);
+  await desk.type("Prepare at desk");
+  await desk.wait(/Preparing desk input/);
+  await submit("Cannot displace the desk");
+  await a.getByText(/Prompt rejected/).waitFor({ timeout: 2000 });
+  desk.send("-l", "~");
+  await desk.wait(/Settled 7 · Model requests 3/);
+  await a.getByText("Prepare at desk", { exact: true }).waitFor();
+  assert.equal(await editor(a).inputValue(), "Cannot displace the desk");
+  assert.equal(await a.getByRole("region", { name: "Conversation" }).getByText("Cannot displace the desk").count(), 0);
+  await desk.type("Handle locally");
+  await desk.wait(/Desk input handled without run/);
+  await submit("After handled desk input");
+  await a.getByText("Prompt started.").waitFor();
+  await desk.wait(/Settled 8 · Model requests 4/);
+  console.log("prompt: async desk preparation won admission without navigation; handled input released admission without a run");
+  await holdConfirmation("No phone run during desk input");
+  await desk.type("Desk during confirmation");
+  await desk.wait(/Desk preflight during confirmation/);
+  await a.evaluate(() => window.heldInput.release());
+  await a.getByText(/Prompt rejected/).waitFor({ timeout: 2000 });
+  await desk.wait(/Settled 9 · Model requests 4/);
+  desk.send("-l", "~");
+  assert.equal(await editor(a).inputValue(), "No phone run during desk input");
+  await desk.wait(/Settled 10 · Model requests 5/);
+  const chat = a.getByRole("region", { name: "Conversation" });
+  await chat.getByText("Desk during confirmation", { exact: true }).waitFor();
+  assert.equal(await chat.getByText("No phone run during desk input").count(), 0);
+  console.log("prompt: desk input during held confirmation won before async hooks; rejection restored only untouched phone drafts");
+  await desk.type("/fixture-race");
+  await desk.wait(/Startup race ready/);
+  await submit("Reject before confirmation");
+  assert(!(await desk.wait(/Holding Inky startup/)).includes("Unexpected phone input hook"));
+  await desk.type("Keep desk submission");
+  desk.send("-l", "Separate unsent draft");
+  await desk.wait(/Separate unsent draft/);
+  desk.send("-l", "~");
+  const restored = await desk.wait(/Resumed safely: Keep desk submission/);
+  assert(restored.includes("Separate unsent draft") && !restored.includes("Steering: Keep desk submission"));
+  await a.getByText(/Prompt rejected/).waitFor();
+  assert.equal(await editor(a).inputValue(), "Reject before confirmation");
+  assert.equal(await chat.getByText(/Reject before confirmation|Remote prompt/).count(), 0);
+  assert((await desk.wait(/Settled 12 · Model requests 6/)).includes("Separate unsent draft"));
+  desk.send("C-u");
+  await chat.getByText("Keep desk submission", { exact: true }).waitFor();
+  assert.equal(await chat.getByText("Keep desk submission", { exact: true }).count(), 1);
+  console.log("prompt: desk input ran once after slow startup and a later async hook; both drafts survived");
+  const blur = async () => {
+    await a.evaluate(() => window.dispatchEvent(new FocusEvent("blur")));
+    assert.equal(await editor(a).count(), 0);
+    assert.equal(await chat.count(), 0);
+  };
+  const focus = () => a.evaluate(() => window.dispatchEvent(new FocusEvent("focus")));
+  await editor(a).fill("Resume this draft after blur");
+  await blur();
+  await focus();
+  await editor(a).waitFor();
+  assert.equal(await editor(a).inputValue(), "Resume this draft after blur");
+  assert.equal(await deadline(), original);
+  await blur();
+  const tab = await a.context().newPage();
+  assert((await tab.request.post(`${origin}/api/v1/auth/logout`, { headers: { Origin: origin } })).ok());
+  await signIn(tab);
+  await tab.close();
+  await focus();
+  await select(a);
+  await editor(a).waitFor();
+  assert.equal(await editor(a).inputValue(), "");
+  assert.equal(await deadline(), original);
+  console.log("prompt: blur hid the draft and chat, and only the original sign-in restored the draft");
+  const poll = "**/api/v1/pair/presence";
+  async function losePresence(draft) {
+    await editor(a).fill(draft);
+    await a.route(poll, route => route.abort());
+    await a.getByText("Status unavailable", { exact: true }).first().waitFor();
+    await editor(a).waitFor({ state: "hidden" });
+  }
+  await losePresence("Keep on the same approval");
+  await a.unroute(poll);
+  await editor(a).waitFor();
+  assert.equal(await editor(a).inputValue(), "Keep on the same approval");
+  assert.equal(await deadline(), original);
+  await blur();
+  await a.evaluate(() => {
+    const get = IDBObjectStore.prototype.get;
+    IDBObjectStore.prototype.get = function (key) {
+      if (this.name === "devices" && key !== "42") throw new Error("Temporary fixture failure");
+      return get.call(this, key);
+    };
+    window.recoverPins = () => { IDBObjectStore.prototype.get = get; };
+  });
+  await focus();
+  await a.getByText(/Browser links unavailable/).waitFor();
+  assert.equal(await editor(a).count(), 0);
+  await blur();
+  await a.evaluate(() => window.recoverPins());
+  await focus();
+  await editor(a).waitFor();
+  assert.equal(await editor(a).inputValue(), "Keep on the same approval");
+  console.log("prompt: temporary pin verification failure hid the same grant's draft without erasing it");
+  await losePresence("Discard on a different approval");
+  await desk.type("/fixture-expire");
+  await desk.wait(/Fixture clock restored/);
+  await a.unroute(poll);
+  await readOnly(a);
+  console.log("prompt: logout during Pi startup cancelled delivery, fresh login restored control only until the original simulated deadline");
+  await select(b);
+  await approve(otherID);
+  await editor(b).waitFor();
+  // Keep B's authenticated stream open but delay its actual encrypted command
+  // until A replaces it. The helper must reject it, not merely hide the form.
+  await interceptInput(b, 1, "hold");
+  await editor(b).fill("Former controller");
+  await b.getByRole("button", { name: "Send prompt" }).click();
+  await b.waitForFunction(() => !!window.heldInput);
+  await approve();
+  await editor(a).waitFor();
+  assert.equal(await editor(a).inputValue(), "");
+  console.log("prompt: a failed presence poll kept the draft only for the same verified approval");
+  await readOnly(b);
+  assert(await b.evaluate(() => new Promise(resolve => {
+    window.heldInput.socket.addEventListener("close", () => resolve(true), { once: true });
+    window.heldInput.release();
+    setTimeout(() => resolve(false), 3000);
+  })));
+  await readOnly(b);
+  assert.equal(await a.getByText("Former controller").count(), 0);
+  console.log("prompt: the helper rejected the second phone's encrypted command after local replacement");
+  const priorDeadline = await deadline();
+  await holdConfirmation("Do not restore across renewal");
+  await approve();
+  await desk.wait(/Settled 13 · Model requests 6/);
+  await a.waitForFunction(prior => {
+    const current = document.querySelector("form time")?.dateTime;
+    return current && current !== prior;
+  }, priorDeadline);
+  await a.getByRole("button", { name: /Target.*Idle/ }).waitFor();
+  await editor(a).waitFor();
+  assert.equal(await editor(a).inputValue(), "");
+  assert.equal(await chat.getByText("Do not restore across renewal").count(), 0);
+  await editor(a).fill("Discard this draft on renewal");
+  const old = await deadline();
+  await blur();
+  await approve();
+  await focus();
+  await editor(a).waitFor();
+  assert.notEqual(await deadline(), old);
+  assert.equal(await editor(a).inputValue(), "");
+  await desk.type("/fixture-escape");
+  await desk.wait(/Escape test ready/);
+  await holdConfirmation("Cancelled by Escape");
+  desk.send("Escape");
+  await desk.wait(/Finishing cancelled startup/);
+  await desk.type("After Escape");
+  await desk.wait(/Input after Escape/);
+  desk.send("-l", "~");
+  await a.getByText(/Prompt rejected/).waitFor({ timeout: 2500 });
+  assert.equal(await editor(a).inputValue(), "Cancelled by Escape");
+  assert((await desk.wait(/Settled 15 · Model requests 7/)).includes("Only accepted prompts"));
+  await chat.getByText("Clean model history", { exact: true }).waitFor();
+  assert.equal(await chat.getByText("After Escape", { exact: true }).count(), 1);
+  assert.equal(await chat.getByText("Cancelled by Escape", { exact: true }).count(), 0);
+  await a.evaluate(() => window.heldInput.release());
+  await chat.waitFor({ state: "hidden" });
+  await chat.getByText("Clean model history", { exact: true }).waitFor();
+  assert.equal(await chat.getByText("Cancelled by Escape", { exact: true }).count(), 0);
+  console.log("prompt: Escape released the desk without awaiting the phone; later context kept only accepted prompts");
+  await desk.type("/fixture-escape");
+  await desk.wait(/Escape test ready/);
+  await holdConfirmation("No aborted turn input");
+  await desk.type("Combined desk submission");
+  await desk.wait(/Combined input started/);
+  await desk.wait(/Combined cancellation/);
+  desk.send("Escape");
+  for (const phase of ["Later settlement hook", "Deferred cleanup"]) {
+    const held = await desk.wait(new RegExp(phase));
+    assert(held.includes("Combined input started") && !held.includes("Desk resumed too soon"));
+    desk.send("-l", "~");
+  }
+  await desk.wait(/Resumed safely: Combined desk submission/);
+  await desk.wait(/Settled 17 · Model requests 8/);
+  await chat.getByText("Combined desk submission", { exact: true }).waitFor();
+  assert.equal(await chat.getByText("Combined desk submission", { exact: true }).count(), 1);
+  assert.equal(await chat.getByText("No aborted turn input").count(), 0);
+  await a.getByText(/Prompt rejected/).waitFor();
+  assert.equal(await editor(a).inputValue(), "No aborted turn input");
+  await a.evaluate(() => window.heldInput.release());
+  await chat.waitFor({ state: "hidden" });
+  await chat.waitFor();
+  console.log("prompt: a desk submission before Escape survived both delayed input and cancellation cleanup");
+  await desk.type("/fixture-defer");
+  await desk.wait(/Settlement test ready/);
+  await desk.type("Trigger delayed settlement");
+  await desk.wait(/Holding settlement/);
+  await chat.getByText("Trigger delayed settlement", { exact: true }).waitFor();
+  await a.getByRole("button", { name: /Target.*Busy/ }).waitFor();
+  await editor(a).fill("Deferred phone prompt");
+  assert(await a.getByRole("button", { name: "Send prompt" }).isDisabled());
+  desk.send("-l", "~");
+  await desk.wait(/Leaving settlement/);
+  await desk.type("Regular desk submission");
+  await desk.wait(/Preparing regular desk run/);
+  desk.send("-l", "Draft after settlement");
+  const screen = await desk.wait(/Settled 19 · Model requests 10/);
+  assert(screen.includes("Draft after settlement") && screen.includes("Only accepted prompts"));
+  assert(!screen.includes("Unexpected deferred trigger"));
+  await chat.getByText("Regular desk submission", { exact: true }).waitFor();
+  assert.equal(await chat.getByText("Regular desk submission", { exact: true }).count(), 1);
+  assert.equal(await chat.getByText("Deferred phone prompt").count(), 0);
+  desk.send("C-u");
+  console.log("prompt: the phone stayed busy through cleanup; normal desk input ran once and preserved a new draft");
+  await desk.command(" forget");
+  assert((await desk.wait(/Forget a phone/)).includes(id));
+  desk.send("Enter");
+  await desk.wait(/Enter to forget/);
+  desk.send("Enter");
+  await desk.wait(/Phone forgotten/);
+  await desk.cancel();
+  await desk.wait(/Shared with linked phones · Read-only/);
+  await linked(a).waitFor({ state: "hidden", timeout: 12000 });
+  await pair(a, desk, 1);
+  await select(a);
+  await a.getByText("After login", { exact: true }).waitFor();
+  await readOnly(a);
+  console.log("prompt: forgetting withdrew approval; relinking the same phone restored read access only");
+}
+
+async function withQuestions(browser, name, mode) {
+  const { fixture, login, pair, linked } = pairing(browser);
+  await fixture("rename");
+  const desk = terminal(origin, name, name, mode ?? "fullscreen");
+  const phone = await login("after-rename");
+  await pair(phone, desk, 1);
+  await desk.type(`/name ${name}`);
+  async function approve() {
+    await desk.type("/inky share");
+    const selector = await desk.wait(/Share recent chat/);
+    assert.match(selector, /live questions and previews with all linked phones/);
+    desk.send("Down", "Enter");
+    await desk.wait(/run commands and change files/);
+    desk.send("Enter");
+    await desk.wait(/F6 withdraw control/);
+  }
+  await approve();
+  const button = text => phone.getByRole("button", { name: text });
+  await button(new RegExp(`${name}.*Idle`)).click();
+  await button("Send prompt").waitFor();
+  const chat = phone.getByRole("region", { name: "Conversation" });
+  const form = phone.getByRole("region", { name: "Ask User" });
+  return { desk, phone, button, chat, form, linked, login, pair, approve };
+}
+
+async function questions(browser) {
+  for (const mode of ["regular", "fullscreen"]) {
+    const session = await withQuestions(browser, `Questions-${mode}`, mode);
+    const full = mode === "fullscreen";
+    if (full) await checkAnswers(session);
+    await checkWithdrawal(session, mode, full ? 1 : 0);
+  }
+}
+
+async function checkAnswers({ desk, phone, button, chat, form }) {
+  const submit = button("Submit answers");
+  await desk.type("Ask batch");
+  await desk.wait(/Which database/);
+  await submit.click();
+  await form.getByText(/Answer question 1/).waitFor();
+  await form.getByText("Preview", { exact: true }).click();
+  await form.getByText("Private preview <img src=x>").waitFor();
+  assert.equal(await form.locator("img").count(), 0);
+  await form.getByText("Local only").waitFor();
+  const custom = form.getByLabel("Custom answer");
+  await custom.first().fill("Another database");
+  await form.getByRole("radio", { name: /SQLite/ }).check();
+  assert.equal(await custom.first().inputValue(), "");
+  await form.getByRole("checkbox", { name: "Search" }).check();
+  await form.getByRole("checkbox", { name: "Export" }).check();
+  await custom.last().fill("Offline support");
+  await form.getByLabel("Question note").first().fill("Local data");
+  await form.getByLabel("Global note").fill("🦑".repeat(300));
+  await submit.click();
+  await form.getByText(/Shorten your answers/).waitFor();
+  await form.getByLabel("Global note").fill("Ship soon");
+  await submit.click();
+  await chat.getByText("Result 1 verified").waitFor();
+  await form.getByText("Which environment?").waitFor();
+  await phone.getByText("Pi accepted the previous response.", { exact: true }).waitFor();
+  assert(await submit.isEnabled());
+  assert(await button("Cancel questionnaire").isEnabled());
+  await desk.wait(/Export; Search; Offline support/);
+  assert.equal(await chat.getByText(/Offline support|Ship soon/).count(), 0);
+  console.log("questions: full batch reached the model once, including both selections, custom text and notes; preview stayed inert");
+
+  // Hold an actual encrypted response across two identical forms in the same run.
+  await form.getByRole("radio", { name: "Staging" }).check();
+  await interceptInput(phone, 1, "hold");
+  await submit.click();
+  await phone.waitForFunction(() => !!window.heldInput);
+  await sleep(450); // Ask User ignores type-ahead in the first 400 ms.
+  desk.send("Enter");
+  await chat.getByText("Result 2 verified").waitFor();
+  await phone.evaluate(() => window.heldInput.release());
+  await phone.getByText(/Answer rejected/).waitFor();
+  assert(!await form.getByRole("radio", { name: "Staging" }).isChecked());
+  await button("Cancel questionnaire").click();
+  await chat.getByText("Result 3 verified").waitFor();
+  await phone.getByText("Pi accepted the response.").waitFor();
+  await form.waitFor({ state: "hidden" });
+  await desk.wait(/Settled 1 · Model requests 4/);
+  assert.equal(await chat.getByText(/Result \d verified/).count(), 3);
+  console.log("questions: desk won the next form, a late encrypted answer could not answer its identical successor, cancellation reached Pi once");
+}
+
+async function checkWithdrawal({ desk, phone, button, chat, form, approve }, mode, settled) {
+  const checkController = screen => {
+    const status = screen.split("\n").find(line => line.includes("F6 withdraw control"));
+    assert(status, `Missing F6 in ${mode} mode`);
+    assert.match(status, /Shared #[0-9a-f]{8} Phone \S{8} until .*\d\d:\d\d:\d\d/);
+  };
+  const submit = button("Submit answers");
+  const custom = form.getByLabel("Custom answer");
+  await desk.type("Ask environment");
+  await custom.fill("Withdraw this draft");
+  checkController(await desk.wait(/Which environment\?/));
+  await interceptInput(phone, 2, "hold");
+  await submit.click();
+  await phone.waitForFunction(() => !!window.heldInput);
+  desk.send("F6");
+  await desk.wait(/Shared with linked phones · Read-only/);
+  await form.getByText(/Read-only/).waitFor();
+  assert.equal(await submit.count(), 0);
+  assert.equal(await custom.count(), 0);
+  await phone.evaluate(() => window.heldInput.release());
+  await form.waitFor({ state: "hidden" });
+  await form.getByText(/Read-only/).waitFor();
+  assert.equal(await submit.count(), 0);
+  desk.send("Escape");
+  await form.waitFor({ state: "hidden" });
+  await desk.wait(new RegExp(`Settled ${settled + 1}`));
+  await approve();
+  await desk.type("Oversized form");
+  await chat.getByText("Pi needs input at the desk.").waitFor();
+  assert.equal(await form.count(), 0);
+  checkController(await desk.wait(/Tall question:/));
+  desk.send("F6");
+  assert.match(await desk.wait(/Shared with linked phones · Read-only/), /Tall question:/);
+  await phone.getByText("Shared terminals · Read-only").waitFor();
+  desk.send("Escape");
+  await desk.wait(new RegExp(`Settled ${settled + 2}`));
+  console.log(`questions: F6 stayed visible and withdrew control on normal and tall forms (${mode}, 80 columns); oversized form stayed at the desk`);
+}
+
+async function demo(browser) {
+  const { desk, phone, button, chat, form, linked, login, pair } = await withQuestions(browser, "Demo");
+  const other = terminal(origin, "unshared", "Demo");
+  await other.type("/name Private terminal");
+  await other.type("Private conversation");
+  await other.wait(/Settled 1 · Model requests 1/);
+  const reader = await login("after-rename");
+  await pair(reader, desk, 1);
+  await reader.getByRole("button", { name: /Demo.*Idle/ }).click();
+  const privateText = /Private terminal|Private conversation/;
+  for (const page of [phone, reader]) assert.equal(await page.getByText(privateText).count(), 0);
+  await reader.getByText("Shared terminals · Read-only").waitFor();
+  await desk.type("Hold run from desk");
+  await chat.getByText("Holding turn", { exact: true }).waitFor();
+  desk.send("-l", "~");
+  await chat.getByText("Holding turn until released").waitFor();
+  await button(/Demo.*Idle/).waitFor();
+  console.log("demo: followed a live reply on Demo; a second terminal stayed private");
+
+  // Lose the connection after dispatching the confirmation but before the
+  // phone can receive a receipt. Recover from live Pi without another send.
+  await phone.evaluate(() => {
+    const send = WebSocket.prototype.send;
+    window.framesSent = 0;
+    WebSocket.prototype.send = function (data) {
+      if (this.url.endsWith("/pair/remote")) {
+        const frame = JSON.parse(data);
+        if (frame.view) window.claim = data;
+        if (frame.ct && !frame.enc && ++window.framesSent === 2) this.onmessage = null;
+      }
+      send.call(this, data);
+    };
+  });
+  await phone.getByLabel("Prompt Pi").fill("Hold run Demo prompt");
+  await button("Send prompt").click();
+  await reader.getByText("Hold run Demo prompt", { exact: true }).waitFor();
+  await phone.getByText("Sending prompt…").waitFor();
+  await phone.context().setOffline(true);
+  await chat.waitFor({ state: "hidden", timeout: 12000 });
+  await phone.context().setOffline(false);
+  await chat.getByText("Holding turn", { exact: true }).waitFor({ timeout: 15000 });
+  assert.equal(await phone.evaluate(() => window.framesSent), 2);
+  assert.equal(await chat.getByText("Hold run Demo prompt", { exact: true }).count(), 1);
+  console.log("demo: network loss before the receipt, one live phone prompt after reconnect and no replay");
+  await phone.getByLabel(/Steer Pi/).fill("Ask environment");
+  await button("Steer").click();
+  await phone.getByText("Waiting for the next turn…").waitFor();
+  desk.send("-l", "~");
+  await form.getByRole("radio", { name: "Sandbox" }).check();
+  await reader.getByText("Which environment?").waitFor();
+  assert.equal(await reader.getByRole("button", { name: "Submit answers" }).count(), 0);
+  await button("Submit answers").click();
+  await chat.getByText("Sandbox selected", { exact: true }).waitFor();
+  await button("Stop").click();
+  await phone.getByText("Run stopped.").waitFor();
+  await desk.wait(/Settled 2 · Model requests 4 · Aborted/);
+  for (const page of [phone, reader]) {
+    assert.equal(await page.getByText(privateText).count(), 0);
+    assert.equal(await page.getByRole("region", { name: "Shared terminals" }).getByRole("listitem").count(), 1);
+  }
+  console.log("demo: steered, answered Ask User and stopped the same run; the other phone could only read");
+  await desk.command(" forget");
+  await desk.wait(/Forget a phone/);
+  desk.send("Enter");
+  await desk.wait(/Enter to forget/);
+  desk.send("Enter");
+  await desk.wait(/Phone forgotten/);
+  await desk.cancel();
+  await linked(phone).waitFor({ state: "hidden", timeout: 12000 });
+  await reader.getByRole("button", { name: /Demo.*Idle/ }).waitFor();
+  assert(await phone.evaluate(() => new Promise(resolve => {
+    if (!window.claim) return resolve(false);
+    const socket = new WebSocket("/api/v1/pair/remote");
+    socket.onopen = () => socket.send(window.claim);
+    socket.onmessage = () => resolve(false);
+    socket.onclose = () => resolve(true);
+    setTimeout(() => resolve(false), 3000);
+  })));
+  await phone.reload();
+  await phone.getByText("Account devices").waitFor();
+  assert.equal(await button(/Demo/).count(), 0);
+  console.log("demo: Pi forgot the controller; the server denied its reconnect while the reader retained the share");
+}
+
+async function run(browser) {
+  const { fixture, login, pair } = pairing(browser);
+  await fixture("rename");
+  const desk = terminal(origin, "run");
+  const phone = await login("after-rename");
+  await pair(phone, desk, 1);
+  await desk.type("/name Redirect");
+  await desk.type("/inky share");
+  await desk.wait(/Share recent chat/);
+  desk.send("Down", "Enter");
+  await desk.wait(/run commands and change files/);
+  desk.send("Enter");
+  const button = name => phone.getByRole("button", { name });
+  const chat = phone.getByRole("region", { name: "Conversation" });
+  const text = value => chat.getByText(value, { exact: true });
+  await button(/Redirect/).click();
+  await button("Send prompt").waitFor();
+  assert.equal(await button("Stop").count(), 0);
+  await desk.type("Hold run one");
+  await text("Holding turn").waitFor();
+  const editor = phone.getByRole("textbox", { name: /Steer Pi/ });
+  await editor.fill("Change direction");
+  await button("Steer").click();
+  await phone.getByText("Waiting for the next turn…").waitFor();
+  assert.equal(await text("Change direction").count(), 0);
+  assert(await button("Stop").isDisabled());
+  desk.send("-l", "~");
+  await phone.getByText("Steer accepted.").waitFor();
+  await text("New direction taken").waitFor();
+  const screen = await desk.wait(/Settled 1 · Model requests 2/);
+  assert(screen.includes("Change direction"));
+  await phone.reload();
+  await button(/Redirect.*Idle/).click();
+  await text("New direction taken").waitFor();
+  assert.equal(await text("Change direction").count(), 1);
+  console.log("run: one steer reached the next model turn, stayed in the same run and returned in chat after reload");
+
+  await desk.type("Hold run for preparation");
+  await button("Stop").waitFor();
+  await desk.type("Preparing desk steer");
+  await desk.wait(/Preparing after Inky/);
+  await button("Stop").click();
+  await phone.getByText(/Stop rejected/).waitFor();
+  desk.send("-l", "^");
+  await desk.wait(/Steering: Preparing desk steer/);
+  desk.send("-l", "~");
+  await text("Preparing desk steer").waitFor();
+  await desk.wait(/Settled 2 · Model requests 4/);
+  await button(/Redirect.*Idle/).waitFor();
+  assert.equal(await text("Preparing desk steer").count(), 1);
+  console.log("run: Stop refused during a later input hook and Pi took the desk steer once");
+
+  await phone.getByRole("textbox", { name: "Prompt Pi" }).fill("Hold run two");
+  await button("Send prompt").click();
+  await phone.getByText("Prompt started.").waitFor();
+  await text("Holding turn").waitFor();
+  await editor.fill("Keep phone draft");
+  await button("Stop").click();
+  await desk.wait(/Holding Stop cleanup/);
+  await desk.type("During Stop");
+  await desk.wait(/Desk submission during Stop/);
+  desk.send("-l", "~");
+  await desk.wait(/Settled 3 · Model requests 5 · Aborted/);
+  await desk.wait(/Resumed safely: During Stop/);
+  await phone.getByText("Run stopped.").waitFor();
+  await desk.wait(/Settled 4 · Model requests 6/);
+  await text("During Stop").waitFor();
+  assert.equal(await text("During Stop").count(), 1);
+  await button(/Redirect.*Idle/).waitFor();
+  assert.equal(await phone.getByRole("textbox", { name: "Prompt Pi" }).inputValue(), "Keep phone draft");
+  console.log("run: desk input during Stop ran once after settlement; the phone draft survived");
+
+  await desk.type("Hold run three");
+  await button("Stop").waitFor();
+  await desk.type("Queued at desk");
+  await desk.wait(/Steering: Queued at desk/);
+  desk.send("-l", "Separate desk draft");
+  await desk.wait(/Separate desk draft/);
+  await button("Stop").click();
+  await phone.getByText(/Stop rejected/).waitFor();
+  assert((await desk.wait(/Steering: Queued at desk/)).includes("Separate desk draft"));
+  assert.equal(await text("Separate desk draft").count(), 0);
+  desk.send("-l", "~");
+  await text("Queued at desk").waitFor();
+  assert((await desk.wait(/Settled 5 · Model requests 8/)).includes("Separate desk draft"));
+  assert.equal(await text("Queued at desk").count(), 1);
+  console.log("run: Stop refused with desk input, Pi consumed the queue once and kept the separate draft");
+}
+
+let browser;
+try {
+  await ready;
+  const checks = Object.entries({ list, chat, prompt, run, questions, demo }).filter(([name]) => !process.env.CASE || process.env.CASE === name);
+  assert(checks.length, "No remote check selected");
+  browser = await chromium.launch({ channel: "chrome", args: ["--use-fake-device-for-media-stream"] });
+  for (const [, check] of checks) await check(browser);
+} finally {
+  await browser?.close();
+  await stop();
+}

@@ -76,7 +76,7 @@ async function command(dir: string, origin: string, open: OpenStore, client: Soc
       return;
     }
     // A receipt only confirms a pair we durably approved, never a server-supplied key.
-    state.pins = state.pins.filter(pin => result.links.some((link: typeof pin) =>
+    state.pins = state.pins.filter(pin => pin.invitation !== forget && result.links.some((link: typeof pin) =>
       link.invitation === pin.invitation && link.phone === pin.phone));
     save();
   }

@@ -1,106 +1,106 @@
-# Inky overview
+# Follow and control Pi from a phone
 
-Inky gives you access to the Pi sessions you already use at your desk. For example, you can start a refactor, leave the desk, and answer Pi’s next question from your phone. The original Pi process owns the conversation, files, tools, and model credentials.
+Use Inky to leave a run at your desk, answer Pi on your phone and return to the same conversation. Keep Pi running
+and the computer awake. Inky does not start a new Pi session or provide a remote shell.
 
-## Project status
+**Control lets the phone direct Pi to run commands and read or change files with your permissions.** Only approve a
+phone you trust. Keep the service private: a private GitHub repository does not restrict who can sign in.
 
-Inky supports [local device pairing and online status](device-pairing.md). For live terminal sharing, use [Pi Remote in pi-extensions](https://github.com/lwlee2608/pi-extensions/tree/main/packages/remote). The terminal features below describe the design for Inky.
+## Try it without credentials
 
-Keep Inky private during this trial. The first release targets a self-hosted service, not a public deployment. A private GitHub repository does **not** restrict who can sign in to a deployed relay.
-
-## How access works
-
-GitHub identifies the user. The computer decides which phones and terminals can communicate. Each step grants a different level of access.
-
-1. **Sign in.** Use the same GitHub account on the computer and phone. The phone can see that account’s online computers, but no terminal names or chat.
-2. **Pair once per computer.** Install the web app on the home screen first. Run `/remote pair` in Pi and give the phone a label. Scan the QR code inside the app or enter the one-time code. Enter the phone’s eight digits in Pi to confirm. An invitation expires after two minutes or five failed attempts.
-3. **Share a terminal.** Run `/remote share` in each terminal you want to expose. Every paired phone for that account and computer can read the share. This includes recent chat from before you shared it. Other terminals stay private.
-4. **Approve control.** Select the share on the phone. Run `/remote control` in that terminal, check the phone ID, and confirm. Only one phone can control that share at a time. Approval lasts at most 12 hours. Only local approval can renew it.
-
-**Control lets the phone direct Pi to run shell commands and change files with your permissions.** It does not provide a general-purpose terminal or remote desktop.
-
-### End access
-
-- **Stop control:** Sign out or let approval expire. Expiry returns the phone to read-only access. Reconnects do not extend approval.
-- **Stop one share:** Run `/remote unshare`. A session switch, extension reload, terminal exit, or loss of the helper also ends the share.
-- **Lost phone:** Run `/remote revoke` from any Pi terminal with Remote on each affected computer. Choose the phone by label, date, and ID, or revoke all phones. This cuts off active connections. It cannot erase data the phone already received.
-
-Sign-out does not revoke device trust. A lost phone can read shared sessions again after login until you revoke it. Remote revocation is outside the first release.
-
-## What the phone can do
-
-- **Follow a conversation.** See live replies, up to 24 recent user and assistant messages on the active branch, and the latest eight tool statuses. Size limits also apply. The app omits model reasoning, raw tool output, and tool arguments.
-- **Direct a run.** Send a prompt while Pi is idle. Steer an active run at the next turn boundary. Stop refuses to interrupt Pi if queued text could replace or alter a desktop draft.
-- **Answer questions.** The optional [Ask User extension](https://github.com/lwlee2608/pi-extensions/tree/main/packages/ask-user) supports batches, multiple selections, custom text, previews, notes, and cancellation. The first valid response wins. The existing Telegram integration still handles single-choice questions. Other Pi dialogs stay at the desk.
-- **Recover after a disconnect.** The phone refreshes from the live terminal. It never queues offline commands or retries an uncertain command. Check the chat before you resend anything.
-
-The first release does not start new sessions, switch models, or send push notifications. Pi Remote works without Ask User or Session Board.
-
-## Architecture
-
-The phone and the computer each open an outbound secure WebSocket to the relay. The computer needs no VPN, public IP address, or inbound port. It must stay awake and online.
-
-| Component | Current implementation | Responsibility |
-|---|---|---|
-| Mobile app | JavaScript PWA | Chat, device keys, and controls |
-| Hosted relay | Node.js and TypeScript | GitHub login, presence, and message delivery |
-| Local helper | TypeScript | Device trust, permissions, and connections |
-| Pi extension | TypeScript | Live session events and actions |
-
-One helper runs per OS user on macOS or Linux. It connects to Pi extensions through a private Unix domain socket. All shared terminals on the computer use one relay connection. Pi’s extension API gives access to the original interactive session. Pi’s RPC mode would start a separate process instead.
-
-For a prompt, the phone encrypts the text and sends it through the relay. The helper and extension check the device, share, approval, and run before Pi acts. The response follows the reverse path. The relay never runs Pi or calls the model provider.
-
-## GitHub sign-in
-
-The operator registers one GitHub OAuth App for the service. Anyone with a GitHub account can sign in. The service requests no repository permissions. It uses the numeric GitHub ID to separate accounts, not the username.
-
-- **Phone:** GitHub redirects the browser to the relay. The relay exchanges the authorization code with GitHub and reads the user ID and username. It does not retain the GitHub access token. The browser receives a session cookie that expires after 24 hours.
-- **Computer:** The helper prints a login URL. After GitHub sign-in, the browser shows a one-time code. Paste it into the original terminal within two minutes. The helper uses it to open its relay connection.
-
-The OAuth client secret stays on the server. The phone needs no GitHub developer credentials or model API keys.
-
-## Trust and storage
-
-The phone and helper use authenticated HPKE for end-to-end encryption. The relay forwards encrypted session lists, messages, questions, and commands. It can see account identities, connection IDs, public keys, traffic times, and message sizes. It can interrupt service.
-
-**The web app host is trusted.** Its JavaScript can read decrypted chat and use the phone’s keys. The current server serves both the app and relay. Separate hostnames alone do not protect against a compromise of that server.
-
-| Location | Data |
-|---|---|
-| Computer | Pi history, files, and model credentials |
-| Helper | Device key and approvals under `~/.pi-remote` |
-| Phone | Non-exportable private key in IndexedDB |
-| Relay memory | Logins, active connections, and rate limits |
-
-Install the PWA before you pair it. On iPhone, Safari and the home-screen app have separate storage. If either device loses its key, pair again. GitHub sign-in cannot restore that trust.
-
-## Self-hosting and limits
-
-Start with one Node.js process behind a TLS reverse proxy such as Caddy. Use two HTTPS hostnames under the same registrable domain so the relay cookies work.
-
-| Public address | Private upstream |
-|---|---|
-| `https://pi.example.com` | `127.0.0.1:8788` |
-| `https://relay.example.com` | `127.0.0.1:8787` |
-
-Use `https://relay.example.com/callback` as the GitHub OAuth callback. The relay requires no database, Redis, or message queue. A restart ends logins and live shares, but preserves device trust. If the helper disconnects, sign in again and share the terminals again.
-
-The current relay supports eight online computers and eight browser sessions per account. Each computer supports 16 paired phones and 16 shares. The relay caps total WebSockets at 1,024 and limits traffic per IP, account, and computer. These are configured limits, not measured capacity.
-
-See the [self-host guide](https://github.com/lwlee2608/pi-extensions/tree/main/packages/remote#self-host) for TLS, GitHub credentials, and proxy settings. Never expose the local test service to the internet.
-
-## Trial and migration
-
-Run the demo from a checkout of **pi-extensions**, not this repository. It requires Node.js 22.19 or later, npm, Chrome, and tmux.
+Use the [local demo prerequisites](device-pairing.md#try-the-automated-demo-first). From this repository's root:
 
 ```sh
-npm ci
-npm run demo -w packages/remote
+pnpm -C services/inky-pi install --frozen-lockfile
+pnpm -C services/inky-web install --frozen-lockfile
+make -C services/inky-server test-remote
 ```
 
-The demo uses two interactive Pi terminals, a test identity provider, a local model, and a mobile browser viewport. It checks that only the approved terminal receives commands and that revocation ends access.
+The check uses temporary Pi homes, simulated GitHub sign-in, mobile Chrome profiles and an offline test model.
+Use `CASE=demo` for just the combined workflow or `CASE=questions` for the Ask User races. Both load the real
+Ask User extension. The demo follows a reply, sends a prompt, loses the connection before the receipt, reconnects
+without a duplicate, steers, answers and stops. It keeps another terminal private and checks that the forgotten
+phone cannot reconnect.
 
-Before public use, verify real GitHub sign-in and sign-out on both devices. On an iPhone, check installation, trust after restart, Safari isolation, and local revocation.
+## Link once, then share a terminal
 
-Keep the current implementation during the trial. When we move it here, preserve the protocol and end-to-end tests. The proposed port starts with React and TypeScript for the web app, then Go for the relay. Keep the helper and Pi extension in TypeScript. Ask User stays in pi-extensions as an optional integration. Native iOS and Android clients can use the same protocol later.
+1. [Set up Inky and pair the browser](device-pairing.md#local-setup-outside-the-demo). Run `/inky`, scan the QR
+   in Inky and compare the account, device IDs and eight digits before approving on both devices. For a physical
+   phone, use the same trusted HTTPS web origin on both devices. **Online** alone gives no terminal access.
+2. Start interactive Pi with Inky in the project you want to work on. For control, use Pi 1.10.0, the version
+   installed above. Other versions get read-only sharing. To include optional
+   [Ask User](https://github.com/lwlee2608/pi-extensions/tree/11cd173dbdceda6efeda663d333381b1d32908c7/packages/ask-user)
+   forms, load the pinned extension alongside Inky. For example, from your project directory, set `INKY` to
+   the absolute path of this checkout and use your own `INKY_ORIGIN`:
+
+   ```sh
+   export INKY_ORIGIN=https://inky.example.com
+   "$INKY/services/inky-pi/node_modules/.bin/pi" \
+     -e "$INKY/services/inky-pi/src/index.ts" \
+     -e "$INKY/services/inky-pi/node_modules/pi-extensions/packages/ask-user/src/index.ts"
+   ```
+
+   Omit the second `-e` if you don't need questions or already load a compatible Ask User. Don't load two copies.
+   The npm release `@lwlee2608/pi-ask-user@0.5.0` lacks the full questionnaire events and stays desk-only.
+3. Every terminal starts private. Optionally use `/name` to name this one. Run `/inky share`. Choose **Read-only**
+   or match the phone ID to **This browser** in Inky and confirm control for up to 12 hours. The phone can be
+   offline when you approve it. Check the terminal's share ID, controller and deadline before leaving.
+4. On the phone, open **Account devices** and tap the terminal under **Shared terminals**. Match the `#` ID if
+   names repeat. Tap another share to switch. **Every signed-in phone linked to this computer**, including one
+   linked later, can read this share. Only the approved phone can act.
+
+## Follow and direct a run
+
+- **Read:** See live replies, up to 24 recent user and assistant messages on the active branch, including text from
+  before sharing, and the last eight tool statuses. Inky marks shortened history. It omits model reasoning, skill
+  expansions, raw tool arguments and results. Check chat and previews for sensitive information before sharing.
+- **Prompt:** While Pi is idle, enter text and tap **Send prompt**. Pi sends it to the model as user input, not as
+  a slash command. Phone prompts bypass desk input hooks. A virtual model router may treat one as a continuation.
+- **Steer:** While Pi runs, send a change of direction. Wait for **Steer accepted** at the next turn boundary.
+  If Pi cannot take it in time, check the run before trying again.
+- **Stop:** Interrupt the current run. This does not undo work. Inky can refuse a command during compaction,
+  a blocking dialog, or when desk drafts or queued text are at risk. After a desk steer or follow-up, use Escape
+  at the desk instead. Pi does not expose all queued extension messages. Let Pi process them before using Stop.
+  Use one device at a time to start a run and wait for desk commands and cleanup to finish. See the
+  [Pi compatibility notes](plans/remote-control.md#slice-3--start-a-run-from-the-phone).
+
+## Answer Ask User
+
+A supported live form replaces the phone's prompt controls. Linked readers can also see questions and previews,
+not your draft answers. Expand **Preview** to read the option's text. For each question choose one option or type
+an answer. With checkboxes you can select several options and add custom text. Add optional question notes or a
+batch-wide global note. Tap **Submit answers** for the whole form, or **Cancel questionnaire** to cancel it for
+both devices. Cancellation tells Pi you cancelled; it does not stop the run.
+
+You can still answer or cancel at the desk. **The first valid submission wins.** Ask User does not combine partial
+answers from different devices. Closed forms disappear, and a late response cannot answer even an identical next
+question. Pi receives the result as tool output. It is not copied into Inky chat, but Pi may discuss it in a reply.
+
+Use the desk for other dialogs, unsupported forms and forms larger than 10,000 encoded bytes including previews.
+If Inky asks you to shorten a response, use less text or answer locally. Each response is limited to 1,000 encoded
+bytes including selections and notes. Prompt and steer text have the same byte limit. Inky never cuts an answer to fit.
+
+## Recover or end access
+
+- **Connection lost:** Inky rechecks access and refreshes from live Pi. It does not queue commands offline or
+  replay an uncertain command. An uncertain result can mean Pi already acted. Check chat or the desk first.
+  Unsent form entries do not survive a disconnect. Reconnecting never extends approval.
+- **Sign-out or login expiry:** Reads and commands stop. Signing back in on the same linked browser can restore
+  control until the original deadline. Sign-out does **not** revoke a phone.
+- **Withdraw control:** Press **F6** in Pi, even while Ask User owns the editor. This keeps read access and the
+  desk form open. With the editor available, `/inky share` also lets you withdraw, renew or replace approval.
+- **Stop sharing:** Run `/inky unshare`. A session switch, reload, exit or loss of the local helper also ends the
+  share. A new share needs new approval.
+- **Lost phone:** Use `/inky forget` to unlink it from this computer, or [remove the device from the account](device-pairing.md#reconnect-or-remove-a-device).
+  Linking it again does not restore approval. Revocation cannot erase information already received.
+
+## What stays private
+
+The original Pi process keeps the session, files, tools and model credentials. One local helper per OS user
+connects the terminals to the Go relay through one outbound connection. The helper uses `~/.inky` and the OS
+credential store where available. The browser keeps its private device key in IndexedDB. Keep both profiles safe.
+
+The browser and helper authenticate fresh encryption keys with their device keys and confirmed link. The relay
+can see account and device identities, traffic timing and sizes, but not terminal names, chat, questions or commands.
+**Trust the web app host:** its JavaScript can read decrypted text and use the browser's keys. Inky keeps no
+additional chat history. The browser tab stores an outstanding request ID to match a receipt, not command text.

@@ -11,7 +11,7 @@ const storage = () => openDB("inky", 1, { upgrade(db) { db.createObjectStore("de
 
 type Identity = { phone: string; key: CryptoKey };
 type Device = { kind: "phone" | "computer"; public: string };
-type Link = { phone: string; computer: string; invitation: string; signature: string };
+export type Link = { phone: string; computer: string; invitation: string; signature: string };
 type Inventory = { devices: Device[]; links: Link[]; pending?: string[]; revoked: boolean; signedOut?: boolean };
 
 export async function identity(account: string): Promise<Identity> {
@@ -159,20 +159,41 @@ export async function inventory(session: Session, signal: AbortSignal, remove = 
     const keep = new Set([...result.pending, ...result.links.map(link => link.invitation)]);
     if (ids?.size || result.revoked) await optionalLocal(() => prune(account, proof.phone, ids, keep, result.revoked));
   }
-  return { devices: result.devices, linked: linked ?? new Set<string>(), phone: linked && proof?.phone, canReset: proof === null };
+  // Only a committed inventory can establish removal. A temporary local
+  // verification failure hides access but must not erase the unsent draft.
+  const invitations = new Set(result.links.map(link => link.invitation));
+  return { devices: result.devices, linked: linked ?? new Map<string, Link>(), invitations,
+    phone: linked && proof?.phone, canReset: proof === null };
 }
 
 async function verifiedLinks(account: string, phone: string, result: Inventory) {
   const db = await storage();
-  const linked = new Set<string>();
+  const linked = new Map<string, Link>();
   try {
     for (const link of result.links) {
       if (link.phone !== phone) continue;
       const pin = await db.get("devices", link.invitation);
-      if (!pin || pin[3] !== account || pin[5] !== link.computer || pin[6] !== phone) continue;
-      const peer = await crypto.subtle.importKey("raw", decode(link.computer), algorithm, false, ["verify"]);
-      if (await crypto.subtle.verify(signing, peer, decode(link.signature), bytes(pin))) linked.add(link.computer);
+      if (await verifiedPin(account, link, pin)) linked.set(link.computer, link);
     }
   } finally { db.close(); }
   return linked;
+}
+
+async function verifiedPin(account: string, link: Link, pin: string[]) {
+  if (!Array.isArray(pin) || pin.length !== 8 || pin[0] !== "inky/link" || pin[1] !== location.origin ||
+      pin[2] !== link.invitation || pin[3] !== account || pin[5] !== link.computer || pin[6] !== link.phone) return false;
+  const peer = await crypto.subtle.importKey("raw", decode(link.computer), algorithm, false, ["verify"]);
+  return crypto.subtle.verify(signing, peer, decode(link.signature), bytes(pin));
+}
+
+export async function remoteProof(account: string, link: Link, fields: string[], signature: string, exchange: string) {
+  const db = await storage();
+  try {
+    const tx = db.transaction("devices");
+    const [saved, pin] = await Promise.all([tx.store.get(account), tx.store.get(link.invitation)]);
+    if (saved?.phone !== link.phone || !await verifiedPin(account, link, pin)) throw new Error();
+    const peer = await crypto.subtle.importKey("raw", decode(link.computer), algorithm, false, ["verify"]);
+    if (!await crypto.subtle.verify(signing, peer, decode(signature), bytes(["inky/remote/computer", ...fields]))) throw new Error();
+    return sign(saved.key, ["inky/remote/phone", ...fields, exchange]);
+  } finally { db.close(); }
 }

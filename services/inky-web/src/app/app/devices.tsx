@@ -3,6 +3,7 @@ import { Monitor, Smartphone } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ErrorAlert } from "@/components/error-alert";
 import { inventory, resetIdentity } from "@/lib/devices";
+import Terminals, { type Draft } from "./terminals";
 import type { Session } from "@/lib/scan";
 
 function usePresence({ account, view }: Session, enabled: boolean) {
@@ -34,7 +35,11 @@ function usePresence({ account, view }: Session, enabled: boolean) {
   return online;
 }
 
-export default function Devices({ session }: { session: Session }) {
+export type Choice = { account: string; view: string; invitation: string; id: string };
+type Props = { session: Session; choice?: Choice; setChoice: (choice?: Choice) => void;
+  draft?: Draft; setDraft: React.Dispatch<React.SetStateAction<Draft | undefined>> };
+
+export default function Devices({ session, choice, setChoice, draft, setDraft }: Props) {
   const [list, setList] = useState<Awaited<ReturnType<typeof inventory>>>();
   const [remove, setRemove] = useState("");
   const [error, setError] = useState(false);
@@ -79,6 +84,9 @@ export default function Devices({ session }: { session: Session }) {
     finally { setBusy(false); }
   }
 
+  useEffect(() => {
+    if (list && choice && !list.invitations.has(choice.invitation)) setDraft(undefined);
+  }, [list, choice, setDraft]);
   if (error) return <ErrorAlert message="Could not check devices. Reload to try again." retry="/app" />;
   if (!list) return <p role="status">Checking devices…</p>;
   return <section className="space-y-2 text-left" aria-label="Account devices">
@@ -91,6 +99,9 @@ export default function Devices({ session }: { session: Session }) {
     {list.devices.map(device => {
       const id = device.public;
       const name = `${device.kind === "computer" ? "Computer" : "Phone"} ${id.slice(2, 10)}`;
+      const link = list.linked.get(id);
+      const selected = link && choice?.account === session.account && choice.view === session.view &&
+        choice.invitation === link.invitation ? choice.id : undefined;
       const Icon = device.kind === "computer" ? Monitor : Smartphone;
       return <div key={id} className="space-y-2 border-t pt-3">
         <div className="flex items-start gap-2">
@@ -106,6 +117,11 @@ export default function Devices({ session }: { session: Session }) {
           </div>
           {remove !== id && <Button variant="ghost" className="h-11 px-2 text-muted-foreground" disabled={busy} aria-label={`Remove ${name}`} onClick={() => setRemove(id)}>Remove</Button>}
         </div>
+        {!busy && link && online?.has(id) && <Terminals key={`${link.invitation}:${selected}`} session={session} link={link}
+          draft={selected ? draft : undefined} setDraft={setDraft} selected={selected} select={id => {
+            setDraft(undefined);
+            setChoice(id ? { account: session.account, view: session.view, invitation: link.invitation, id } : undefined);
+          }} />}
         {remove === id && <>
           <p>Remove all links for this device? {device.kind === "phone" && "This signs it out of Inky."}</p>
           <div className="flex gap-2">

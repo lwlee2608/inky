@@ -29,7 +29,10 @@ func (s *Invites) Presence(c *gin.Context) {
 	start, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	nonce := rand.Text()
-	var proof struct{ Computer, Account, Signature string }
+	var proof struct {
+		Computer, Account, Signature string
+		Remote, Links                bool
+	}
 	if wsjson.Write(start, conn, nonce) != nil || wsjson.Read(start, conn, &proof) != nil ||
 		!verifies(proof.Computer, proof.Signature, "inky/presence", s.WebOrigin, nonce, proof.Account, proof.Computer) {
 		return
@@ -49,7 +52,11 @@ func (s *Invites) Presence(c *gin.Context) {
 		}
 	}
 	s.mu.Unlock()
-	leave, err := s.Auth.Connect(start, s.WebOrigin, proof.Computer, account, stop)
+	var remote string
+	if proof.Remote {
+		remote = nonce
+	}
+	leave, err := s.Auth.ConnectRemote(start, s.WebOrigin, proof.Computer, account, stop, remote)
 	if err != nil {
 		if err == auth.ErrDevice && !pending {
 			wsjson.Write(start, conn, "denied")
@@ -60,11 +67,39 @@ func (s *Invites) Presence(c *gin.Context) {
 	if wsjson.Write(start, conn, "online") != nil {
 		return
 	}
-	watchPresence(ctx, conn, 5*time.Second)
+	if !proof.Remote {
+		watchPresence(ctx, conn, 5*time.Second)
+		return
+	}
+	hub := &relay{conn: conn, ctx: ctx, writer: make(chan struct{}, 1), stop: stop}
+	s.relays.Store(nonce, hub)
+	defer s.relays.Delete(nonce)
+	go func() { pingUntilClosed(ctx, conn, 5*time.Second); stop() }()
+	if proof.Links {
+		changes := s.Auth.WatchLinks(proof.Computer, remote)
+		go func() {
+			defer stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-changes:
+					ids, err := s.Auth.Invitations(ctx, proof.Computer)
+					if err != nil || hub.send(gin.H{"links": ids}) != nil {
+						return
+					}
+				}
+			}
+		}()
+	}
+	hub.read()
 }
 
 func watchPresence(ctx context.Context, conn *websocket.Conn, interval time.Duration) {
-	live := conn.CloseRead(ctx)
+	pingUntilClosed(conn.CloseRead(ctx), conn, interval)
+}
+
+func pingUntilClosed(live context.Context, conn *websocket.Conn, interval time.Duration) {
 	tick := time.NewTicker(interval)
 	defer tick.Stop()
 	for {

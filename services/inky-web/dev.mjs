@@ -32,7 +32,7 @@ createServer((req, res) => {
   delete req.headers.cookie;
   return handle(req, res);
 }).on("upgrade", (req, socket, head) => {
-  if (!/^\/api\/v1\/pair\/(computer|phone|presence)$/.test(req.url)) {
+  if (!/^\/api\/v1\/pair\/(computer|phone|presence|remote)$/.test(req.url)) {
     delete req.headers.cookie;
     if (!nextSockets.emit("upgrade", req, socket, head)) socket.destroy();
     return;

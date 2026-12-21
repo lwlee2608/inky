@@ -295,6 +295,34 @@ async function chat(browser) {
   await button(/Beta/).waitFor();
   assert.equal(await view.count(), 0);
   console.log("chat: reconnected to the same share, one final reply and completed tool, no private text; unshare cleared the chat without fallback");
+  await select(/Beta/);
+  await text("After reload").waitFor();
+  const failure = phone.getByText("Could not sign out. Please try again.");
+  for (const keep of [true, false]) {
+    await menu(phone);
+    if (!keep) await devices(phone);
+    await phone.route("**/api/v1/auth/logout", route => route.fulfill({ status: 503 }), { times: 1 });
+    await button("Sign out").click();
+    await failure.waitFor();
+    await button(/Beta/).waitFor();
+    assert.equal(await phone.getByText("After reload").count(), 0);
+    await background();
+    await foreground();
+    await failure.waitFor();
+    await phone.reload();
+    await failure.waitFor();
+    await button(/Beta/).waitFor();
+    assert.equal(await view.count(), 0);
+    assert(await button("Sign out").isEnabled());
+    if (keep) {
+      await select(/Beta/);
+      await text("After reload").waitFor();
+      assert.equal(await failure.count(), 0);
+    }
+  }
+  await button("Sign out").click();
+  await phone.waitForURL("**/login");
+  console.log("chat: failed logout kept retry visible through refocus and reload; explicit return and retry both worked");
   await recovery(browser, lost);
   await restartPhone(browser, beta);
 }

@@ -8,7 +8,7 @@ export type Navigation = { screen: Screen; open: (screen: Screen) => void };
 // One pointer, not a history. It is only a hint for a fresh, authenticated
 // subscription; neither the link nor any chat state comes from storage.
 const last = "inky:last-terminal";
-export function recall({ account, view }: Session): Choice | undefined {
+export function recall({ account, view }: Pick<Session, "account" | "view">): Choice | undefined {
   try {
     const value = JSON.parse(localStorage.getItem(last) ?? "null");
     if (value?.account === account && value.view === view && typeof value.invitation === "string" &&

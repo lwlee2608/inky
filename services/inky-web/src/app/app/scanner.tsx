@@ -35,7 +35,9 @@ async function scan(video: HTMLVideoElement, stream: MediaStream, signal: AbortS
 
 type Attempt = { session: Session; controller: AbortController; stream?: MediaStream };
 
-export default function Scanner({ session, mobile, actions }: { session?: Session; mobile: boolean; actions: React.ReactNode }) {
+export default function Scanner({ session, mobile, actions, dismissFailure }: {
+  session?: Session; mobile: boolean; actions: React.ReactNode; dismissFailure?: () => void;
+}) {
   const [view, setView] = useState<string>();
   const [screen, open] = useState<Screen>("chat");
   const [choice, setChoice] = useState<Choice>();
@@ -44,7 +46,7 @@ export default function Scanner({ session, mobile, actions }: { session?: Sessio
   // storage, never a resize or a return from another tab.
   if (session && session.view !== view) {
     setView(session.view);
-    setChoice(mobile ? recall(session) : undefined);
+    setChoice(mobile && !dismissFailure ? recall(session) : undefined);
     setDraft(undefined);
     open("chat");
   }
@@ -52,7 +54,10 @@ export default function Scanner({ session, mobile, actions }: { session?: Sessio
     if (mobile) remember(next, choice);
     setChoice(next);
     setDraft(undefined);
-    if (next) open("chat");
+    if (next) {
+      dismissFailure?.();
+      open("chat");
+    }
   }
   const video = useRef<HTMLVideoElement>(null);
   const [attempt, setAttempt] = useState<Attempt>();

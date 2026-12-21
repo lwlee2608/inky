@@ -9,10 +9,17 @@ import Reply from "./reply";
 import { useChatViewport, useSwipe, type Navigation } from "./navigation";
 import type { Session } from "@/lib/scan";
 
+function caretAt(x: number, y: number) {
+  const caret = document.caretPositionFromPoint?.(x, y);
+  if (caret) return caret;
+  const range = document.caretRangeFromPoint?.(x, y);
+  return range && { offsetNode: range.startContainer, offset: range.startOffset };
+}
+
 // Anchor one visible passage. Both ends of a streamed message can change at once.
 function bookmark(panel: HTMLElement) {
   const { left, top, width, height } = panel.getBoundingClientRect();
-  const caret = document.caretPositionFromPoint?.(left + width / 2, top + height / 2);
+  const caret = caretAt(left + width / 2, top + height / 2);
   if (!caret || !(caret.offsetNode instanceof Text) || !panel.contains(caret.offsetNode)) return;
   const message = caret.offsetNode.parentElement?.closest("[data-message]");
   if (!message) return;

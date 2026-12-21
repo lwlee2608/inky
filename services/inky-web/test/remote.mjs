@@ -1121,6 +1121,8 @@ async function checkAnswers({ desk, phone, button, chat, form, login, pair }) {
   assert(await read.getByRole("radio").first().isDisabled());
   assert(await read.getByRole("checkbox").first().isDisabled());
   assert.equal(await read.locator("textarea, button, input:enabled").count(), 0);
+  // Older WebKit only exposes caretRangeFromPoint.
+  await phone.evaluate(() => { document.caretPositionFromPoint = undefined; });
   const cutoff = chat.getByText(/Some history was cut/);
   await cutoff.waitFor();
   const passage = chat.getByText("Before the questions, step 20.");
@@ -1513,6 +1515,7 @@ async function run(browser) {
   assert.equal(await top(), 800);
   await chat.getByText(/Some history was cut/).waitFor();
   console.log("run: rolling history preserved retained code and did not force a jump on an unmatched passage");
+  await phone.evaluate(() => { document.caretPositionFromPoint = undefined; });
   await desk.type("Hold run rollover");
   const passage = text("Paragraph 360 of the streamed reply.");
   await passage.evaluate(node => node.scrollIntoView({ block: "start" }));
@@ -1523,7 +1526,8 @@ async function run(browser) {
   await latest.getByText(/Paragraph 479/).waitFor();
   assert.equal(await latest.evaluate(node => node.textContent.length), size);
   assert.equal((await passage.boundingBox()).y, position);
-  console.log("run: the same visible passage stayed put during equal-size streaming rollover");
+  await phone.evaluate(() => { delete document.caretPositionFromPoint; });
+  console.log("run: the older caret API preserved the visible passage during equal-size streaming rollover");
   await desk.type("Nested quote");
   await text(">".repeat(80) + " Quoted <img src=x>").waitFor();
   assert.equal(await chat.locator("blockquote, img").count(), 0);

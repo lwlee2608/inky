@@ -176,6 +176,8 @@ The latest reply, access state and available actions stay in view as Pi works.
 
 **Verify:** Extend the local mobile checks. Run `make -C services/inky-server test-remote`.
 At phone width, reduce the viewport height. The prompt or **View questions** stays visible.
+With no new messages, open the keyboard or approve control so the conversation panel shrinks.
+If already at the bottom, the latest reply stays visible. If scrolled back, the reading position stays put.
 With the keyboard open, expand a preview and reach the last note in an eight-question form.
 Use Back and reopen the form. Pi must receive no response. Test submit and cancel on separate forms.
 Verify that readers cannot act and that the first valid response closes the form on all devices.

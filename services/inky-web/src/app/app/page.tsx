@@ -12,7 +12,7 @@ export default function AppPage() {
     <main className="account-page">
       <Card className="border-2 pt-0 pb-8 text-center shadow-[5px_5px_0_var(--muted)]">
         <CardHeader className="flex flex-col items-center gap-2.5 px-0">
-          <div className="skyline mb-3 h-[95px] w-full md:h-[125px]" aria-hidden />
+          <div className="starfield mb-3 h-[95px] w-full md:h-[125px]" aria-hidden />
           <h1>Inky</h1>
         </CardHeader>
         <CardContent className="space-y-5">

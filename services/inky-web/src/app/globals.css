@@ -67,10 +67,10 @@
 }
 
 @layer components {
-  .skyline {
+  .starfield {
     background:
-      url("/inky.svg") center top / auto 56% no-repeat,
-      url("/rooftops.svg") center bottom / cover no-repeat;
+      url("/inky.svg") center / auto 56% no-repeat,
+      url("/stars.svg") center / cover no-repeat;
   }
 
   .account-page {

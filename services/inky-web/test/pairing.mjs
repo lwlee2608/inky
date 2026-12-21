@@ -1,13 +1,25 @@
 import assert from "node:assert/strict";
 import { origin, provider } from "./local.mjs";
 
+export const button = (phone, name) => phone.getByRole("button", { name, exact: typeof name === "string" });
+export const devices = phone => button(phone, "Account devices").click();
+export const menu = phone => button(phone, "Menu").click();
+export async function select(phone, name) {
+  if (await button(phone, "Menu").isVisible()) await menu(phone);
+  await button(phone, name).click();
+}
+
+export const mobile = { viewport: { width: 390, height: 844 }, isMobile: true };
+export async function localPhone(context) {
+  context.setDefaultTimeout(8000);
+  await context.route("**/*", route => [origin, provider].includes(new URL(route.request().url()).origin) ? route.continue() : route.abort());
+  return context.newPage();
+}
+
 export function pairing(browser) {
   let first;
-  async function login(username) {
-    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true });
-    context.setDefaultTimeout(8000);
-    const phone = await context.newPage();
-    await context.route("**/*", route => [origin, provider].includes(new URL(route.request().url()).origin) ? route.continue() : route.abort());
+  async function login(username, context) {
+    const phone = await localPhone(context ?? await browser.newContext(mobile));
     await phone.goto(`${origin}/login`);
     await phone.getByRole("link", { name: "Sign in with GitHub" }).click();
     await phone.getByText(`@${username}`, { exact: true }).waitFor();
@@ -15,7 +27,7 @@ export function pairing(browser) {
     return phone;
   }
   // Feed actual terminal pixels into Chrome's media pipeline. No decoded QR shortcut.
-  async function camera(rows, phone = first, prompt = false) {
+  async function camera(rows, phone = first, prompt = false, exit = "back") {
     await phone.evaluate(({ lines, prompt }) => {
       window.stream = null;
       const canvas = document.createElement("canvas");
@@ -42,6 +54,7 @@ export function pairing(browser) {
         return stream;
       };
     }, { lines: rows, prompt });
+    if (await button(phone, "Pair a computer").isVisible()) await button(phone, "Pair a computer").click();
     await phone.getByText("Link a phone", { exact: true }).waitFor();
     await phone.getByRole("button", { name: "Scan QR code" }).click();
     if (prompt) {
@@ -70,7 +83,13 @@ export function pairing(browser) {
       }
     } else if (!rows.length) {
       await phone.waitForFunction(() => window.stream?.active);
-      await phone.getByRole("button", { name: "Cancel" }).click();
+      if (exit === "blur") {
+        await phone.evaluate(() => {
+          window.dispatchEvent(new FocusEvent("blur"));
+          if (window.stream.active) throw new Error("Camera stayed active on blur");
+          window.dispatchEvent(new FocusEvent("focus"));
+        });
+      } else await button(phone, "Back").click();
     }
     await phone.waitForFunction(() => window.stream && !window.stream.active);
   }
@@ -82,7 +101,7 @@ export function pairing(browser) {
     await phone.getByRole("link", { name: "Sign in with GitHub" }).click();
     await phone.getByText("Account devices").waitFor();
   }
-  const linked = phone => phone.getByText("Linked to this browser");
+  const linked = phone => phone.getByRole("region", { name: "Computers" }).getByText(/^Computer /);
   async function compare(phone, computer) {
     await camera(await computer.invite(), phone);
     const digits = await phone.getByText(/^\d{8}$/).innerText();
@@ -103,6 +122,7 @@ export function pairing(browser) {
     await approve(phone, computer);
     computer.send("Enter");
     await computer.wait(/Phone linked/);
+    await phone.getByRole("heading", { name: "Shared terminals" }).waitFor();
     await linked(phone).nth(count - 1).waitFor();
     assert.equal(await linked(phone).count(), count);
     await computer.cancel();

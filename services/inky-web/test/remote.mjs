@@ -3,7 +3,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { chromium } from "playwright-core";
 import { terminal } from "../../inky-pi/test/terminal.mjs";
 import { origin, provider, ready, stop } from "./local.mjs";
-import { pairing } from "./pairing.mjs";
+import { pairing, button as tap, menu, devices, select as switchTo, localPhone, mobile } from "./pairing.mjs";
 
 async function list(browser) {
   const { fixture, login, pair, linked, signIn } = pairing(browser);
@@ -29,6 +29,7 @@ async function list(browser) {
   const before = await connections();
   assert.equal(before.active, 1);
   const unlinked = await login("after-rename");
+  await devices(unlinked);
   await online(unlinked).waitFor();
   await pi.type("/name Release checklist");
   await pi.menu("Share this terminal");
@@ -49,7 +50,9 @@ async function list(browser) {
   await pi.menu("Stop sharing");
   await empty(a);
   await empty(b);
+  await devices(a);
   const lost = await a.getByText("This browser", { exact: true }).locator("..").locator("p").first().innerText();
+  await tap(a, "Back").click();
   await a.context().setOffline(true);
   await terminals(a).waitFor({ state: "hidden", timeout: 12000 });
   await pi.menu("Forget a phone");
@@ -69,7 +72,7 @@ async function list(browser) {
   const releaseID = await deskID(pi);
   await shared(b, "Next release");
   await a.context().setOffline(false);
-  await online(a).waitFor({ timeout: 15000 });
+  await tap(a, "Scan QR code").waitFor({ timeout: 15000 });
   await linked(a).waitFor({ state: "hidden", timeout: 12000 });
   assert.equal(await terminals(a).count(), 0);
   assert.equal(await a.getByText("Next release").count(), 0);
@@ -108,12 +111,48 @@ async function list(browser) {
 }
 
 async function chat(browser) {
-  const { fixture, login, pair, signIn } = pairing(browser);
+  const { fixture, login, pair, signIn, camera, compare } = pairing(browser);
   await fixture("rename");
   const alpha = terminal(origin, "alpha");
   const beta = terminal(origin, "beta", "alpha");
   const phone = await login("after-rename");
+  const button = name => tap(phone, name);
+  const home = phone.getByRole("heading", { name: "Shared terminals" });
+  await phone.getByRole("heading", { name: "Pair a computer" }).waitFor();
+  await phone.evaluate(() => {
+    navigator.mediaDevices.getUserMedia = async () => { throw new DOMException("Denied", "NotAllowedError"); };
+  });
+  await button("Scan QR code").click();
+  await phone.getByText(/Allow camera access/).waitFor();
+  await camera([], phone);
+  await camera([], phone, false, "blur");
+  const expired = await alpha.invite();
+  await fixture("expire");
+  await camera(expired, phone);
+  await phone.getByText(/new QR code/).waitFor();
+  await alpha.wait(/Scan ended/);
+  await alpha.cancel();
+  await compare(phone, alpha);
+  await button("Cancel").click();
+  await alpha.wait(/Scan ended/);
+  await alpha.cancel();
   await pair(phone, alpha, 1);
+  await phone.getByText("Share this terminal", { exact: true }).waitFor();
+  const second = terminal(origin, "laptop");
+  await second.type("/name Private desk");
+  await button("Pair a computer").click();
+  await pair(phone, second, 2);
+  await phone.getByText("Share this terminal", { exact: true }).nth(1).waitFor();
+  assert.equal(await phone.getByText("Private desk").count(), 0);
+  await second.type("/name Laptop terminal");
+  await second.command(" share");
+  await button(/Laptop terminal/).click();
+  await phone.getByText("No messages yet.").waitFor();
+  second.close();
+  const offline = phone.getByText("Offline", { exact: true });
+  await offline.waitFor();
+  const lost = await offline.locator("..").locator("p").first().innerText();
+  console.log("chat: retried denial, camera exit, expiry and cancelled comparison; two links, no automatic shares, offline computer");
   await alpha.type("Earlier prompt");
   await alpha.wait(/Done/);
   await alpha.type("Private abandoned branch");
@@ -125,16 +164,58 @@ async function chat(browser) {
   await beta.wait(/History ends/);
   await beta.type("/name Beta");
   await beta.command(" share");
-  const select = name => phone.getByRole("button", { name }).click();
+  const select = name => switchTo(phone, name);
   const view = phone.getByRole("region", { name: "Conversation" });
   const text = value => view.getByText(value, { exact: true });
   const privateText = phone.getByText(/Private|abandoned branch/i);
+  await phone.reload();
+  await offline.waitFor();
+  await button(/Alpha/).waitFor();
+  assert.equal(await view.count(), 0);
+  assert.equal(await button("Close").count(), 0);
   await select(/Alpha/);
   await text("Earlier prompt").waitFor();
   await text("Done").waitFor();
   assert.equal(await privateText.count(), 0);
   await beta.type("/name Beta live");
-  await phone.getByRole("button", { name: /Beta live/ }).waitFor();
+  await menu(phone);
+  await button(/Beta live/).waitFor();
+  await button(/Alpha.*Current/).waitFor();
+  await button("Close").click();
+  await text("Earlier prompt").waitFor();
+  await view.evaluate(node => {
+    const touch = clientX => new Touch({ identifier: 0, target: node, clientX, clientY: 120 });
+    node.dispatchEvent(new TouchEvent("touchstart", { bubbles: true, touches: [touch(30)] }));
+    node.dispatchEvent(new TouchEvent("touchend", { bubbles: true, changedTouches: [touch(180)] }));
+  });
+  await home.waitFor();
+  await devices(phone);
+  await button("Shared terminals").click();
+  await button("Close").click();
+  await text("Earlier prompt").waitFor();
+  assert.equal(await button("Sign out").count(), 0);
+  const current = await view.elementHandle();
+  await phone.setViewportSize({ width: 1280, height: 920 });
+  await phone.getByRole("heading", { name: "Inky" }).waitFor();
+  await phone.getByRole("heading", { name: "Account devices" }).waitFor();
+  await button("Scan QR code").waitFor();
+  await button("Sign out").waitFor();
+  await text("Earlier prompt").waitFor();
+  await phone.setViewportSize({ width: 390, height: 844 });
+  await button("Menu").waitFor();
+  assert(await current.evaluate(node => node.isConnected));
+  assert.equal(await phone.evaluate(() => document.documentElement.scrollHeight), 844);
+  await select(/Beta/);
+  await view.getByText(/History ends$/).waitFor();
+  await phone.reload();
+  await view.getByText(/History ends$/).waitFor();
+  assert.equal(await view.count(), 1);
+  assert.equal(await text("Earlier prompt").count(), 0);
+  await beta.type("After reload");
+  await text("After reload").waitFor();
+  await text("Done").waitFor();
+  await select(/Alpha/);
+  console.log("chat: menu and swipe, same chat through resize, full desktop dashboard, reload restored only Beta and followed its reply");
   await text("Earlier prompt").waitFor();
   const background = async () => {
     await phone.evaluate(() => {
@@ -198,9 +279,10 @@ async function chat(browser) {
   await alpha.wait(/Phone forgotten/);
   await alpha.cancel();
   await foreground();
-  await phone.getByText("Account devices").waitFor();
+  await home.waitFor();
+  await phone.getByText("Offline", { exact: true }).waitFor();
   assert.equal(await view.count(), 0);
-  await pair(phone, alpha, 1);
+  await pair(phone, alpha, 2);
   await phone.getByRole("button", { name: /Alpha/, pressed: false }).waitFor();
   assert.equal(await view.count(), 0);
   await select(/Alpha/);
@@ -209,7 +291,70 @@ async function chat(browser) {
   await alpha.command(" unshare");
   await view.waitFor({ state: "hidden" });
   await phone.getByRole("button", { name: /Beta/ }).waitFor();
-  console.log("chat: reconnected to the same share, one final reply and completed tool, no private text; unshare cleared the chat");
+  await phone.reload();
+  await button(/Beta/).waitFor();
+  assert.equal(await view.count(), 0);
+  console.log("chat: reconnected to the same share, one final reply and completed tool, no private text; unshare cleared the chat without fallback");
+  await recovery(browser, lost);
+  await restartPhone(browser, beta);
+}
+
+async function restartPhone(browser, desk) {
+  const { login, pair } = pairing(browser);
+  const launch = () => chromium.launchPersistentContext(`${process.env.INKY_TEST_HOME}/chrome`, {
+    ...mobile, channel: "chrome", args: ["--use-fake-device-for-media-stream"],
+  });
+  const first = await launch();
+  try {
+    const page = await login("after-rename", first);
+    await pair(page, desk, 1);
+    await tap(page, /Beta live/).click();
+    await page.getByText("After reload", { exact: true }).waitFor();
+  } finally { await first.close(); }
+  const next = await launch();
+  try {
+    const page = await localPhone(next);
+    await page.goto(`${origin}/app`);
+    await page.getByText("After reload", { exact: true }).waitFor();
+    assert.equal(await page.getByRole("region", { name: "Conversation" }).count(), 1);
+    console.log("chat: restarted Chrome with the disposable profile and resumed Beta under the original sign-in");
+  } finally { await next.close(); }
+}
+
+async function recovery(browser, lost) {
+  const { login, fixture, signIn } = pairing(browser);
+  const page = await login("after-rename");
+  const button = name => tap(page, name);
+  await page.evaluate(() => {
+    window.cameraCalls = 0;
+    navigator.mediaDevices.getUserMedia = async () => { window.cameraCalls++; throw new Error(); };
+  });
+  await devices(page);
+  await button(`Remove ${lost}`).click();
+  await button("Remove device").click();
+  await page.getByText(lost, { exact: true }).waitFor({ state: "hidden" });
+  assert.equal(await page.evaluate(() => window.cameraCalls), 0);
+  await button("Sign out").click();
+  await page.waitForURL("**/login");
+  await signIn(page);
+  await page.evaluate(async () => {
+    const open = indexedDB.open("inky");
+    const db = await new Promise(resolve => { open.onsuccess = () => resolve(open.result); });
+    const tx = db.transaction("devices", "readwrite");
+    tx.objectStore("devices").put({ phone: "invalid" }, "42");
+    await new Promise(resolve => { tx.oncomplete = resolve; });
+    db.close();
+  });
+  await page.reload();
+  await page.getByText(/Account devices → Reset browser key/).waitFor();
+  await devices(page);
+  await button("Reset browser key and sign out").click();
+  await page.waitForURL("**/login?error=device");
+  await fixture("admin");
+  await signIn(page);
+  await page.getByRole("link", { name: "Admin console" }).waitFor();
+  await fixture("rename");
+  console.log("chat: unlinked browser removed a lost computer and signed out without a camera, reset an invalid key and retained admin navigation");
 }
 
 // Ignore the handshake. Input 1 is the command, input 2 is its confirmation.
@@ -242,6 +387,8 @@ async function prompt(browser) {
   const b = await login("after-rename");
   await pair(a, desk, 1);
   await pair(b, desk, 1);
+  await devices(a);
+  await devices(b);
   const id = await a.getByText("This browser", { exact: true }).locator("..").locator("p").first().innerText();
   const otherID = await b.getByText("This browser", { exact: true }).locator("..").locator("p").first().innerText();
   const approve = async (phone = id) => {
@@ -253,10 +400,10 @@ async function prompt(browser) {
     desk.send("Enter");
     await desk.wait(new RegExp(`Shared #[0-9a-f]{8} ${phone.replaceAll("+", "\\+")} until`));
   };
-  const select = (phone, name = /Target/) => phone.getByRole("button", { name }).click();
+  const select = (phone, name = /Target/) => switchTo(phone, name);
   const editor = phone => phone.getByRole("textbox", { name: "Prompt Pi" });
   const readOnly = async phone => {
-    await phone.getByText("Shared terminals · Read-only").waitFor();
+    await phone.getByText("Read-only", { exact: true }).waitFor();
     assert.equal(await editor(phone).count(), 0);
     assert.equal(await phone.getByText(/Prompt started|Prompt rejected|outcome uncertain/).count(), 0);
   };
@@ -276,6 +423,15 @@ async function prompt(browser) {
   await editor(a).waitFor();
   const deadline = () => a.locator("form time").getAttribute("datetime");
   const original = await deadline();
+  await editor(a).fill("Only for Target");
+  await menu(a);
+  await tap(a, "Close").click();
+  assert.equal(await editor(a).inputValue(), "Only for Target");
+  await select(a, /Other desk/);
+  await readOnly(a);
+  await select(a);
+  assert.equal(await editor(a).inputValue(), "");
+  assert(!await a.evaluate(() => JSON.stringify(localStorage).includes("Only for Target")));
   const paste = "a".repeat(998) + " Do not act until I confirm.";
   await editor(a).focus();
   await a.keyboard.insertText(paste);
@@ -300,7 +456,6 @@ async function prompt(browser) {
   await b.getByText("Received exact phone text", { exact: true }).waitFor();
   await a.getByText("Sending prompt…").waitFor();
   await a.reload();
-  await select(a);
   await a.getByText("Prompt started.").waitFor();
   assert.equal(await a.evaluate(() => Object.keys(sessionStorage).filter(k => k.startsWith("inky:prompt:")).length), 0);
   for (const phone of [a, b]) {
@@ -344,7 +499,6 @@ async function prompt(browser) {
   await a.getByText(/outcome uncertain/).waitFor();
   assert.equal(await editor(a).inputValue(), "New draft");
   await a.reload();
-  await select(a);
   await editor(a).waitFor();
   assert.equal(await a.getByText("Prompt started.").count(), 0);
   await a.getByText(/outcome uncertain/).waitFor();
@@ -361,7 +515,6 @@ async function prompt(browser) {
   }
   const observer = await a.context().newPage();
   await observer.goto(`${origin}/app`);
-  await select(observer);
   await editor(observer).waitFor();
   assert.equal(await observer.getByText(/Prompt started|outcome uncertain/).count(), 0);
   for (const edited of [false, true]) {
@@ -370,7 +523,6 @@ async function prompt(browser) {
     if (edited) await editor(a).fill("Newer phone edit");
     else {
       await observer.reload();
-      await select(observer);
       await observer.getByText("Another prompt is pending.").waitFor();
       assert.equal(await observer.getByText("Prompt started.").count(), 0);
     }
@@ -380,7 +532,7 @@ async function prompt(browser) {
     const screen = await desk.wait(edited ? /Settled 3 · Model requests 1/ : /Settled 2 · Model requests 1/);
     assert(screen.includes("Local editor text"));
     await a.getByText(/Prompt rejected/).waitFor();
-    await a.getByRole("button", { name: /Target.*Idle/ }).waitFor();
+    await a.getByText(/Live · Idle/).waitFor();
     await observer.getByText("Another prompt is pending.").waitFor({ state: "hidden" });
     assert.equal(await observer.getByText(/Prompt started|Prompt rejected/).count(), 0);
     assert.equal(await editor(a).inputValue(), edited ? "Newer phone edit" : "Cancelled before model");
@@ -409,7 +561,7 @@ async function prompt(browser) {
   await interceptInput(a, 2, "disconnect");
   await submit("Lost at final delivery");
   await a.getByText(/outcome uncertain/).waitFor();
-  await a.getByRole("button", { name: /Target.*Idle/ }).waitFor();
+  await a.getByText(/Live · Idle/).waitFor();
   await desk.wait(/Settled 6 · Model requests 2/);
   assert.equal(await a.getByText("Lost at final delivery").count(), 0);
   assert.equal(await editor(a).inputValue(), "");
@@ -552,7 +704,7 @@ async function prompt(browser) {
     const current = document.querySelector("form time")?.dateTime;
     return current && current !== prior;
   }, priorDeadline);
-  await a.getByRole("button", { name: /Target.*Idle/ }).waitFor();
+  await a.getByText(/Live · Idle/).waitFor();
   await editor(a).waitFor();
   assert.equal(await editor(a).inputValue(), "");
   assert.equal(await chat.getByText("Do not restore across renewal").count(), 0);
@@ -611,7 +763,7 @@ async function prompt(browser) {
   await desk.type("Trigger delayed settlement");
   await desk.wait(/Holding settlement/);
   await chat.getByText("Trigger delayed settlement", { exact: true }).waitFor();
-  await a.getByRole("button", { name: /Target.*Busy/ }).waitFor();
+  await a.getByText(/Live · Busy/).waitFor();
   await editor(a).fill("Deferred phone prompt");
   assert(await a.getByRole("button", { name: "Send prompt" }).isDisabled());
   desk.send("-l", "~");
@@ -635,7 +787,8 @@ async function prompt(browser) {
   await desk.wait(/Phone forgotten/);
   await desk.cancel();
   await desk.wait(/Shared with linked phones · Read-only/);
-  await linked(a).waitFor({ state: "hidden", timeout: 12000 });
+  await tap(a, "Scan QR code").waitFor({ timeout: 12000 });
+  await linked(a).waitFor({ state: "hidden" });
   await pair(a, desk, 1);
   await select(a);
   await a.getByText("After login", { exact: true }).waitFor();
@@ -767,7 +920,7 @@ async function checkWithdrawal({ desk, phone, button, chat, form, approve }, mod
   checkController(await desk.wait(/Tall question:/));
   desk.send("F6");
   assert.match(await desk.wait(/Shared with linked phones · Read-only/), /Tall question:/);
-  await phone.getByText("Shared terminals · Read-only").waitFor();
+  await phone.getByText("Read-only", { exact: true }).waitFor();
   desk.send("Escape");
   await desk.wait(new RegExp(`Settled ${settled + 2}`));
   console.log(`questions: F6 stayed visible and withdrew control on normal and tall forms (${mode}, 80 columns); oversized form stayed at the desk`);
@@ -784,12 +937,12 @@ async function demo(browser) {
   await reader.getByRole("button", { name: /Demo.*Idle/ }).click();
   const privateText = /Private terminal|Private conversation/;
   for (const page of [phone, reader]) assert.equal(await page.getByText(privateText).count(), 0);
-  await reader.getByText("Shared terminals · Read-only").waitFor();
+  await reader.getByText("Read-only", { exact: true }).waitFor();
   await desk.type("Hold run from desk");
   await chat.getByText("Holding turn", { exact: true }).waitFor();
   desk.send("-l", "~");
   await chat.getByText("Holding turn until released").waitFor();
-  await button(/Demo.*Idle/).waitFor();
+  await phone.getByText(/Live · Idle/).waitFor();
   console.log("demo: followed a live reply on Demo; a second terminal stayed private");
 
   // Lose the connection after dispatching the confirmation but before the
@@ -831,7 +984,9 @@ async function demo(browser) {
   await desk.wait(/Settled 2 · Model requests 4 · Aborted/);
   for (const page of [phone, reader]) {
     assert.equal(await page.getByText(privateText).count(), 0);
+    await menu(page);
     assert.equal(await page.getByRole("region", { name: "Shared terminals" }).getByRole("listitem").count(), 1);
+    await tap(page, "Close").click();
   }
   console.log("demo: steered, answered Ask User and stopped the same run; the other phone could only read");
   await desk.command(" forget");
@@ -841,8 +996,9 @@ async function demo(browser) {
   desk.send("Enter");
   await desk.wait(/Phone forgotten/);
   await desk.cancel();
-  await linked(phone).waitFor({ state: "hidden", timeout: 12000 });
-  await reader.getByRole("button", { name: /Demo.*Idle/ }).waitFor();
+  await tap(phone, "Scan QR code").waitFor({ timeout: 12000 });
+  await linked(phone).waitFor({ state: "hidden" });
+  await reader.getByText(/Live · Idle/).waitFor();
   assert(await phone.evaluate(() => new Promise(resolve => {
     if (!window.claim) return resolve(false);
     const socket = new WebSocket("/api/v1/pair/remote");
@@ -889,7 +1045,7 @@ async function run(browser) {
   const screen = await desk.wait(/Settled 1 · Model requests 2/);
   assert(screen.includes("Change direction"));
   await phone.reload();
-  await button(/Redirect.*Idle/).click();
+  await phone.getByText(/Live · Idle/).waitFor();
   await text("New direction taken").waitFor();
   assert.equal(await text("Change direction").count(), 1);
   console.log("run: one steer reached the next model turn, stayed in the same run and returned in chat after reload");
@@ -905,7 +1061,7 @@ async function run(browser) {
   desk.send("-l", "~");
   await text("Preparing desk steer").waitFor();
   await desk.wait(/Settled 2 · Model requests 4/);
-  await button(/Redirect.*Idle/).waitFor();
+  await phone.getByText(/Live · Idle/).waitFor();
   assert.equal(await text("Preparing desk steer").count(), 1);
   console.log("run: Stop refused during a later input hook and Pi took the desk steer once");
 
@@ -925,7 +1081,7 @@ async function run(browser) {
   await desk.wait(/Settled 4 · Model requests 6/);
   await text("During Stop").waitFor();
   assert.equal(await text("During Stop").count(), 1);
-  await button(/Redirect.*Idle/).waitFor();
+  await phone.getByText(/Live · Idle/).waitFor();
   assert.equal(await phone.getByRole("textbox", { name: "Prompt Pi" }).inputValue(), "Keep phone draft");
   console.log("run: desk input during Stop ran once after settlement; the phone draft survived");
 

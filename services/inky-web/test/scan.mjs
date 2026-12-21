@@ -3,7 +3,13 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { chromium } from "playwright-core";
 import { terminal } from "../../inky-pi/test/terminal.mjs";
 import { origin, provider, ready, stop } from "./local.mjs";
-import { pairing } from "./pairing.mjs";
+import { pairing, button, devices } from "./pairing.mjs";
+
+async function empty(phone) {
+  await devices(phone);
+  await phone.getByText("No devices yet.").waitFor();
+  await button(phone, "Back").click();
+}
 
 let browser;
 try {
@@ -171,11 +177,11 @@ try {
   await a.getByRole("button", { name: "Cancel" }).click();
   await pi.wait(/Scan ended/);
   await pi.cancel();
-  await a.getByText("No devices yet.").waitFor();
+  await empty(a);
   await approve(a, pi);
   assert.equal((await approvals(a)).length, 1);
   await pi.cancel();
-  await a.getByText("No devices yet.").waitFor();
+  await empty(a);
   assert.deepEqual(await approvals(a), []);
   await approve(a, pi);
   assert((await a.context().request.post(`${origin}/api/v1/auth/logout`, { headers: { Origin: origin } })).ok());
@@ -183,7 +189,7 @@ try {
   await pi.wait(/Scan ended/);
   await pi.cancel();
   await signIn(a);
-  await a.getByText("No devices yet.").waitFor();
+  await empty(a);
   await approve(a, pi);
   const original = await a.context().cookies();
   await a.context().clearCookies();
@@ -194,7 +200,7 @@ try {
   await a.context().clearCookies();
   await a.context().addCookies(original);
   await a.goto(`${origin}/app`);
-  await a.getByText("No devices yet.").waitFor();
+  await empty(a);
   console.log("Neither approval alone, logout nor an account switch with the original login still valid created a link");
 
   // Clear storage between comparison and approval, or remove just one
@@ -233,13 +239,14 @@ try {
       await signIn(a);
     }
     if (loss === "privateKey") {
+      await devices(a);
       await a.getByRole("button", { name: "Reset browser key and sign out" }).click();
       await a.waitForURL("**/login?error=device");
       assert.equal((await a.request.get(`${origin}/api/v1/auth/session`)).status(), 401);
       assert.deepEqual(await approvals(a), []);
       await signIn(a);
     }
-    await a.getByText("No devices yet.").waitFor();
+    await empty(a);
     assert.equal(confirmations, 0);
   }
   a.off("request", countChecks);
@@ -283,10 +290,10 @@ try {
   const pending = await approvals(a);
   assert.equal(pending.length, 1);
   await release();
-  await tab.getByText("No devices yet.").waitFor();
+  await empty(tab);
   assert.deepEqual(await approvals(tab), pending);
   await tab.reload();
-  await tab.getByText("No devices yet.").waitFor();
+  await empty(tab);
   assert.deepEqual(await approvals(tab), pending);
   await tab.close();
   const retry = pi.retry("early");
@@ -310,6 +317,7 @@ try {
   await pair(a, laptop, 2);
   await pair(second, pi, 1);
   await pair(second, laptop, 2);
+  await devices(a);
   const lost = await a.getByText("This browser", { exact: true }).locator("..").locator("p").first().innerText();
   const list = async phone => phone.evaluate(async () => {
     const signal = AbortSignal.timeout(5000);
@@ -361,7 +369,9 @@ try {
     await phone.getByRole("button", { name: "Remove device" }).click();
     await phone.getByText(name, { exact: true }).waitFor({ state: "hidden" });
   }
+  await devices(second);
   await revoke(lost);
+  await button(second, "Back").click();
   pi.send("Enter");
   await pi.wait(/Scan ended/);
   await pi.cancel();
@@ -421,6 +431,7 @@ try {
   assert.equal(await second.getByRole("button", { name: /Reset browser key/ }).count(), 0);
   assert.equal(await linked(second).count(), 0);
   assert.equal((await list(second)).links.length, 2);
+  await devices(second);
   const removal = second.waitForRequest(request => request.url().endsWith("/pair/devices") && !!request.postDataJSON().remove);
   await revoke(await second.getByText(/^Computer /).first().innerText());
   assert.deepEqual(Object.keys((await removal).postDataJSON()).sort(), ["remove", "view"]);
@@ -437,6 +448,7 @@ try {
   assert.equal((await list(second)).links.length, 1);
   console.log("Pi and server restart preserved pins; forget removed one pair. Revocation blocked stale approval, signed out the phone and survived restart");
 
+  await devices(second);
   const oldPhone = await second.getByText("This browser", { exact: true }).locator("..").locator("p").first().innerText();
   await second.evaluate(() => new Promise((resolve, reject) => {
     const request = indexedDB.deleteDatabase("inky");
@@ -448,12 +460,14 @@ try {
   assert.equal((await second.request.get(`${origin}/api/v1/auth/session`)).status(), 401);
   await signIn(second);
   assert.equal(await linked(second).count(), 0);
+  await devices(second);
   await second.getByText(oldPhone, { exact: true }).waitFor();
   await revoke(oldPhone);
   await second.waitForURL("**/login");
   await signIn(second);
   await pair(second, pi, 1);
   assert.equal((await list(second)).links.length, 1);
+  await devices(second);
   const currentPhone = await second.getByText("This browser", { exact: true }).locator("..").locator("p").first().innerText();
   await revoke(currentPhone);
   await second.waitForURL("**/login");
@@ -483,6 +497,7 @@ try {
       db.close();
     }, missingPadding);
     await second.reload();
+    await devices(second);
     const reset = second.getByRole("button", { name: "Reset browser key and sign out" });
     await reset.waitFor();
     assert.equal(await linked(second).count(), 0);
@@ -501,6 +516,7 @@ try {
   laptop.close();
   // The earlier removal chose by random key order. It may have left the
   // offline laptop listed after Pi paired with a replacement key.
+  await devices(second);
   for (const computer of (await list(second)).devices.filter(d => d.kind === "computer")) {
     await revoke(`Computer ${computer.public.slice(2, 10)}`);
   }
@@ -548,6 +564,7 @@ try {
   const name = await linked(second).locator("..").locator("p").first().innerText();
   const owner = await login("after-rename");
   const beforeRevoke = await connections(1);
+  await devices(owner);
   await revoke(name, owner);
   await connections(0, beforeRevoke);
   await second.getByText(name, { exact: true }).waitFor({ state: "hidden", timeout: 12000 });

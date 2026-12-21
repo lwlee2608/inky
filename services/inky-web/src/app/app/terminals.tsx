@@ -4,6 +4,8 @@ import { follow, validText, type Conversation, type Share, type Submit } from "@
 import type { Action, Outcome } from "@/lib/prompt-result";
 import { Button } from "@/components/ui/button";
 import Questions from "./questions";
+import { MobileChatHeader } from "./mobile";
+import { useSwipe, type Navigation } from "./navigation";
 import type { Session } from "@/lib/scan";
 
 function Chat({ chat }: { chat: Conversation }) {
@@ -81,10 +83,10 @@ function Controls({ share, submit, result, action, value, change }: {
   </form>;
 }
 
-type Props = { session: Session; link: Link; selected?: string; select: (id?: string) => void;
+type Props = { session: Session; link: Link; selected?: string; select: (id?: string) => void; nav?: Navigation;
   draft?: Draft; setDraft: React.Dispatch<React.SetStateAction<Draft | undefined>> };
 
-export default function Terminals({ session, link, selected, select, draft, setDraft }: Props) {
+export default function Terminals({ session, link, selected, select, draft, setDraft, nav }: Props) {
   const [{ shares, submit, result, action }, setState] = useState<{ shares?: Share[]; submit?: Submit; result?: Outcome; action?: Action }>({});
   const { account, view, username } = session;
   const { computer, phone, invitation, signature } = link;
@@ -102,26 +104,36 @@ export default function Terminals({ session, link, selected, select, draft, setD
       setState({ shares, submit, result, action });
     }, selected), [account, view, username, computer, phone, invitation, signature, selected, setDraft]);
   const current = shares?.find(s => s.id === selected);
+  const swipe = useSwipe(right => { if (right) nav?.open("drawer"); });
+  useEffect(() => {
+    if (selected && shares && !current) select();
+  }, [selected, shares, current, select]);
   const form = current?.conversation?.questionnaire;
   const control = current?.control;
   const accepted = control?.receipt?.status === "answered" && control.receipt.questionnaire === form?.id;
-  return <section aria-label="Shared terminals" className="ml-6 space-y-1 text-sm">
+  return <section aria-label="Shared terminals" className="space-y-1 text-sm md:ml-6">
+    <div className="drawer-row space-y-1">
     {!shares ? <p role="status">Checking shared terminals…</p> : !shares.length ? <>
       <p>No shared terminals.</p>
       <p>In Pi, run <code className="text-primary">/inky</code> and choose <strong>Share this terminal</strong>.</p>
     </> : <>
-      <h3 className="font-medium">Shared terminals{current && !current.control && " · Read-only"}</h3>
+      {!nav && <h3 className="font-medium">Shared terminals{current && !current.control && " · Read-only"}</h3>}
       <ul className="space-y-1">{shares.map(share => <li key={share.id}>
-        <button type="button" aria-pressed={share.id === selected} onClick={() => select(share.id === selected ? undefined : share.id)}
+        <button type="button" aria-pressed={share.id === selected} onClick={() => select(!nav && share.id === selected ? undefined : share.id)}
           className="flex min-h-11 w-full items-center justify-between gap-2 rounded-md border px-2 text-left hover:bg-muted aria-pressed:border-primary aria-pressed:bg-muted">
           <span className="min-w-0">
             <bdi className="wrap-anywhere">{share.name}</bdi>{" "}
             <span className="font-mono text-xs text-muted-foreground">#{share.id.slice(0, 8)}</span>
           </span>
+          {nav && <span className="shrink-0 text-xs text-primary">● Live{share.id === selected && " · Current"}</span>}
           <span className={share.busy ? "text-primary" : "text-muted-foreground"}>{share.busy ? "Busy" : "Idle"}</span>
         </button>
       </li>)}</ul>
-      {current && (current.conversation ? <Chat chat={current.conversation} /> : <p role="status">Chat unavailable. Check Pi and the helper.</p>)}
+    </>}
+    </div>
+    {current && <div className={nav ? "mobile-chat" : "space-y-1"} hidden={!!nav && nav.screen !== "chat"} {...(nav ? swipe : {})}>
+      {nav && <MobileChatHeader computer={computer} current={current} open={nav.open} />}
+      {current.conversation ? <Chat chat={current.conversation} /> : <p role="status">Chat unavailable. Check Pi and the helper.</p>}
       {form && <Questions key={`${form.id}:${control?.id}`} form={form} locked={!control || !!control.pending || result === "sending" || accepted}
         respond={control && submit ? response => void submit(control, { action: "answer", questionnaire: form.id, response }) : undefined} />}
       {form && control && <>
@@ -131,6 +143,6 @@ export default function Terminals({ session, link, selected, select, draft, setD
       </>}
       {!form && current?.control && submit && <Controls key={current.control.id} share={current} submit={submit} result={result} action={action}
         value={draft?.grant === current.control.id ? draft : undefined} change={setDraft} />}
-    </>}
+    </div>}
   </section>;
 }

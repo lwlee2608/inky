@@ -151,10 +151,10 @@ The selected chat fills the phone screen. Account controls stay out of the conve
 
 **Blocked by:** none
 
-- [ ] Adapt the scanner for full-screen use on first visit and from the drawer. Keep both approvals and retry options (services/inky-web).
-- [ ] Add the drawer with terminal IDs, live status and account actions. Keep device removal, key reset and sign-out accessible before pairing. Retain admin access (services/inky-web).
-- [ ] Show one active chat with all controls. Keep it active when the drawer closes or the layout changes (services/inky-web).
-- [ ] Restore the last valid choice. Handle first use, offline computers, removed shares and sign-in changes (services/inky-web).
+- [x] Adapt the scanner for full-screen use on first visit and from the drawer. Keep both approvals and retry options (services/inky-web).
+- [x] Add the drawer with terminal IDs, live status and account actions. Keep device removal, key reset and sign-out accessible before pairing. Retain admin access (services/inky-web).
+- [x] Show one active chat with all controls. Keep it active when the drawer closes or the layout changes (services/inky-web).
+- [x] Restore the last valid choice. Handle first use, offline computers, removed shares and sign-in changes (services/inky-web).
 
 **Verify:** Extend and run `make -C services/inky-server test-remote CASE=chat` locally.
 Without a link or camera permission, remove a lost device and sign out. Test reset with an invalid browser key.

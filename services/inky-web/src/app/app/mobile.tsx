@@ -1,0 +1,55 @@
+import type { ReactNode } from "react";
+import { ChevronLeft, Menu, Monitor, ScanLine, Smartphone, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import type { Share } from "@/lib/remote";
+import { useSwipe, type Navigation } from "./navigation";
+
+export function MobileChatHeader({ computer, current, open }: {
+  computer: string; current: Share; open: Navigation["open"];
+}) {
+  return <header className="flex items-center gap-3 border-b bg-card p-2">
+    <Button variant="ghost" className="size-11" aria-label="Menu" onClick={() => open("drawer")}><Menu className="size-5" /></Button>
+    <div className="min-w-0 grow">
+      <p className="truncate text-xs text-muted-foreground">Computer {computer.slice(2, 10)} / #{current.id.slice(0, 8)}</p>
+      <p className="truncate font-medium"><bdi>{current.name}</bdi></p>
+    </div>
+    <div className="shrink-0 pr-2 text-right text-xs">
+      <p className="text-primary">● Live · {current.busy ? "Busy" : "Idle"}</p>
+      <p>{current.control ? "Control approved" : "Read-only"}</p>
+    </div>
+  </header>;
+}
+
+export function Drawer({ mobile, nav: { screen, open }, children, actions, pair, username, linked, selected }: {
+  mobile: boolean; nav: Navigation; children: ReactNode; actions: ReactNode; pair: ReactNode;
+  username: string; linked: boolean; selected: boolean;
+}) {
+  const devices = screen === "devices";
+  const pairing = !devices && (screen === "pair" || !linked);
+  const swipe = useSwipe(right => { if (!right && !devices && !pairing && selected) open("chat"); });
+  return <div className={mobile ? "terminal-drawer flex h-dvh flex-col overflow-y-auto text-left" : "contents"} {...(mobile ? swipe : {})}>
+    {mobile && <header className="flex min-h-16 items-center justify-between gap-2 border-b px-4">
+      <h2 className="text-2xl">{devices ? "Account devices" : pairing ? "Pair a computer" : "Shared terminals"}</h2>
+      {(devices || (pairing && linked)) ?
+        <Button variant="ghost" className="h-11" onClick={() => open("drawer")}><ChevronLeft /> Back</Button> :
+        selected && screen === "drawer" && <Button variant="ghost" className="drawer-close h-11" onClick={() => open("chat")}><X /> Close</Button>}
+    </header>}
+    <div className={mobile ? "grow space-y-5 p-5" : "contents"}>
+      {mobile && pairing && <>
+        <div className="starfield h-24" aria-hidden />
+        <p>Signed in as <strong className="text-primary">@{username}</strong></p>
+        {pair}
+      </>}
+      {mobile && devices && linked && <Button variant="outline" className="h-11 w-full" onClick={() => open("drawer")}><Monitor /> Shared terminals</Button>}
+      {children}
+    </div>
+    {mobile && <footer className="space-y-3 border-t bg-card p-5">
+      {!pairing && <>
+        <p className="text-sm text-muted-foreground">Signed in as <strong className="text-primary">@{username}</strong></p>
+        <Button variant="ghost" className="h-11 w-full justify-start" onClick={() => open("pair")}><ScanLine /> Pair a computer</Button>
+      </>}
+      {!devices && <Button variant="ghost" className="h-11 w-full justify-start" onClick={() => open("devices")}><Smartphone /> Account devices</Button>}
+      {actions}
+    </footer>}
+  </div>;
+}

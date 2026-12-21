@@ -1612,10 +1612,16 @@ async function run(browser) {
   await paragraph.evaluate(node => node.scrollIntoView({ block: "center" }));
   await inView(paragraph);
   const y = (await paragraph.boundingBox()).y;
+  const selection = await paragraph.evaluate(node => {
+    window.getSelection().selectAllChildren(node);
+    return window.getSelection().toString();
+  });
+  assert.equal(selection, "Read this passage before the formatting changes.");
   desk.send("-l", "~");
   await latest.locator("strong").waitFor();
+  assert.equal(await phone.evaluate(() => window.getSelection().toString()), selection);
   assert.equal((await paragraph.boundingBox()).y, y);
-  console.log("run: completing streamed Markdown did not move the reader");
+  console.log("run: completing streamed Markdown preserved the reader's position and selected paragraph");
 
   const done = chat.locator(".pi-reply").getByText("Done", { exact: true });
   await desk.type("First task");

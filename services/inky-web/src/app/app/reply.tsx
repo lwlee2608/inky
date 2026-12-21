@@ -4,8 +4,11 @@ import highlight from "rehype-highlight";
 
 // A parser or highlighter failure must not take down the rest of the chat.
 class Formatted extends Component<{ text: string }> {
-  state = { failed: false };
+  state = { failed: false, text: this.props.text };
   static getDerivedStateFromError() { return { failed: true }; }
+  static getDerivedStateFromProps({ text }: { text: string }, state: { text: string }) {
+    return text === state.text ? null : { text, failed: false };
+  }
 
   render() {
     const { text } = this.props;
@@ -22,6 +25,6 @@ class Formatted extends Component<{ text: string }> {
 
 export default memo(function Reply({ text }: { text: string }) {
   return <div className="pi-reply space-y-3 wrap-anywhere" dir="auto">
-    <Formatted key={text} text={text} />
+    <Formatted text={text} />
   </div>;
 });

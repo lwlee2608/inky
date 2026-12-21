@@ -1095,6 +1095,13 @@ async function inView(locator) {
 
 const keyboard = { width: 390, height: 344 };
 
+async function checkCompactControls(phone) {
+  await inView(phone.getByText("Control approved", { exact: true }));
+  const chat = phone.locator(".mobile-chat:visible");
+  assert(await chat.evaluate(node => node.scrollTop === 0 && node.scrollHeight <= node.clientHeight));
+  for (const control of await chat.locator("form textarea, form button:enabled, form time, form p").all()) await inView(control);
+}
+
 async function checkAnswers({ desk, phone, button, chat, form, login, pair }) {
   const reader = await login("after-rename");
   await pair(reader, desk, 1);
@@ -1192,11 +1199,11 @@ async function checkAnswers({ desk, phone, button, chat, form, login, pair }) {
   const prompt = phone.getByLabel("Prompt Pi");
   await prompt.fill("Multi\nline\ndraft\n".repeat(3));
   await phone.setViewportSize({ ...keyboard, height: 190 });
-  await button("Send prompt").scrollIntoViewIfNeeded();
-  await inView(prompt);
+  await checkCompactControls(phone);
   await inView(button("Send prompt"));
+  await inView(phone.getByText("Pi accepted the response."));
   await prompt.fill("x".repeat(1000));
-  await phone.getByText(/Use a shorter prompt/).scrollIntoViewIfNeeded();
+  await checkCompactControls(phone);
   await inView(phone.getByText(/Use a shorter prompt/));
   await prompt.fill("");
   await phone.setViewportSize(keyboard);
@@ -1440,9 +1447,13 @@ async function run(browser) {
   const latest = chat.locator(".pi-reply").last();
   await latest.getByText("Holding turn", { exact: true }).waitFor();
   await editor.fill("New direction");
+  await phone.setViewportSize({ ...keyboard, height: 190 });
+  await checkCompactControls(phone);
   await inView(button("Steer"));
   await inView(button("Stop"));
   assert(await atBottom());
+  await phone.setViewportSize(keyboard);
+  await inView(editor);
   await panel.evaluate(node => new Promise(resolve => {
     node.addEventListener("scroll", () => requestAnimationFrame(resolve), { once: true });
     node.scrollTop = 80;

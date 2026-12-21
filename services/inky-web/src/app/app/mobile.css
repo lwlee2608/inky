@@ -112,17 +112,18 @@
 
 /* Leave room for a reply even with a multiline draft and a pending outcome. */
 @container (height < 19rem) {
+  .mobile-chat > header {
+    padding-block: 0;
+  }
+
   .composer {
     padding-block: 0.25rem;
-    row-gap: 0.25rem;
+    row-gap: 0.125rem;
+    font-size: 0.75rem;
   }
 
   .composer textarea {
     max-height: 2.75rem;
-  }
-
-  .mobile-chat > section {
-    min-height: 3rem;
   }
 
   .mobile-chat > [aria-label="Conversation"] > [tabindex] {

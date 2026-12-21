@@ -1375,8 +1375,26 @@ async function run(browser) {
   assert.equal(await text("Change direction").count(), 1);
   console.log("run: one steer reached the next model turn, stayed in the same run and returned in chat after reload");
 
+  const panel = chat.locator("[tabindex]");
+  const atBottom = () => panel.evaluate(node => node.scrollHeight - node.clientHeight - node.scrollTop < 2);
+  const prompt = phone.getByRole("textbox", { name: "Prompt Pi" });
+  await phone.setViewportSize({ ...keyboard, height: 190 });
+  await inView(prompt);
+  await panel.evaluate(node => new Promise(resolve => {
+    node.addEventListener("scroll", () => requestAnimationFrame(resolve), { once: true });
+    node.scrollTop = 0;
+  }));
+  assert(!await atBottom());
+  await phone.setViewportSize({ ...keyboard, height: 450 });
+  await inView(prompt);
+  assert(await panel.evaluate(node => node.scrollHeight === node.clientHeight && node.scrollTop === 0));
   await desk.type("Hold run for preparation");
   await button("Stop").waitFor();
+  await chat.locator(".pi-reply").last().getByText("Holding turn", { exact: true }).waitFor();
+  assert(await panel.evaluate(node => node.scrollHeight > node.clientHeight));
+  assert(await atBottom());
+  await phone.setViewportSize(mobile.viewport);
+  console.log("run: a fully visible chat resumed following the next overflowing reply without a scroll event");
   await desk.type("Preparing desk steer");
   await desk.wait(/Preparing after Inky/);
   await button("Stop").click();
@@ -1429,10 +1447,7 @@ async function run(browser) {
   await desk.type("Run the tests");
   await chat.locator("strong").filter({ hasText: "All 12 tests passed." }).waitFor();
   await phone.getByText(/Live · Idle/).waitFor();
-  const prompt = phone.getByRole("textbox", { name: "Prompt Pi" });
-  const panel = chat.locator("[tabindex]");
   const top = () => panel.evaluate(node => node.scrollTop);
-  const atBottom = () => panel.evaluate(node => node.scrollHeight - node.clientHeight - node.scrollTop < 2);
   await prompt.focus();
   await phone.setViewportSize(keyboard);
   await inView(prompt);
@@ -1462,12 +1477,17 @@ async function run(browser) {
   await phone.setViewportSize({ ...keyboard, height: 300 });
   await inView(editor);
   assert.equal(await top(), 80);
+  await phone.setViewportSize(mobile.viewport);
+  await inView(editor);
+  assert(!await atBottom());
+  assert.equal(await top(), 80);
   desk.send("-l", "~");
   await phone.getByText(/Live · Idle/).waitFor();
   await latest.getByText("Holding turn until released", { exact: true }).waitFor();
   assert.equal(await top(), 80);
   console.log("run: keyboard and editor height changes preserved the bottom or earlier reading position during a streamed reply");
 
+  await phone.setViewportSize({ ...keyboard, height: 300 });
   await desk.type("Long history");
   await text("History ends").waitFor();
   const code = chat.locator("pre").first();

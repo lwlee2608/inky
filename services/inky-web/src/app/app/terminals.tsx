@@ -58,6 +58,11 @@ function Chat({ chat, hidden, mobile }: { chat: Conversation; hidden: boolean; m
   const panel = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
   const mark = useRef<ReturnType<typeof bookmark>>(undefined);
+  function trackPosition(node: HTMLElement, narrow: boolean) {
+    if (!node.clientHeight) return;
+    pinned.current = node.scrollHeight - node.scrollTop - node.clientHeight < (narrow ? 2 : 24);
+    mark.current = narrow && !pinned.current ? bookmark(node) : undefined;
+  }
   function followBottom() {
     const node = panel.current;
     if (node && pinned.current) node.scrollTop = node.scrollHeight;
@@ -74,8 +79,12 @@ function Chat({ chat, hidden, mobile }: { chat: Conversation; hidden: boolean; m
   useLayoutEffect(() => {
     if (!mobile || hidden) return;
     // The keyboard and control approval can resize the panel without a new message.
-    const observer = new ResizeObserver(followBottom);
-    observer.observe(panel.current!);
+    const node = panel.current!;
+    const observer = new ResizeObserver(() => {
+      followBottom();
+      trackPosition(node, mobile);
+    });
+    observer.observe(node);
     return () => observer.disconnect();
   }, [hidden, mobile]);
   const notice = chat.truncated && <p className="text-xs text-muted-foreground">Showing recent text only. Some history was cut.</p>;
@@ -98,11 +107,7 @@ function Chat({ chat, hidden, mobile }: { chat: Conversation; hidden: boolean; m
   return <section aria-label="Conversation" hidden={hidden} className="space-y-2 pt-2">
     {!mobile && notice}
     <div ref={panel} tabIndex={0} className="max-h-[50svh] space-y-3 overflow-y-auto rounded-md border bg-background p-3"
-      onScroll={({ currentTarget: node }) => {
-        if (hidden) return;
-        pinned.current = node.scrollHeight - node.scrollTop - node.clientHeight < (mobile ? 2 : 24);
-        mark.current = mobile && !pinned.current ? bookmark(node) : undefined;
-      }}>
+      onScroll={({ currentTarget }) => { if (!hidden) trackPosition(currentTarget, mobile); }}>
       {mobile && notice}
       {!chat.messages.length && <p className="text-muted-foreground">No messages yet.</p>}
       {messages}

@@ -343,22 +343,34 @@ async function chat(browser) {
   await select(/Beta/);
   await text("After reload").waitFor();
   const failure = phone.getByText("Could not sign out. Please try again.");
-  for (const from of ["drawer", "offline", "devices"]) {
-    if (from === "offline") {
+  for (const from of ["drawer", "offline", "wide", "wide-offline", "devices"]) {
+    const landscape = from.startsWith("wide");
+    const offlineVisit = from.endsWith("offline");
+    if (landscape) {
+      await phone.setViewportSize(wide);
+      await button("Scan QR code").waitFor();
+    }
+    if (offlineVisit) {
       await phone.route("**/api/v1/auth/visit", route => route.abort());
       await phone.reload();
       await phone.getByText("Could not load this page.").waitFor();
-    } else {
+    } else if (!landscape) {
       await menu(phone);
       if (from === "devices") await devices(phone);
     }
     await phone.route("**/api/v1/auth/logout", route => route.fulfill({ status: 503 }), { times: 1 });
     await button("Sign out").click();
     await failure.waitFor();
-    if (from === "offline") {
-      assert.equal(await phone.evaluate(() => localStorage.getItem("inky:last-terminal")), null);
+    assert.equal(await phone.evaluate(() => localStorage.getItem("inky:last-terminal")), null);
+    if (offlineVisit) {
       await phone.unroute("**/api/v1/auth/visit");
       await phone.getByRole("link", { name: "Retry" }).click();
+      await failure.waitFor();
+    }
+    if (landscape) {
+      await phone.setViewportSize(mobile.viewport);
+      await home.waitFor();
+      await phone.reload();
       await failure.waitFor();
     }
     await button(/Beta/).waitFor();
@@ -371,7 +383,7 @@ async function chat(browser) {
     await button(/Beta/).waitFor();
     assert.equal(await view.count(), 0);
     assert(await button("Sign out").isEnabled());
-    if (from === "offline") {
+    if (offlineVisit) {
       await background();
       const other = await phone.context().newPage();
       assert((await other.request.post(`${origin}/api/v1/auth/logout`, { headers: { Origin: origin } })).ok());
@@ -391,7 +403,7 @@ async function chat(browser) {
   await button("Sign out").click();
   await phone.waitForURL("**/login");
   assert.equal(await phone.evaluate(() => sessionStorage.getItem("inky:logout-failed")), null);
-  console.log("chat: failed logout with and without a loaded session blocked restoration through retry, refocus and reload; new sign-in and explicit return verified");
+  console.log("chat: portrait and landscape logout failures with and without a loaded session blocked restoration through retry, refocus and reload; new sign-in and explicit return verified");
   await recovery(browser, lost);
   await restartPhone(browser, beta);
 }

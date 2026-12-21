@@ -37,10 +37,10 @@ export default function Account() {
 
   async function signOut() {
     setSigningOut(true);
-    const previous = mobile ? forgetOnLogout() : undefined;
+    const previous = forgetOnLogout();
     const attempted = view ?? previous ?? failedView ?? "";
     // Preserve the block across reloads, including an interrupted retry.
-    try { if (mobile) sessionStorage.setItem(failureKey, attempted); } catch { /* Storage is optional. */ }
+    try { sessionStorage.setItem(failureKey, attempted); } catch { /* Storage is optional. */ }
     try {
       const response = await fetch("/api/v1/auth/logout", { method: "POST" });
       if (!response.ok) throw new Error();

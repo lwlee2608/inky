@@ -235,9 +235,10 @@ export function registerInky(pi: ExtensionAPI, helper: URL, connect = attach) {
         return;
       }
       if (!action) {
-        const current = epoch;
+        // The menu targets this share, not its current controller. F6 can change control mid-menu.
+        const current = shared;
         action = await menu(ctx);
-        if (!action || current !== epoch || active !== session) return;
+        if (!action || current !== shared || active !== session) return;
         if (action === "unshare") return stop(ctx);
         if (action === "withdraw") {
           if (shared?.approval) { epoch++; approve(); }

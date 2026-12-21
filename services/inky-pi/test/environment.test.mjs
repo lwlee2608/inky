@@ -23,7 +23,7 @@ test("refuse invitations before opening the UI or spawning a helper if Pi record
 test("Inky menu keeps the terminal private until selection and can withdraw control without ending the share", async t => {
   process.env = { INKY_ORIGIN: origin };
   const hooks = {}, frames = [];
-  let command, receive, widget;
+  let command, receive, widget, input, disconnect;
   registerInky({
     events: { on: () => () => {} },
     on(event, handler) { hooks[event] = handler; },
@@ -31,6 +31,7 @@ test("Inky menu keeps the terminal private until selection and can withdraw cont
     getSessionName: () => "Desk",
   }, import.meta.url, (origin, _, lost, listener) => {
     receive = listener;
+    disconnect = lost;
     return { origin, ready: true, send: frame => frames.push(frame), close() {} };
   });
   hooks.session_start();
@@ -38,9 +39,11 @@ test("Inky menu keeps the terminal private until selection and can withdraw cont
   const choices = [];
   const ctx = {
     mode: "tui", isIdle: () => true, sessionManager: { getLeafId: () => null, getLeafEntry() {} },
-    ui: { notify() {}, onTerminalInput: () => () => {}, setWidget(_, lines) { widget = lines?.[0]; },
+    ui: { notify() {}, onTerminalInput(fn) { input = fn; return () => { input = undefined; }; },
+      setWidget(_, lines) { widget = lines?.[0]; },
       select(title, options) {
-        const [heading, first, index] = choices.shift();
+        const [heading, first, index, during] = choices.shift();
+        during?.();
         assert.match(title, heading);
         assert.equal(options[0], first);
         return options[index];
@@ -62,9 +65,18 @@ test("Inky menu keeps the terminal private until selection and can withdraw cont
   assert.match(widget, /Read-only/);
   assert.equal(frames.at(-1).id, frames[0].id);
   assert.equal(frames.at(-1).approval, null);
-  choices.push([/Read-only/, "Change access", 1]);
+  choices.push([/Read-only/, "Change access", 0], [/all linked phones/, "Read-only", 1]);
   await command("", ctx);
+  choices.push([/abcdefgh has control/, "Change access", 2, () => input("\x1b[17~")]);
+  await command("", ctx);
+  assert.equal(frames.at(-2).approval, null);
   assert.deepEqual(frames.at(-1), { unshare: true });
+  choices.push([/Private/, "Share this terminal", 0], [/all linked phones/, "Read-only", 0]);
+  await command("", ctx);
+  const count = frames.length;
+  choices.push([/Read-only/, "Change access", 1, disconnect]);
+  await command("", ctx);
+  assert.equal(frames.length, count);
   assert.equal(widget, undefined);
 });
 

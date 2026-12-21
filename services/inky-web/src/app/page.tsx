@@ -18,7 +18,7 @@ export default function LandingPage() {
       <Button size="lg" asChild>
         <Link href="/app">Open the app <ArrowRight aria-hidden /></Link>
       </Button>
-      <div className="starfield mt-6 h-[clamp(128px,25vw,190px)]" aria-hidden />
+      <div className="starfield session-art mt-6 h-[clamp(128px,25vw,190px)]" aria-hidden />
     </main>
   );
 }

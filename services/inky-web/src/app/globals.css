@@ -69,8 +69,12 @@
 @layer components {
   .starfield {
     background:
-      url("/inky.svg") center / auto 56% no-repeat,
+      var(--illustration, url("/inky.svg") center / auto 56%) no-repeat,
       url("/stars.svg") center / cover no-repeat;
+  }
+
+  .session-art {
+    --illustration: url("/session.svg") center / auto 42%;
   }
 
   .account-page {

@@ -1499,6 +1499,19 @@ async function run(browser) {
   await latest.locator("strong").waitFor();
   await inView(prompt);
   console.log("run: deep quote rendered as text without affecting the next formatted reply");
+
+  await desk.type("Check Alpha");
+  await chat.getByText("Pi needs input at the desk.").waitFor();
+  await chat.getByText(/Some history was cut/).waitFor();
+  const retained = text("No changes needed.");
+  await retained.evaluate(node => node.scrollIntoView({ block: "center" }));
+  await inView(retained);
+  const reading = (await retained.boundingBox()).y;
+  await desk.wait(/Private desk question/);
+  desk.send("Enter");
+  await text("Alpha complete").waitFor();
+  assert.equal((await retained.boundingBox()).y, reading);
+  console.log("run: a tool completion and the next reply kept the previous message in place");
 }
 
 let browser;

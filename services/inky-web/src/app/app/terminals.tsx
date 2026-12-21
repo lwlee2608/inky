@@ -14,28 +14,33 @@ function bookmark(panel: HTMLElement) {
   const { left, top, width, height } = panel.getBoundingClientRect();
   const caret = document.caretPositionFromPoint?.(left + width / 2, top + height / 2);
   if (!caret || !(caret.offsetNode instanceof Text) || !panel.contains(caret.offsetNode)) return;
+  const message = caret.offsetNode.parentElement?.closest("[data-message]");
+  if (!message) return;
   const index = Math.min(caret.offset, caret.offsetNode.length - 1);
   if (index < 0) return;
   const range = document.createRange();
   range.setStart(caret.offsetNode, index);
   range.setEnd(caret.offsetNode, index + 1);
   const before = document.createRange();
-  before.selectNodeContents(panel);
+  before.selectNodeContents(message);
   before.setEnd(caret.offsetNode, index);
   const offset = before.toString().length;
-  return { text: panel.textContent.slice(offset, offset + 512), y: range.getBoundingClientRect().top - top };
+  const start = Math.max(0, offset - 64);
+  return { text: message.textContent.slice(start, offset + 448), offset: offset - start, y: range.getBoundingClientRect().top - top };
 }
 
 function restore(panel: HTMLElement, mark: NonNullable<ReturnType<typeof bookmark>>) {
-  const text = panel.textContent;
-  const match = text.indexOf(mark.text);
-  if (match < 0) {
+  const matches = Array.from(panel.querySelectorAll("[data-message]")).filter(row => row.textContent.includes(mark.text));
+  if (!matches.length) {
     panel.scrollTop = 0; // The passage expired. Show the cutoff notice.
     return;
   }
-  if (match !== text.lastIndexOf(mark.text)) return; // Ambiguous: don't jump to another occurrence.
-  let offset = match;
-  const walker = document.createTreeWalker(panel, NodeFilter.SHOW_TEXT);
+  const [message] = matches;
+  const text = message.textContent;
+  const match = text.indexOf(mark.text);
+  if (matches.length > 1 || match !== text.lastIndexOf(mark.text)) return; // Don't jump to another occurrence.
+  let offset = match + mark.offset;
+  const walker = document.createTreeWalker(message, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     const length = node.textContent!.length;
     if (offset < length) {
@@ -79,7 +84,7 @@ function Chat({ chat, hidden, mobile }: { chat: Conversation; hidden: boolean; m
       <bdi>{name}</bdi> · <span className={status === "Failed" ? "text-destructive" : "text-muted-foreground"}>{status}</span>
     </span>)}
   </div>;
-  const messages = chat.messages.map(({ role, text }, index) => <div key={index}
+  const messages = chat.messages.map(({ role, text }, index) => <div key={index} data-message=""
     className={mobile && role === "user" ? "ml-auto w-fit max-w-[90%] rounded-md bg-muted px-3 py-2" : undefined}>
     <p className={role === "user" ? "text-xs text-muted-foreground" : "text-xs text-primary"}>{role === "user" ? "You" : "Pi"}</p>
     {mobile && role === "assistant" ? <Reply text={text} /> : <p dir="auto" className="whitespace-pre-wrap wrap-anywhere">{text}</p>}

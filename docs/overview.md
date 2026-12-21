@@ -24,9 +24,9 @@ phone cannot reconnect.
 
 ## Link once, then share a terminal
 
-1. [Set up Inky and pair the browser](device-pairing.md#local-setup-outside-the-demo). Run `/inky`, scan the QR
-   in Inky and compare the account, device IDs and eight digits before approving on both devices. For a physical
-   phone, use the same trusted HTTPS web origin on both devices. **Online** alone gives no terminal access.
+1. [Set up Inky and pair the browser](device-pairing.md#local-setup-outside-the-demo). Run `/inky` and choose **Link a phone**.
+   Scan the QR. If the account, device IDs and eight digits match, tap **Link this computer** on your phone,
+   then press **Enter in Pi**. Use the same trusted HTTPS web origin on both devices. **Online** alone gives no terminal access.
 2. Start interactive Pi with Inky in the project you want to work on. For control, use Pi 1.10.0, the version
    installed above. Other versions get read-only sharing. To include optional
    [Ask User](https://github.com/lwlee2608/pi-extensions/tree/11cd173dbdceda6efeda663d333381b1d32908c7/packages/ask-user)
@@ -42,12 +42,16 @@ phone cannot reconnect.
 
    Omit the second `-e` if you don't need questions or already load a compatible Ask User. Don't load two copies.
    The npm release `@lwlee2608/pi-ask-user@0.5.0` lacks the full questionnaire events and stays desk-only.
-3. Every terminal starts private. Optionally use `/name` to name this one. Run `/inky share`. Choose **Read-only**
+3. Every terminal starts private. Optionally use `/name` to name this one. Run `/inky` and choose
+   **Share this terminal**, or press Enter at **Phone linked**. Select **Read-only**
    or match the phone ID to **This browser** in Inky and confirm control for up to 12 hours. The phone can be
    offline when you approve it. Check the terminal's share ID, controller and deadline before leaving.
 4. On the phone, open **Account devices** and tap the terminal under **Shared terminals**. Match the `#` ID if
    names repeat. Tap another share to switch. **Every signed-in phone linked to this computer**, including one
    linked later, can read this share. Only the approved phone can act.
+
+Use ↑ and ↓ to move, Enter to select and Esc to cancel. The shortcuts `/inky pair`, `/inky share`,
+`/inky unshare` and `/inky forget` also work.
 
 ## Follow and direct a run
 
@@ -88,10 +92,11 @@ bytes including selections and notes. Prompt and steer text have the same byte l
 - **Sign-out or login expiry:** Reads and commands stop. Signing back in on the same linked browser can restore
   control until the original deadline. Sign-out does **not** revoke a phone.
 - **Withdraw control:** Press **F6** in Pi, even while Ask User owns the editor. This keeps read access and the
-  desk form open. With the editor available, `/inky share` also lets you withdraw, renew or replace approval.
-- **Stop sharing:** Run `/inky unshare`. A session switch, reload, exit or loss of the local helper also ends the
-  share. A new share needs new approval.
-- **Lost phone:** Use `/inky forget` to unlink it from this computer, or [remove the device from the account](device-pairing.md#reconnect-or-remove-a-device).
+  desk form open. In `/inky`, choose **Withdraw control** or use **Change access** to renew or replace approval.
+- **Stop sharing:** Choose **Stop sharing** in `/inky`. A session switch, reload, exit or loss of the local helper
+  also ends the share. A new share needs new approval.
+- **Lost phone:** Choose **Forget a phone** in `/inky` to unlink it from this computer, or
+  [remove the device from the account](device-pairing.md#reconnect-or-remove-a-device).
   Linking it again does not restore approval. Revocation cannot erase information already received.
 
 ## What stays private

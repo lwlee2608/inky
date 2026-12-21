@@ -42,6 +42,7 @@ export function pairing(browser) {
         return stream;
       };
     }, { lines: rows, prompt });
+    await phone.getByText("Link a phone", { exact: true }).waitFor();
     await phone.getByRole("button", { name: "Scan QR code" }).click();
     if (prompt) {
       await phone.getByText(/Checking your session/).waitFor();
@@ -88,12 +89,15 @@ export function pairing(browser) {
     const screen = await computer.wait(/Code: \d{8}/);
     assert(screen.includes(`Code: ${digits}`));
     assert(screen.includes("@after-rename (#42)"));
+    assert(screen.includes("Link this computer"));
     assert(!screen.includes("Enter to link"));
   }
   async function approve(phone, computer) {
     await compare(phone, computer);
     await phone.getByRole("button", { name: "Link this computer" }).click();
-    await computer.wait(/Enter to link/);
+    await phone.getByText(/Wait for Pi to ask you to confirm the link.*press the key shown in Pi.*Enter by default/).waitFor();
+    const ready = await computer.wait(/press Enter to link/);
+    assert(ready.includes("Confirm here in Pi"));
   }
   async function pair(phone, computer, count) {
     await approve(phone, computer);

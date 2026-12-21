@@ -24,7 +24,7 @@ export function terminal(origin, name = "first", profile = name, askUserMode) {
     for (let i = 0; i < 100; i++) {
       const screen = tmux("capture-pane", "-t", name, "-p");
       if (pattern.test(screen)) return screen;
-      status = screen.match(/Helper unavailable|Scan ended|No linked phones|Starting Inky|Forget a phone|Restart Pi|Scan in Inky|Approval still pending/)?.[0];
+      status = screen.match(/Helper unavailable|Scan ended|No linked phones|Prepare QR code|Forget a phone|Restart Pi|Scan QR code|Approval still pending/)?.[0];
       await sleep(80);
     }
     throw new Error(`Pi did not show ${pattern} (status: ${status})`);
@@ -59,11 +59,20 @@ export function terminal(origin, name = "first", profile = name, askUserMode) {
       await sleep(150);
       send("Enter");
     },
-    async invite() {
+    async menu(label) {
       await this.command();
-      const screen = await wait(/Scan in Inky at/);
+      const selected = /^ *→ (Link a phone|Share this terminal|Change access)$/m;
+      const screen = await wait(selected);
+      const choices = screen.slice(screen.search(selected)).split("\n\n")[0].split("\n");
+      const index = choices.findIndex(line => line.trim().replace(/^→ /, "") === label);
+      if (index < 0) throw new Error(`Missing Inky action: ${label}`);
+      send(...Array(index).fill("Down"), "Enter");
+    },
+    async invite() {
+      await this.menu("Link a phone");
+      const screen = await wait(/tap Scan QR code/);
       // Read the rendered QR modules, never the IPC or network payload.
-      const rows = screen.split("Scan in Inky at")[1].split("Esc to cancel")[0].split("\n").filter(line => /[▄▀█]/.test(line));
+      const rows = screen.split("tap Scan QR code")[1].split("Esc to cancel")[0].split("\n").filter(line => /[▄▀█]/.test(line));
       const x = rows[0].indexOf("▄▄▄▄▄▄▄");
       if (x < 0) throw new Error("Missing QR finder");
       const width = rows[0].lastIndexOf("▄▄▄▄▄▄▄") + 7 - x;

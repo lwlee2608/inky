@@ -107,6 +107,8 @@ export default function fixture(pi: ExtensionAPI) {
           (!demo && match && results.length < 3) ? [single] : undefined;
         const hold = prompt.includes("Hold run") || (demo && match);
         const reply = answered ? !match ? ["Unexpected result"] : demo ? ["Sandbox selected", ", continuing"] : [`Result ${results.length} verified`]
+          : prompt.includes("Hold run rollover") ? [Array.from({ length: 450 }, (_, i) => `Paragraph ${i} of the streamed reply.`).join("\n\n"),
+            Array.from({ length: 30 }, (_, i) => `\n\nParagraph ${450 + i} of the streamed reply.`).join("")]
           : hold ? ["Holding turn", " until released"]
           : prompt.includes("Change direction") && history.filter(text => text.includes("Change direction")).length === 1 ? ["New direction taken"]
           : prompt.includes("After Escape") ? [clean ? "Clean model history" : "Unexpected model history"]

@@ -1470,6 +1470,17 @@ async function run(browser) {
   await chat.getByText(/No changes needed/).waitFor({ state: "hidden" });
   await inView(chat.getByText(/Some history was cut/));
   console.log("run: rolling history preserved a retained code block and showed the cutoff when it expired");
+  await desk.type("Hold run rollover");
+  const passage = text("Paragraph 360 of the streamed reply.");
+  await passage.evaluate(node => node.scrollIntoView({ block: "start" }));
+  await inView(passage);
+  const position = (await passage.boundingBox()).y;
+  const size = await latest.evaluate(node => node.textContent.length);
+  desk.send("-l", "~");
+  await latest.getByText(/Paragraph 479/).waitFor();
+  assert.equal(await latest.evaluate(node => node.textContent.length), size);
+  assert.equal((await passage.boundingBox()).y, position);
+  console.log("run: the same visible passage stayed put during equal-size streaming rollover");
   await desk.type("Nested quote");
   await text(">".repeat(80) + " Quoted <img src=x>").waitFor();
   assert.equal(await chat.locator("blockquote, img").count(), 0);

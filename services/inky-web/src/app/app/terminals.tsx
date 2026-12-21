@@ -9,33 +9,44 @@ import Reply from "./reply";
 import { useChatViewport, useSwipe, type Navigation } from "./navigation";
 import type { Session } from "@/lib/scan";
 
-// A bounded snapshot can drop whole rows or cut the start of the oldest one.
-// Keep just a bookmark for the first visible row, not a transcript.
-function bookmark(panel: HTMLElement, chat: Conversation) {
-  const edge = panel.getBoundingClientRect().top;
-  const rows = panel.querySelectorAll("[data-message]");
-  const index = Array.from(rows).findIndex(row => row.getBoundingClientRect().bottom > edge);
+// Anchor one visible passage. Both ends of a streamed message can change at once.
+function bookmark(panel: HTMLElement) {
+  const { left, top, width, height } = panel.getBoundingClientRect();
+  const caret = document.caretPositionFromPoint?.(left + width / 2, top + height / 2);
+  if (!caret || !(caret.offsetNode instanceof Text) || !panel.contains(caret.offsetNode)) return;
+  const index = Math.min(caret.offset, caret.offsetNode.length - 1);
   if (index < 0) return;
-  const { role, text } = chat.messages[index];
-  const { top, bottom } = rows[index].getBoundingClientRect();
-  return { index, role, start: text.slice(0, 80), end: text.slice(-80), length: text.length, top: top - edge, bottom: bottom - edge };
+  const range = document.createRange();
+  range.setStart(caret.offsetNode, index);
+  range.setEnd(caret.offsetNode, index + 1);
+  const before = document.createRange();
+  before.selectNodeContents(panel);
+  before.setEnd(caret.offsetNode, index);
+  const offset = before.toString().length;
+  return { text: panel.textContent.slice(offset, offset + 512), y: range.getBoundingClientRect().top - top };
 }
 
-function restore(panel: HTMLElement, chat: Conversation, mark: NonNullable<ReturnType<typeof bookmark>>) {
-  const rows = panel.querySelectorAll("[data-message]");
-  const edge = panel.getBoundingClientRect().top;
-  // Prefer the same position for repeated replies. Only the first row can be clipped.
-  for (let i = Math.min(mark.index, rows.length - 1); i >= 0; i--) {
-    const { role, text } = chat.messages[i];
-    if (role !== mark.role) continue;
-    const clipped = i === 0 && text.length < mark.length && text.endsWith(mark.end);
-    if (!clipped && !text.startsWith(mark.start)) continue;
-    const row = rows[i].getBoundingClientRect();
-    const delta = clipped ? row.bottom - mark.bottom : row.top - mark.top;
-    panel.scrollTop += delta - edge;
+function restore(panel: HTMLElement, mark: NonNullable<ReturnType<typeof bookmark>>) {
+  const text = panel.textContent;
+  const match = text.indexOf(mark.text);
+  if (match < 0) {
+    panel.scrollTop = 0; // The passage expired. Show the cutoff notice.
     return;
   }
-  panel.scrollTop = 0; // The bookmark expired. Show the cutoff notice.
+  if (match !== text.lastIndexOf(mark.text)) return; // Ambiguous: don't jump to another occurrence.
+  let offset = match;
+  const walker = document.createTreeWalker(panel, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const length = node.textContent!.length;
+    if (offset < length) {
+      const range = document.createRange();
+      range.setStart(node, offset);
+      range.setEnd(node, offset + 1);
+      panel.scrollTop += range.getBoundingClientRect().top - panel.getBoundingClientRect().top - mark.y;
+      return;
+    }
+    offset -= length;
+  }
 }
 
 function Chat({ chat, hidden, mobile }: { chat: Conversation; hidden: boolean; mobile: boolean }) {
@@ -51,8 +62,8 @@ function Chat({ chat, hidden, mobile }: { chat: Conversation; hidden: boolean; m
     if (!node || hidden) return;
     if (pinned.current) followBottom();
     else if (mobile) {
-      if (chat.truncated && mark.current) restore(node, chat, mark.current);
-      mark.current = bookmark(node, chat);
+      if (chat.truncated && mark.current) restore(node, mark.current);
+      mark.current = bookmark(node);
     }
   }, [chat, hidden, mobile]);
   useLayoutEffect(() => {
@@ -68,7 +79,7 @@ function Chat({ chat, hidden, mobile }: { chat: Conversation; hidden: boolean; m
       <bdi>{name}</bdi> · <span className={status === "Failed" ? "text-destructive" : "text-muted-foreground"}>{status}</span>
     </span>)}
   </div>;
-  const messages = chat.messages.map(({ role, text }, index) => <div key={index} data-message=""
+  const messages = chat.messages.map(({ role, text }, index) => <div key={index}
     className={mobile && role === "user" ? "ml-auto w-fit max-w-[90%] rounded-md bg-muted px-3 py-2" : undefined}>
     <p className={role === "user" ? "text-xs text-muted-foreground" : "text-xs text-primary"}>{role === "user" ? "You" : "Pi"}</p>
     {mobile && role === "assistant" ? <Reply text={text} /> : <p dir="auto" className="whitespace-pre-wrap wrap-anywhere">{text}</p>}
@@ -85,7 +96,7 @@ function Chat({ chat, hidden, mobile }: { chat: Conversation; hidden: boolean; m
       onScroll={({ currentTarget: node }) => {
         if (hidden) return;
         pinned.current = node.scrollHeight - node.scrollTop - node.clientHeight < (mobile ? 2 : 24);
-        mark.current = mobile && !pinned.current ? bookmark(node, chat) : undefined;
+        mark.current = mobile && !pinned.current ? bookmark(node) : undefined;
       }}>
       {mobile && notice}
       {!chat.messages.length && <p className="text-muted-foreground">No messages yet.</p>}

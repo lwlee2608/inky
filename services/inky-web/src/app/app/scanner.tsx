@@ -159,7 +159,7 @@ export default function Scanner({ session }: { session?: Session }) {
         {status.approve ? <>
           <p>Link only if the account, devices and digits match.</p>
           <Button size="lg" className="w-full" onClick={status.approve}>Link this computer</Button>
-        </> : <p>On your computer, <strong>press Enter in Pi</strong> to finish the link.</p>}
+        </> : <p>Wait for <strong>Confirm here in Pi</strong> on your computer. Then press Enter in Pi to finish the link.</p>}
       </div>}
       {status !== "ready" && <Button variant="outline" size="lg" className="w-full" onClick={() => cancel()}>Cancel</Button>}
     </section>

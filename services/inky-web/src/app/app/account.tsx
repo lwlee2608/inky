@@ -6,7 +6,7 @@ import { ErrorAlert } from "@/components/error-alert";
 import { useState, useSyncExternalStore } from "react";
 import { useForeground } from "../use-foreground";
 import Scanner from "./scanner";
-import { recall, remember } from "./navigation";
+import { forgetOnLogout } from "./navigation";
 
 type User = { username: string; createdAt: string; admin: boolean; pairing?: { view: string; account: string } };
 
@@ -28,7 +28,7 @@ export default function Account() {
   const mobile = useSyncExternalStore(subscribe, () => matchMedia(narrow).matches, () => false);
   const view = user?.pairing?.view;
   const checking = !user && !loadError;
-  const logoutFailed = !checking && failedView === (view ?? "");
+  const logoutFailed = !checking && !signingOut && failedView !== null && (!view || !failedView || failedView === view);
 
   function dismissFailure() {
     setFailedView(null);
@@ -37,15 +37,17 @@ export default function Account() {
 
   async function signOut() {
     setSigningOut(true);
-    dismissFailure();
-    if (mobile && user?.pairing) remember(undefined, recall(user.pairing));
+    const previous = mobile ? forgetOnLogout() : undefined;
+    const attempted = view ?? previous ?? failedView ?? "";
+    // Preserve the block across reloads, including an interrupted retry.
+    try { if (mobile) sessionStorage.setItem(failureKey, attempted); } catch { /* Storage is optional. */ }
     try {
       const response = await fetch("/api/v1/auth/logout", { method: "POST" });
       if (!response.ok) throw new Error();
+      dismissFailure();
       location.replace("/login");
     } catch {
-      setFailedView(view ?? "");
-      try { if (mobile && view) sessionStorage.setItem(failureKey, view); } catch { /* Storage is optional. */ }
+      setFailedView(attempted);
       setSigningOut(false);
     }
   }

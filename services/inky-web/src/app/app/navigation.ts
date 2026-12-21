@@ -8,6 +8,17 @@ export type Navigation = { screen: Screen; open: (screen: Screen) => void };
 // One pointer, not a history. It is only a hint for a fresh, authenticated
 // subscription; neither the link nor any chat state comes from storage.
 const last = "inky:last-terminal";
+export function forgetOnLogout() {
+  // A failed visit may leave no session to match. Discard the pointer
+  // anyway, even if the tab closes before logout completes.
+  try {
+    const value = localStorage.getItem(last);
+    localStorage.removeItem(last);
+    const view = JSON.parse(value ?? "null")?.view;
+    if (typeof view === "string") return view;
+  } catch { /* Storage is optional. */ }
+}
+
 export function recall({ account, view }: Pick<Session, "account" | "view">): Choice | undefined {
   try {
     const value = JSON.parse(localStorage.getItem(last) ?? "null");

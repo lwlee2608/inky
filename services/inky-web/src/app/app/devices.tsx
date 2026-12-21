@@ -153,7 +153,7 @@ export default function Devices({ session, choice, setChoice, draft, setDraft, m
           </div>
           {manage && remove !== id && <Button variant="ghost" className="h-11 px-2 text-muted-foreground" disabled={busy} aria-label={`Remove ${name}`} onClick={() => setRemove(id)}>Remove</Button>}
         </div>
-        {!busy && link && online?.has(id) && <Terminals key={`${link.invitation}:${selected}`} session={session} link={link}
+        {!busy && link && online?.has(id) && <Terminals key={link.invitation} session={session} link={link}
           registerHost={registerHost} computerName={name} nav={mobile ? nav : undefined}
           draft={selected ? draft : undefined} setDraft={setDraft} selected={selected} select={id => {
             if (mobile && id && id === selected) return setChoice(choice);

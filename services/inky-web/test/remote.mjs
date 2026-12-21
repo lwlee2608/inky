@@ -160,8 +160,19 @@ async function chat(browser) {
   }
   await second.type("/name Laptop terminal");
   await second.command(" share");
+  await button(/Laptop terminal/).waitFor();
+  // A new terminal stream must not reset either computer's label.
+  await linked(phone).evaluateAll(headings => {
+    const names = headings.map(h => h.textContent);
+    const observer = new MutationObserver(() => {
+      if (headings.some((h, i) => h.textContent !== names[i])) window.changedNames = headings.map(h => h.textContent);
+    });
+    for (const heading of headings) observer.observe(heading, { subtree: true, childList: true, characterData: true });
+    window.stopWatchingNames = () => { observer.disconnect(); return window.changedNames; };
+  });
   await button(/Laptop terminal/).click();
   await phone.getByText("No messages yet.").waitFor();
+  assert.equal(await phone.evaluate(() => window.stopWatchingNames()), undefined);
   const header = phone.locator(".mobile-chat header");
   assert(names.includes(await header.locator("bdi").first().innerText()));
   second.close();

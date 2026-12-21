@@ -151,13 +151,27 @@ function Controls({ share, submit, result, action, value, change, mobile }: {
   </form>;
 }
 
-type Props = { computerName: string; registerHost: (invitation: string, hostname: string) => () => void;
+type Props = { computerName: string;
   session: Session; link: Link; selected?: string; select: (id?: string) => void; nav?: Navigation;
   draft?: Draft; setDraft: React.Dispatch<React.SetStateAction<Draft | undefined>> };
 
-export default function Terminals({ session, link, selected, select, draft, setDraft, nav, registerHost, computerName }: Props) {
-  const [{ shares, hostname, submit, result, action }, setState] = useState<{
-    shares?: Share[]; hostname?: string; submit?: Submit; result?: Outcome; action?: Action;
+// The name belongs to the live link. Only the stream resets on each selection.
+export default function Terminals({ registerHost, ...props }: Props & {
+  registerHost: (invitation: string, hostname: string) => () => void;
+}) {
+  const [hostname, setHostname] = useState<string>();
+  const { invitation } = props.link;
+  useLayoutEffect(() => {
+    if (hostname) return registerHost(invitation, hostname);
+  }, [invitation, hostname, registerHost]);
+  return <TerminalStream key={props.selected} {...props} setHostname={setHostname} />;
+}
+
+function TerminalStream({ session, link, selected, select, draft, setDraft, nav, setHostname, computerName }: Props & {
+  setHostname: (hostname?: string) => void;
+}) {
+  const [{ shares, submit, result, action }, setState] = useState<{
+    shares?: Share[]; submit?: Submit; result?: Outcome; action?: Action;
   }>({});
   const { account, view, username } = session;
   const { computer, phone, invitation, signature } = link;
@@ -173,11 +187,9 @@ export default function Terminals({ session, link, selected, select, draft, setD
             ? { grant: control.id, text: previous.text } : undefined;
         });
       }
-      setState({ ...snapshot, submit, result, action });
-    }, selected), [account, view, username, computer, phone, invitation, signature, selected, setDraft]);
-  useLayoutEffect(() => {
-    if (hostname) return registerHost(invitation, hostname);
-  }, [invitation, hostname, registerHost]);
+      setHostname(snapshot?.hostname);
+      setState({ shares, submit, result, action });
+    }, selected), [account, view, username, computer, phone, invitation, signature, selected, setDraft, setHostname]);
   const current = shares?.find(s => s.id === selected);
   const viewport = useChatViewport(!!nav && !!current && nav.screen === "chat");
   const swipe = useSwipe(right => { if (right) nav?.open("drawer"); });

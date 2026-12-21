@@ -39,9 +39,10 @@ function usePresence({ account, view }: Session, enabled: boolean) {
 
 type Props = { session: Session; choice?: Choice; setChoice: (choice?: Choice) => void;
   mobile: boolean; nav: Navigation; actions: React.ReactNode; pair: React.ReactNode;
+  checkReceipt?: (invitations: Set<string>) => void;
   draft?: Draft; setDraft: React.Dispatch<React.SetStateAction<Draft | undefined>> };
 
-export default function Devices({ session, choice, setChoice, draft, setDraft, mobile, nav, actions, pair }: Props) {
+export default function Devices({ session, choice, setChoice, draft, setDraft, mobile, nav, actions, pair, checkReceipt }: Props) {
   const [list, setList] = useState<Awaited<ReturnType<typeof inventory>>>();
   const [remove, setRemove] = useState("");
   const [error, setError] = useState(false);
@@ -86,6 +87,9 @@ export default function Devices({ session, choice, setChoice, draft, setDraft, m
     finally { setBusy(false); }
   }
 
+  useEffect(() => {
+    if (list) checkReceipt?.(list.invitations);
+  }, [list, checkReceipt]);
   useEffect(() => {
     if (list && choice && !list.invitations.has(choice.invitation)) setChoice(undefined);
   }, [list, choice, setChoice]);

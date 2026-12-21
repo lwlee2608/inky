@@ -40,12 +40,14 @@ export default function Scanner({ session, mobile, actions, dismissFailure }: {
 }) {
   const [view, setView] = useState<string>();
   const [screen, open] = useState<Screen>("chat");
+  const [receipt, setReceipt] = useState<string>();
   const [choice, setChoice] = useState<Choice>();
   const [draft, setDraft] = useState<Draft>();
   // Survive foreground checks in memory. Only a fresh mobile visit reads
   // storage, never a resize or a return from another tab.
   if (session && session.view !== view) {
     setView(session.view);
+    setReceipt(undefined);
     setChoice(mobile && !dismissFailure ? recall(session) : undefined);
     setDraft(undefined);
     open("chat");
@@ -111,9 +113,9 @@ export default function Scanner({ session, mobile, actions, dismissFailure }: {
       if (signal.aborted) return;
       setStatus("checking");
       compare(qr, attempt.session, signal, result => {
-        if (result === "refresh") {
+        if (result && "refresh" in result) {
           cancel();
-          open("drawer");
+          setReceipt(result.refresh);
         } else if (result) setStatus(result);
         else cancel("Scan ended or could not be verified. In Pi, run /inky and choose Link a phone for a new QR code.");
       });
@@ -124,6 +126,7 @@ export default function Scanner({ session, mobile, actions, dismissFailure }: {
     if (!session) return;
     const controller = new AbortController();
     open("pair");
+    setReceipt(undefined);
     setAttempt({ session, controller });
     setStatus("camera");
     setError("");
@@ -183,7 +186,12 @@ export default function Scanner({ session, mobile, actions, dismissFailure }: {
       {status === "ready" && <>
         {!mobile && pair}
         <Devices key={session.view} session={session} choice={choice} setChoice={choose} draft={draft} setDraft={setDraft}
-          mobile={mobile} nav={{ screen, open }} actions={actions} pair={pair} />
+          mobile={mobile} nav={{ screen, open }} actions={actions} pair={pair}
+          checkReceipt={mobile && receipt ? invitations => {
+            setReceipt(undefined);
+            if (invitations.has(receipt)) open("drawer");
+            else setError("Link not confirmed. In Pi, run /inky and choose Link a phone for a new QR code.");
+          } : undefined} />
       </>}
       {mobile && status === "camera" && <h2 className="text-2xl">Scan QR code</h2>}
       {status === "camera" && <p role="status" className="text-sm">

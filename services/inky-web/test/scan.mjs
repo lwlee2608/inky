@@ -184,6 +184,9 @@ try {
   await approve(a, pi);
   assert.equal((await approvals(a)).length, 1);
   await pi.cancel();
+  const retryCode = a.getByText(/Link not confirmed.*new QR code/);
+  await retryCode.waitFor();
+  await button(a, "Scan QR code").waitFor();
   await empty(a);
   assert.deepEqual(await approvals(a), []);
   await approve(a, pi);
@@ -317,7 +320,16 @@ try {
   const refreshed = await approvals(a);
   assert.equal(refreshed.length, 1);
   assert.notDeepEqual(refreshed, pending);
+  await approve(a, laptop);
+  await fixture("expire");
+  laptop.send("Enter");
+  await laptop.wait(/Scan ended/);
+  await laptop.cancel();
+  await retryCode.waitFor();
+  await button(a, "Scan QR code").waitFor();
   await pair(a, laptop, 2);
+  assert.equal(await retryCode.count(), 0);
+  console.log("Cancellation and expiry after approval offered a new QR, even with another link; retry linked both computers");
   await pair(second, pi, 1);
   await pair(second, laptop, 2);
   await devices(a);

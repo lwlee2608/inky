@@ -237,9 +237,28 @@ async function chat(browser) {
   await view.getByText(/History ends$/).waitFor();
   assert.equal(await view.count(), 1);
   assert.equal(await text("Earlier prompt").count(), 0);
+  const panel = view.locator("[tabindex]");
+  const gap = () => panel.evaluate(node => node.scrollHeight - node.clientHeight - node.scrollTop);
+  assert(await gap() < 2);
+  await menu(phone);
   await beta.type("After reload");
+  await phone.getByText("Done", { exact: true }).waitFor({ state: "attached" });
+  await button("Close").click();
   await text("After reload").waitFor();
   await text("Done").waitFor();
+  assert(await gap() < 2);
+  await panel.evaluate(node => new Promise(resolve => {
+    node.addEventListener("scroll", () => requestAnimationFrame(resolve), { once: true });
+    node.scrollTop = 128;
+  }));
+  assert(await gap() > 100);
+  await menu(phone);
+  await beta.type("While reading history");
+  await phone.getByText("Done", { exact: true }).nth(1).waitFor({ state: "attached" });
+  await button("Close").click();
+  await text("While reading history").waitFor();
+  assert.equal(await panel.evaluate(node => node.scrollTop), 128);
+  console.log("chat: drawer return showed the new reply at the bottom and kept an earlier reading position");
   await select(/Alpha/);
   console.log("chat: menu and swipe, same chat through resize, full desktop dashboard, reload restored only Beta and followed its reply");
   await text("Earlier prompt").waitFor();

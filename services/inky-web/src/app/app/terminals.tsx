@@ -8,17 +8,19 @@ import { MobileChatHeader } from "./mobile";
 import { useSwipe, type Navigation } from "./navigation";
 import type { Session } from "@/lib/scan";
 
-function Chat({ chat }: { chat: Conversation }) {
+function Chat({ chat, hidden }: { chat: Conversation; hidden: boolean }) {
   const panel = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
   useLayoutEffect(() => {
     const node = panel.current;
-    if (node && pinned.current) node.scrollTop = node.scrollHeight;
-  }, [chat]);
+    if (!hidden && node && pinned.current) node.scrollTop = node.scrollHeight;
+  }, [chat, hidden]);
   return <section aria-label="Conversation" className="space-y-2 pt-2">
     {chat.truncated && <p className="text-xs text-muted-foreground">Showing recent text only. Some history was cut.</p>}
     <div ref={panel} tabIndex={0} className="max-h-[50svh] space-y-3 overflow-y-auto rounded-md border bg-background p-3"
-      onScroll={({ currentTarget: node }) => { pinned.current = node.scrollHeight - node.scrollTop - node.clientHeight < 24; }}>
+      onScroll={({ currentTarget: node }) => {
+        if (!hidden) pinned.current = node.scrollHeight - node.scrollTop - node.clientHeight < 24;
+      }}>
       {!chat.messages.length && <p className="text-muted-foreground">No messages yet.</p>}
       {chat.messages.map(({ role, text }, index) => <div key={index}>
         <p className={role === "user" ? "text-xs text-muted-foreground" : "text-xs text-primary"}>{role === "user" ? "You" : "Pi"}</p>
@@ -108,6 +110,7 @@ export default function Terminals({ session, link, selected, select, draft, setD
   useEffect(() => {
     if (selected && shares && !current) select();
   }, [selected, shares, current, select]);
+  const hidden = !!nav && nav.screen !== "chat";
   const form = current?.conversation?.questionnaire;
   const control = current?.control;
   const accepted = control?.receipt?.status === "answered" && control.receipt.questionnaire === form?.id;
@@ -131,9 +134,9 @@ export default function Terminals({ session, link, selected, select, draft, setD
       </li>)}</ul>
     </>}
     </div>
-    {current && <div className={nav ? "mobile-chat" : "space-y-1"} hidden={!!nav && nav.screen !== "chat"} {...(nav ? swipe : {})}>
+    {current && <div className={nav ? "mobile-chat" : "space-y-1"} hidden={hidden} {...(nav ? swipe : {})}>
       {nav && <MobileChatHeader computer={computer} current={current} open={nav.open} />}
-      {current.conversation ? <Chat chat={current.conversation} /> : <p role="status">Chat unavailable. Check Pi and the helper.</p>}
+      {current.conversation ? <Chat chat={current.conversation} hidden={hidden} /> : <p role="status">Chat unavailable. Check Pi and the helper.</p>}
       {form && <Questions key={`${form.id}:${control?.id}`} form={form} locked={!control || !!control.pending || result === "sending" || accepted}
         respond={control && submit ? response => void submit(control, { action: "answer", questionnaire: form.id, response }) : undefined} />}
       {form && control && <>

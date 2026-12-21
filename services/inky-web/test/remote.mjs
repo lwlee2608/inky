@@ -1189,6 +1189,16 @@ async function checkAnswers({ desk, phone, button, chat, form, login, pair }) {
   await inView(phone.getByLabel("Prompt Pi"));
   await chat.locator("[tabindex]").evaluate(node => { node.scrollTop = node.scrollHeight; });
   await inView(chat.getByText("Result 3 verified"));
+  const prompt = phone.getByLabel("Prompt Pi");
+  await prompt.fill("Multi\nline\ndraft\n".repeat(3));
+  await phone.setViewportSize({ ...keyboard, height: 190 });
+  await button("Send prompt").scrollIntoViewIfNeeded();
+  await inView(prompt);
+  await inView(button("Send prompt"));
+  await prompt.fill("x".repeat(1000));
+  await phone.getByText(/Use a shorter prompt/).scrollIntoViewIfNeeded();
+  await inView(phone.getByText(/Use a shorter prompt/));
+  await prompt.fill("");
   await phone.setViewportSize(keyboard);
 }
 

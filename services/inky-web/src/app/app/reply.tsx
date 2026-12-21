@@ -1,6 +1,12 @@
 import { Component, memo } from "react";
-import Markdown from "react-markdown";
+import Markdown, { type Components } from "react-markdown";
 import highlight from "rehype-highlight";
+
+// Leave raw HTML as text. Never give the browser a URL from a reply.
+const components: Components = {
+  img: ({ alt }) => alt,
+  a: ({ children }) => children,
+};
 
 // A parser or highlighter failure must not take down the rest of the chat.
 class Formatted extends Component<{ text: string }> {
@@ -15,11 +21,7 @@ class Formatted extends Component<{ text: string }> {
     if (this.state.failed || /^(?:[ \t]*>){64}/m.test(text)) {
       return <p className="whitespace-pre-wrap">{text}</p>;
     }
-    // Leave raw HTML as text. Never give the browser a URL from a reply.
-    return <Markdown rehypePlugins={[highlight]} components={{
-      img: ({ alt }) => alt,
-      a: ({ children }) => children,
-    }}>{text}</Markdown>;
+    return <Markdown rehypePlugins={[highlight]} components={components}>{text}</Markdown>;
   }
 }
 

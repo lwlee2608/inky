@@ -1612,16 +1612,18 @@ async function run(browser) {
   await paragraph.evaluate(node => node.scrollIntoView({ block: "center" }));
   await inView(paragraph);
   const y = (await paragraph.boundingBox()).y;
+  assert.equal(await paragraph.locator("a, img").count(), 0);
   const selection = await paragraph.evaluate(node => {
-    window.getSelection().selectAllChildren(node);
+    const label = Array.from(node.childNodes).find(child => child.textContent === "this passage");
+    window.getSelection().setBaseAndExtent(label, 0, label, label.length);
     return window.getSelection().toString();
   });
-  assert.equal(selection, "Read this passage before the formatting changes.");
+  assert.equal(selection, "this passage");
   desk.send("-l", "~");
   await latest.locator("strong").waitFor();
   assert.equal(await phone.evaluate(() => window.getSelection().toString()), selection);
   assert.equal((await paragraph.boundingBox()).y, y);
-  console.log("run: completing streamed Markdown preserved the reader's position and selected paragraph");
+  console.log("run: completing streamed Markdown preserved the reader's position and selected link label");
 
   const done = chat.locator(".pi-reply").getByText("Done", { exact: true });
   await desk.type("First task");

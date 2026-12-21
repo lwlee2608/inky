@@ -109,7 +109,7 @@ export default function fixture(pi: ExtensionAPI) {
         const reply = answered ? !match ? ["Unexpected result"] : demo ? ["Sandbox selected", ", continuing"] : [`Result ${results.length} verified`]
           : prompt.includes("Prepare questions") ? ["x".repeat(7900)]
           : prompt.includes("Ask batch") ? [Array.from({ length: 40 }, (_, i) => `Before the questions, step ${i}.`).join("\n\n")]
-          : prompt.includes("Hold run Markdown") ? ["m".repeat(3000) + "\n\nRead this passage before the formatting changes.\n\n" +
+          : prompt.includes("Hold run Markdown") ? ["m".repeat(3000) + "\n\nRead [this passage](https://invalid.invalid/link) before the formatting changes.\n\n" +
             "A later paragraph with an unfinished span. **" + "word ".repeat(24) + "end", "**"]
           : prompt.includes("Hold run rollover") ? [Array.from({ length: 450 }, (_, i) => `Paragraph ${i} of the streamed reply.`).join("\n\n"),
             Array.from({ length: 30 }, (_, i) => `\n\nParagraph ${450 + i} of the streamed reply.`).join("")]

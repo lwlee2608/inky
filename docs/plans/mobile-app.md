@@ -17,7 +17,7 @@ Keep the first valid Ask User response final.
 - **Scope** — Mobile `/app` only. Keep the desktop dashboard and other routes unchanged.
 - **Reference** — Follow Claude Mobile for navigation, chat layout and gestures. Keep Inky’s dark theme, cyan, type, pixel art and component style.
 - **Design review** — Compare full screens before and after with identical sample data. Include desktop for parity.
-- **Return** — Remember the last share ID across reloads and browser restarts. Scope it to the account and link. Never persist chat or drafts.
+- **Return** — Save explicit choices at any width, never on resize. Only mobile restores the last share after reload or restart. Scope it to the account and link. Never persist chat or drafts.
 - **First visit** — Show Pair a computer without a link. Otherwise, show the terminal list with `/inky` instructions if no terminal is shared.
 - **Pairing** — Reuse the [device pairing flow](device-pairing.md) in full screen. A link alone grants no terminal access.
 - **Reset** — Restore only after fresh checks of the same sign-in, link and live share. Never open another share as a fallback. `agent`
@@ -143,7 +143,7 @@ Only **Cancel questionnaire** sends a cancellation to Pi.
 
 ## Progress
 
-Active: 1 · 0/8 tasks
+Active: 2 · 4/8 tasks
 
 ### Slice 1 — Find, switch and resume terminals
 

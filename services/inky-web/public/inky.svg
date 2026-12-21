@@ -1,4 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" shape-rendering="crispEdges">
-  <path fill="#55e6f2" d="M8 2h8v2h4v4h2v14h-4v-2h-2v-2h-2v2h-4v-2H8v2H6v2H2V8h2V4h4z"/>
-  <path fill="#121212" d="M6 8h2v2h2v2H8v2H6v-2h2v-2H6zm6 5h6v2h-6z"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" shape-rendering="crispEdges">
+  <path fill="#55e6f2" d="M6 1h4v1h2v1h1v1h1v2h1v9h-2v-1h-1v-1h-1v2H9v-1H7v1H5v-2H4v1H3v1H1V6h1V4h1V3h1V2h2z"/>
+  <path fill="#fff" d="M4 4h2v1h1v3H6v1H4V8H3V5h1z M10 4h2v1h1v3h-1v1h-2V8h-1V5h1z"/>
+  <style>
+    @media (prefers-reduced-motion: no-preference) {
+      #pupils { animation: glance 10s steps(2) infinite; }
+    }
+    @keyframes glance {
+      0%, 23%, 56%, 68%, 100% { transform: translateX(0); }
+      25%, 54%, 70%, 98% { transform: translateX(-2px); }
+    }
+  </style>
+  <path id="pupils" fill="#2121de" d="M5 6h2v2H5z M11 6h2v2h-2z"/>
 </svg>

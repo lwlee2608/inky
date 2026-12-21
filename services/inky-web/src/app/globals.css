@@ -67,8 +67,25 @@
 }
 
 @layer components {
-  .skyline {
-    background: url("/rooftops.svg") center bottom / cover no-repeat;
+  .starfield {
+    background: url("/stars.svg") center / cover no-repeat;
+  }
+
+  .account-page .starfield {
+    background:
+      url("/inky.svg") center / auto 56% no-repeat,
+      url("/stars.svg") center / cover no-repeat;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .session-art .signal {
+      animation: session-pulse 2.8s steps(3) infinite backwards;
+    }
+  }
+
+  @keyframes session-pulse {
+    0%, 30%, 100% { opacity: 0.55; fill: var(--primary); }
+    8%, 20% { opacity: 1; fill: var(--foreground); }
   }
 
   .account-page {

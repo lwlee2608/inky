@@ -2,6 +2,7 @@ import { ArrowRight } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
+import SessionArt from "./session-art";
 
 export default function LandingPage() {
   return (
@@ -18,7 +19,7 @@ export default function LandingPage() {
       <Button size="lg" asChild>
         <Link href="/app">Open the app <ArrowRight aria-hidden /></Link>
       </Button>
-      <div className="skyline mt-6 h-[clamp(128px,19vw,190px)]" aria-hidden />
+      <SessionArt />
     </main>
   );
 }

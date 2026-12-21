@@ -350,7 +350,10 @@ async function chat(browser) {
   await select(/Beta/);
   await text("After reload").waitFor();
   const failure = phone.getByText("Could not sign out. Please try again.");
-  for (const from of ["drawer", "offline", "wide", "wide-offline", "devices"]) {
+  const marker = () => phone.evaluate(() => sessionStorage.getItem("inky:logout-failed"));
+  for (const from of ["drawer", "offline", "wide", "wide-offline", "unknown-offline", "devices"]) {
+    const unknown = from === "unknown-offline";
+    if (unknown) await phone.evaluate(() => localStorage.removeItem("inky:last-terminal"));
     const landscape = from.startsWith("wide");
     const offlineVisit = from.endsWith("offline");
     if (landscape) {
@@ -369,6 +372,7 @@ async function chat(browser) {
     await button("Sign out").click();
     await failure.waitFor();
     assert.equal(await phone.evaluate(() => localStorage.getItem("inky:last-terminal")), null);
+    assert.equal(await marker() === "", unknown);
     if (offlineVisit) {
       await phone.unroute("**/api/v1/auth/visit");
       await phone.getByRole("link", { name: "Retry" }).click();
@@ -390,18 +394,28 @@ async function chat(browser) {
     await button(/Beta/).waitFor();
     assert.equal(await view.count(), 0);
     assert(await button("Sign out").isEnabled());
+    const verified = await phone.request.get(`${origin}/api/v1/auth/session`, { timeout: 3000 });
+    assert.equal(await marker(), (await verified.json()).pairing.view);
     if (offlineVisit) {
       await background();
       const other = await phone.context().newPage();
       assert((await other.request.post(`${origin}/api/v1/auth/logout`, { headers: { Origin: origin } })).ok());
       await signIn(other);
+      if (unknown) {
+        await tap(other, /Beta/).click();
+        await other.getByText("After reload", { exact: true }).waitFor();
+      }
       await other.close();
       await foreground();
-      await button(/Beta/).waitFor();
+      if (unknown) await text("After reload").waitFor();
+      else {
+        await button(/Beta/).waitFor();
+        assert.equal(await view.count(), 0);
+      }
       assert.equal(await failure.count(), 0);
-      assert.equal(await view.count(), 0);
+      assert.equal(await marker(), null);
     }
-    if (from !== "devices") {
+    if (!unknown && from !== "devices") {
       await select(/Beta/);
       await text("After reload").waitFor();
       assert.equal(await failure.count(), 0);

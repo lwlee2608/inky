@@ -3,7 +3,7 @@
 import { LogOut, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ErrorAlert } from "@/components/error-alert";
-import { useState, useSyncExternalStore } from "react";
+import { useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { useForeground } from "../use-foreground";
 import Scanner from "./scanner";
 import { forgetOnLogout } from "./navigation";
@@ -28,12 +28,19 @@ export default function Account() {
   const mobile = useSyncExternalStore(subscribe, () => matchMedia(narrow).matches, () => false);
   const view = user?.pairing?.view;
   const checking = !user && !loadError;
-  const logoutFailed = !checking && !signingOut && failedView !== null && (!view || !failedView || failedView === view);
-
-  function dismissFailure() {
-    setFailedView(null);
-    try { sessionStorage.removeItem(failureKey); } catch { /* Storage is optional. */ }
+  // An offline visit may leave the sign-in unknown. Bind the failure once,
+  // then discard it rather than carrying it into a different sign-in.
+  if (!signingOut && view && failedView !== null && failedView !== view) {
+    setFailedView(failedView === "" ? view : null);
   }
+  const logoutFailed = !checking && !signingOut && failedView !== null;
+  useLayoutEffect(() => {
+    if (signingOut) return;
+    try {
+      if (failedView === null) sessionStorage.removeItem(failureKey);
+      else sessionStorage.setItem(failureKey, failedView);
+    } catch { /* Storage is optional. */ }
+  }, [failedView, signingOut]);
 
   async function signOut() {
     setSigningOut(true);
@@ -44,7 +51,7 @@ export default function Account() {
     try {
       const response = await fetch("/api/v1/auth/logout", { method: "POST" });
       if (!response.ok) throw new Error();
-      dismissFailure();
+      try { sessionStorage.removeItem(failureKey); } catch { /* Storage is optional. */ }
       location.replace("/login");
     } catch {
       setFailedView(attempted);
@@ -80,7 +87,7 @@ export default function Account() {
       </div>
     )}
     {!signingOut && (checking || user?.pairing) && (
-      <Scanner mobile={mobile} actions={actions} dismissFailure={logoutFailed ? dismissFailure : undefined}
+      <Scanner mobile={mobile} actions={actions} dismissFailure={logoutFailed ? () => setFailedView(null) : undefined}
         session={user?.pairing && { ...user.pairing, username: user.username }} />
     )}
     {!fullScreen && actions}

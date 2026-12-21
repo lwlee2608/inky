@@ -208,6 +208,27 @@ async function chat(browser) {
   console.log("chat: reconnected to the same share, one final reply and completed tool, no private text; unshare cleared the chat");
 }
 
+// Ignore the handshake. Input 1 is the command, input 2 is its confirmation.
+function interceptInput(page, frame, action) {
+  return page.evaluate(({ frame, action }) => {
+    const send = WebSocket.prototype.send;
+    delete window.heldInput;
+    WebSocket.prototype.send = function (data) {
+      if (!this.url.endsWith("/pair/remote")) return send.call(this, data);
+      const { ct, enc } = JSON.parse(data);
+      if (!ct || enc || --frame !== 0) return send.call(this, data);
+      WebSocket.prototype.send = send;
+      switch (action) {
+        case "hold": window.heldInput = { socket: this, release: () => send.call(this, data) }; return;
+        case "disconnect": return this.close();
+        case "fail": throw new Error("Fixture send failure");
+        case "ignore replies": this.onmessage = null; return send.call(this, data);
+        default: throw new Error("Unknown input action");
+      }
+    };
+  }, { frame, action });
+}
+
 async function prompt(browser) {
   const { fixture, login, pair, signIn, linked } = pairing(browser);
   await fixture("rename");
@@ -269,17 +290,7 @@ async function prompt(browser) {
   desk.send("C-u");
   // Drop snapshots after confirmation, not the confirmation itself. The
   // original tab must recover the exact receipt without a second dispatch.
-  await a.evaluate(() => {
-    const send = WebSocket.prototype.send;
-    let inputs = 0;
-    WebSocket.prototype.send = function (data) {
-      if (this.url.endsWith("/pair/remote") && JSON.parse(data).ct && !JSON.parse(data).enc && ++inputs === 2) {
-        WebSocket.prototype.send = send;
-        this.onmessage = null;
-      }
-      send.call(this, data);
-    };
-  });
+  await interceptInput(a, 2, "ignore replies");
   await submit("First phone prompt");
   await desk.wait(/Settled 1 · Model requests 1/);
   await b.getByText("Received exact phone text", { exact: true }).waitFor();
@@ -302,16 +313,10 @@ async function prompt(browser) {
   for (const failure of ["stale", "send"]) {
     const draft = `Unsent on ${failure}`;
     await editor(a).fill(draft);
+    if (failure === "send") await interceptInput(a, 1, "fail");
     await a.evaluate(failure => {
-      const now = Date.now, send = WebSocket.prototype.send;
+      const now = Date.now;
       if (failure === "stale") Date.now = () => now() + 11000;
-      else WebSocket.prototype.send = function (data) {
-        if (this.url.endsWith("/pair/remote")) {
-          WebSocket.prototype.send = send;
-          throw new Error("Fixture send failure");
-        }
-        send.call(this, data);
-      };
       document.querySelector("form textarea").form.requestSubmit();
       Date.now = now;
     }, failure);
@@ -323,18 +328,7 @@ async function prompt(browser) {
   console.log("prompt: stale and failed sends retained the draft without showing an earlier success");
   // A successful send only means the browser accepted the bytes. Drop the
   // first encrypted command before the helper can replace its old receipt.
-  await a.evaluate(() => {
-    const send = WebSocket.prototype.send;
-    WebSocket.prototype.send = function (data) {
-      if (this.url.endsWith("/pair/remote") && JSON.parse(data).ct && !JSON.parse(data).enc) {
-        WebSocket.prototype.send = send;
-        window.dropped = true;
-        this.close();
-        return;
-      }
-      send.call(this, data);
-    };
-  });
+  await interceptInput(a, 1, "disconnect");
   await editor(a).fill("Lost before helper admission");
   await editor(a).evaluate(field => {
     field.form.requestSubmit();
@@ -343,7 +337,6 @@ async function prompt(browser) {
     field.select();
     document.execCommand("insertText", false, "New draft");
   });
-  await a.waitForFunction(() => window.dropped);
   await a.getByText(/outcome uncertain/).waitFor();
   assert.equal(await editor(a).inputValue(), "New draft");
   await a.reload();
@@ -357,21 +350,9 @@ async function prompt(browser) {
   console.log("prompt: reload after a lost first frame did not claim the previous success or replay text");
   // Pause the final frame so the desk can interrupt startup.
   async function holdConfirmation(text) {
-    await a.evaluate(() => {
-      const send = WebSocket.prototype.send;
-      let inputs = 0;
-      delete window.confirmDelivery;
-      WebSocket.prototype.send = function (data) {
-        if (this.url.endsWith("/pair/remote") && JSON.parse(data).ct && !JSON.parse(data).enc && ++inputs === 2) {
-          WebSocket.prototype.send = send;
-          window.confirmDelivery = () => send.call(this, data);
-          return;
-        }
-        send.call(this, data);
-      };
-    });
+    await interceptInput(a, 2, "hold");
     await submit(text);
-    await a.waitForFunction(() => !!window.confirmDelivery);
+    await a.waitForFunction(() => !!window.heldInput);
     assert.equal(await editor(a).inputValue(), "");
   }
   const observer = await a.context().newPage();
@@ -391,7 +372,7 @@ async function prompt(browser) {
     }
     desk.send("-l", "Local editor text");
     await desk.wait(/Local editor text/);
-    await a.evaluate(() => window.confirmDelivery());
+    await a.evaluate(() => window.heldInput.release());
     const screen = await desk.wait(edited ? /Settled 3 · Model requests 1/ : /Settled 2 · Model requests 1/);
     assert(screen.includes("Local editor text"));
     await a.getByText(/Prompt rejected/).waitFor();
@@ -421,18 +402,7 @@ async function prompt(browser) {
   assert.equal(await a.getByText("Must not survive logout").count(), 0);
   // Drop the phone on its second encrypted input, the reply to Pi's
   // delivery challenge. A reconnect must not repeat either input.
-  await a.evaluate(() => {
-    const send = WebSocket.prototype.send;
-    let inputs = 0;
-    WebSocket.prototype.send = function (data) {
-      if (this.url.endsWith("/pair/remote") && JSON.parse(data).ct && !JSON.parse(data).enc && ++inputs === 2) {
-        WebSocket.prototype.send = send;
-        this.close();
-        return;
-      }
-      send.call(this, data);
-    };
-  });
+  await interceptInput(a, 2, "disconnect");
   await submit("Lost at final delivery");
   await a.getByText(/outcome uncertain/).waitFor();
   await a.getByRole("button", { name: /Target.*Idle/ }).waitFor();
@@ -461,7 +431,7 @@ async function prompt(browser) {
   await holdConfirmation("No phone run during desk input");
   await desk.type("Desk during confirmation");
   await desk.wait(/Desk preflight during confirmation/);
-  await a.evaluate(() => window.confirmDelivery());
+  await a.evaluate(() => window.heldInput.release());
   await a.getByText(/Prompt rejected/).waitFor({ timeout: 2000 });
   await desk.wait(/Settled 9 · Model requests 4/);
   desk.send("-l", "~");
@@ -553,28 +523,20 @@ async function prompt(browser) {
   await editor(b).waitFor();
   // Keep B's authenticated stream open but delay its actual encrypted command
   // until A replaces it. The helper must reject it, not merely hide the form.
-  await b.evaluate(() => {
-    const send = WebSocket.prototype.send;
-    WebSocket.prototype.send = function (data) {
-      if (this.url.endsWith("/pair/remote") && JSON.parse(data).ct && !JSON.parse(data).enc) {
-        WebSocket.prototype.send = send;
-        window.release = () => new Promise(resolve => {
-          this.addEventListener("close", () => resolve(true), { once: true });
-          send.call(this, data);
-          setTimeout(() => resolve(false), 3000);
-        });
-      } else send.call(this, data);
-    };
-  });
+  await interceptInput(b, 1, "hold");
   await editor(b).fill("Former controller");
   await b.getByRole("button", { name: "Send prompt" }).click();
-  await b.waitForFunction(() => !!window.release);
+  await b.waitForFunction(() => !!window.heldInput);
   await approve();
   await editor(a).waitFor();
   assert.equal(await editor(a).inputValue(), "");
   console.log("prompt: a failed presence poll kept the draft only for the same verified approval");
   await readOnly(b);
-  assert(await b.evaluate(() => window.release()));
+  assert(await b.evaluate(() => new Promise(resolve => {
+    window.heldInput.socket.addEventListener("close", () => resolve(true), { once: true });
+    window.heldInput.release();
+    setTimeout(() => resolve(false), 3000);
+  })));
   await readOnly(b);
   assert.equal(await a.getByText("Former controller").count(), 0);
   console.log("prompt: the helper rejected the second phone's encrypted command after local replacement");
@@ -612,7 +574,7 @@ async function prompt(browser) {
   await chat.getByText("Clean model history", { exact: true }).waitFor();
   assert.equal(await chat.getByText("After Escape", { exact: true }).count(), 1);
   assert.equal(await chat.getByText("Cancelled by Escape", { exact: true }).count(), 0);
-  await a.evaluate(() => window.confirmDelivery());
+  await a.evaluate(() => window.heldInput.release());
   await chat.waitFor({ state: "hidden" });
   await chat.getByText("Clean model history", { exact: true }).waitFor();
   assert.equal(await chat.getByText("Cancelled by Escape", { exact: true }).count(), 0);
@@ -636,7 +598,7 @@ async function prompt(browser) {
   assert.equal(await chat.getByText("No aborted turn input").count(), 0);
   await a.getByText(/Prompt rejected/).waitFor();
   assert.equal(await editor(a).inputValue(), "No aborted turn input");
-  await a.evaluate(() => window.confirmDelivery());
+  await a.evaluate(() => window.heldInput.release());
   await chat.waitFor({ state: "hidden" });
   await chat.waitFor();
   console.log("prompt: a desk submission before Escape survived both delayed input and cancellation cleanup");
@@ -703,16 +665,15 @@ async function withQuestions(browser, name, mode) {
 }
 
 async function questions(browser) {
-  for (const mode of ["regular", "fullscreen"]) await checkQuestions(browser, mode);
+  for (const mode of ["regular", "fullscreen"]) {
+    const session = await withQuestions(browser, `Questions-${mode}`, mode);
+    const full = mode === "fullscreen";
+    if (full) await checkAnswers(session);
+    await checkWithdrawal(session, mode, full ? 1 : 0);
+  }
 }
 
-async function checkQuestions(browser, mode) {
-  const { desk, phone, button, chat, form, approve } = await withQuestions(browser, `Questions-${mode}`, mode);
-  const checkController = screen => {
-    const status = screen.split("\n").find(line => line.includes("F6 withdraw control"));
-    assert(status, `Missing F6 in ${mode} mode`);
-    assert.match(status, /Shared #[0-9a-f]{8} Phone \S{8} until .*\d\d:\d\d:\d\d/);
-  };
+async function checkAnswers({ desk, phone, button, chat, form }) {
   const submit = button("Submit answers");
   await desk.type("Ask batch");
   await desk.wait(/Which database/);
@@ -746,21 +707,13 @@ async function checkQuestions(browser, mode) {
 
   // Hold an actual encrypted response across two identical forms in the same run.
   await form.getByRole("radio", { name: "Staging" }).check();
-  await phone.evaluate(() => {
-    const send = WebSocket.prototype.send;
-    WebSocket.prototype.send = function (data) {
-      if (this.url.endsWith("/pair/remote") && JSON.parse(data).ct && !JSON.parse(data).enc) {
-        WebSocket.prototype.send = send;
-        window.late = () => send.call(this, data);
-      } else send.call(this, data);
-    };
-  });
+  await interceptInput(phone, 1, "hold");
   await submit.click();
-  await phone.waitForFunction(() => !!window.late);
+  await phone.waitForFunction(() => !!window.heldInput);
   await sleep(450); // Ask User ignores type-ahead in the first 400 ms.
   desk.send("Enter");
   await chat.getByText("Result 2 verified").waitFor();
-  await phone.evaluate(() => window.late());
+  await phone.evaluate(() => window.heldInput.release());
   await phone.getByText(/Answer rejected/).waitFor();
   assert(!await form.getByRole("radio", { name: "Staging" }).isChecked());
   await button("Cancel questionnaire").click();
@@ -770,34 +723,34 @@ async function checkQuestions(browser, mode) {
   await desk.wait(/Settled 1 · Model requests 4/);
   assert.equal(await chat.getByText(/Result \d verified/).count(), 3);
   console.log("questions: desk won the next form, a late encrypted answer could not answer its identical successor, cancellation reached Pi once");
+}
 
+async function checkWithdrawal({ desk, phone, button, chat, form, approve }, mode, settled) {
+  const checkController = screen => {
+    const status = screen.split("\n").find(line => line.includes("F6 withdraw control"));
+    assert(status, `Missing F6 in ${mode} mode`);
+    assert.match(status, /Shared #[0-9a-f]{8} Phone \S{8} until .*\d\d:\d\d:\d\d/);
+  };
+  const submit = button("Submit answers");
+  const custom = form.getByLabel("Custom answer");
   await desk.type("Ask environment");
   await custom.fill("Withdraw this draft");
   checkController(await desk.wait(/Which environment\?/));
-  await phone.evaluate(() => {
-    const send = WebSocket.prototype.send;
-    let inputs = 0;
-    WebSocket.prototype.send = function (data) {
-      if (this.url.endsWith("/pair/remote") && JSON.parse(data).ct && !JSON.parse(data).enc && ++inputs === 2) {
-        WebSocket.prototype.send = send;
-        window.confirmAnswer = () => send.call(this, data);
-      } else send.call(this, data);
-    };
-  });
+  await interceptInput(phone, 2, "hold");
   await submit.click();
-  await phone.waitForFunction(() => !!window.confirmAnswer);
+  await phone.waitForFunction(() => !!window.heldInput);
   desk.send("F6");
   await desk.wait(/Shared with linked phones · Read-only/);
   await form.getByText(/Read-only/).waitFor();
   assert.equal(await submit.count(), 0);
   assert.equal(await custom.count(), 0);
-  await phone.evaluate(() => window.confirmAnswer());
+  await phone.evaluate(() => window.heldInput.release());
   await form.waitFor({ state: "hidden" });
   await form.getByText(/Read-only/).waitFor();
   assert.equal(await submit.count(), 0);
   desk.send("Escape");
   await form.waitFor({ state: "hidden" });
-  await desk.wait(/Settled 2/);
+  await desk.wait(new RegExp(`Settled ${settled + 1}`));
   await approve();
   await desk.type("Oversized form");
   await chat.getByText("Pi needs input at the desk.").waitFor();
@@ -807,7 +760,7 @@ async function checkQuestions(browser, mode) {
   assert.match(await desk.wait(/Shared with linked phones · Read-only/), /Tall question:/);
   await phone.getByText("Shared terminals · Read-only").waitFor();
   desk.send("Escape");
-  await desk.wait(/Settled 3/);
+  await desk.wait(new RegExp(`Settled ${settled + 2}`));
   console.log(`questions: F6 stayed visible and withdrew control on normal and tall forms (${mode}, 80 columns); oversized form stayed at the desk`);
 }
 

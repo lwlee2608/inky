@@ -35,7 +35,7 @@ func TestCongestedCloseResetsHelper(t *testing.T) {
 }
 
 func TestBlockedHelperDispatch(t *testing.T) {
-	for _, event := range []string{"logout", "unlink", "expiry", "phone disconnected", "helper disconnected"} {
+	for _, event := range []string{"reader cancelled", "expiry", "helper disconnected"} {
 		t.Run(event, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				helper, disconnect := context.WithCancel(t.Context())

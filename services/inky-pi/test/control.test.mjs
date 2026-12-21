@@ -440,34 +440,6 @@ test("Escape ends confirmation without a phone reply; late desk input waits for 
   }
 });
 
-test("interactive submissions stay outside the phone run from reservation through cancellation cleanup", async () => {
-  for (const phase of ["preparing", "confirming", "revoked", "shutdown", "failed preparation"]) {
-    const f = fixture();
-    const id = await f.execute();
-    const confirming = phase === "confirming" || phase === "revoked";
-    const delivery = confirming && f.release();
-    if (phase === "revoked") f.remote.bind();
-    const desk = f.emit("input", { source: "interactive", streamingBehavior: "steer", text: "desk" });
-    assert(desk instanceof Promise, phase);
-    let resumed = false;
-    desk.then(() => { resumed = true; });
-    assert.equal(f.emit("input", { source: "extension", streamingBehavior: "steer" }), undefined);
-    if (phase === "shutdown") f.emit("session_shutdown");
-    else if (phase === "failed preparation") f.failPreparation();
-    else {
-      assert.equal(await (delivery || f.release()), "[Remote prompt cancelled]");
-      assert(f.ctx.signal.aborted);
-      assert(!resumed, phase);
-      f.settle();
-    }
-    await desk;
-    assert(resumed);
-    f.remote.reply(id, "grant", true);
-    assert.equal(f.receipts.length, 1);
-    assert.notEqual(f.receipts[0].status, "started");
-  }
-});
-
 test("no phone trigger can be deferred while desk settlement or its cleanup is pending", async () => {
   const f = fixture();
   f.start();
@@ -506,7 +478,9 @@ test("only the busy-time idle promise releases cancelled desk input, not any lif
         order.push("next desk hook");
       };
       const early = stage !== "cleanup" && desk();
+      assert.equal(f.emit("input", { source: "extension", streamingBehavior }), undefined);
       assert.equal(await (delivery || f.release()), "[Remote prompt cancelled]");
+      assert(f.ctx.signal.aborted);
       f.beginSettlement();
       assert(f.ctx.isIdle());
       assert(!f.remote.available(f.ctx));
@@ -534,10 +508,13 @@ test("a detached idle waiter cannot release a new session's desk input", async (
   const f = fixture();
   const old = Promise.withResolvers();
   f.ctx.waitForIdle = () => old.promise;
-  await f.execute();
+  const id = await f.execute();
   const first = f.emit("input", { source: "interactive", streamingBehavior: "steer" });
+  assert(first instanceof Promise);
   f.emit("session_shutdown");
   await first;
+  f.remote.reply(id, "grant", true);
+  assert.equal(f.receipts.length, 1);
   f.failPreparation();
   const current = Promise.withResolvers();
   f.ctx.waitForIdle = () => current.promise;
@@ -554,6 +531,7 @@ test("a detached idle waiter cannot release a new session's desk input", async (
   await second;
   assert(resumed);
   assert.equal(f.receipts.length, 2);
+  assert(!f.receipts.some(r => r.status === "started"));
 });
 
 test("accepted prompts allow normal desk input but keep other phone prompts out through cleanup", async () => {

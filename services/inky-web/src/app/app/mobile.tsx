@@ -11,7 +11,9 @@ export function MobileChatHeader({ computer, current, open, back }: {
     {back ? <Button variant="ghost" className="h-11 px-2" onClick={back}><ChevronLeft /> Back</Button> :
       <Button variant="ghost" className="size-11" aria-label="Menu" onClick={() => open("drawer")}><Menu className="size-5" /></Button>}
     <div className="min-w-0 grow">
-      <p className="truncate text-xs text-muted-foreground">Computer {computer.slice(2, 10)} / #{current.id.slice(0, 8)}</p>
+      <p className="flex gap-1 text-xs text-muted-foreground">
+        <bdi className="truncate">{computer}</bdi><span className="shrink-0">/ #{current.id.slice(0, 8)}</span>
+      </p>
       <p className="truncate font-medium"><bdi>{current.name}</bdi></p>
     </div>
     <div className="shrink-0 pr-2 text-right text-xs">

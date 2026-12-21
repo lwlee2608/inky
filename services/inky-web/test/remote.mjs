@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { hostname } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 import { chromium } from "playwright-core";
 import { terminal } from "../../inky-pi/test/terminal.mjs";
@@ -25,12 +26,15 @@ async function list(browser) {
   };
   const connections = async () => (await fetch(`${provider}/connections`, { signal: AbortSignal.timeout(3000) })).json();
   await empty(a);
+  assert.equal(await linked(a).innerText(), hostname());
   await terminals(a).getByText("Share this terminal", { exact: true }).waitFor();
   const before = await connections();
   assert.equal(before.active, 1);
   const unlinked = await login("after-rename");
   await devices(unlinked);
   await online(unlinked).waitFor();
+  await unlinked.getByRole("heading", { name: /^Computer / }).waitFor();
+  assert.equal(await unlinked.getByText(hostname(), { exact: true }).count(), 0);
   await pi.type("/name Release checklist");
   await pi.menu("Share this terminal");
   await pi.wait(/Share recent chat/);
@@ -51,6 +55,7 @@ async function list(browser) {
   await empty(a);
   await empty(b);
   await devices(a);
+  await a.getByRole("heading", { name: hostname(), exact: true }).waitFor();
   const lost = await a.getByText("This browser", { exact: true }).locator("..").locator("p").first().innerText();
   await tap(a, "Back").click();
   await a.context().setOffline(true);
@@ -84,6 +89,7 @@ async function list(browser) {
   await b.context().setOffline(false);
   await online(b).waitFor({ timeout: 15000 });
   await shared(b, "After reconnect");
+  assert.equal(await linked(b).innerText(), hostname());
   await terminals(b).getByText(releaseID, { exact: true }).waitFor();
   assert((await b.request.post(`${origin}/api/v1/auth/logout`, { headers: { Origin: origin } })).ok());
   await b.waitForURL("**/login");
@@ -111,7 +117,7 @@ async function list(browser) {
 }
 
 async function chat(browser) {
-  const { fixture, login, pair, signIn, camera, compare } = pairing(browser);
+  const { fixture, login, pair, signIn, camera, compare, linked } = pairing(browser);
   await fixture("rename");
   const alpha = terminal(origin, "alpha");
   const beta = terminal(origin, "beta", "alpha");
@@ -146,14 +152,24 @@ async function chat(browser) {
   await pair(phone, second, 2);
   await phone.getByText("Share this terminal", { exact: true }).nth(1).waitFor();
   assert.equal(await phone.getByText("Private desk").count(), 0);
+  const names = await linked(phone).allInnerTexts();
+  assert.equal(new Set(names).size, 2);
+  for (const name of names) {
+    assert(name.startsWith(hostname() + " · "));
+    assert.equal(name.length, hostname().length + 11);
+  }
   await second.type("/name Laptop terminal");
   await second.command(" share");
   await button(/Laptop terminal/).click();
   await phone.getByText("No messages yet.").waitFor();
+  const header = phone.locator(".mobile-chat header");
+  assert(names.includes(await header.locator("bdi").first().innerText()));
   second.close();
   const offline = phone.getByText("Offline", { exact: true });
   await offline.waitFor();
-  const lost = await offline.locator("..").locator("p").first().innerText();
+  const lost = await offline.locator("..").getByRole("heading").innerText();
+  assert.match(lost, /^Computer /);
+  await phone.getByRole("heading", { name: hostname(), exact: true }).waitFor();
   console.log("chat: retried denial, camera exit, expiry and cancelled comparison; two links, no automatic shares, offline computer");
   await alpha.type("Earlier prompt");
   await alpha.wait(/Done/);
@@ -180,11 +196,12 @@ async function chat(browser) {
     const parse = JSON.parse;
     JSON.parse = (...args) => {
       const data = parse(...args);
-      if (Array.isArray(data)) for (const share of data) {
+      if (Array.isArray(data?.shares)) for (const share of data.shares) {
         const rows = share?.conversation?.messages;
         if (rows?.length) {
           for (const row of rows) delete row.id;
           JSON.parse = parse;
+          return data.shares;
         }
       }
       return data;
@@ -194,12 +211,15 @@ async function chat(browser) {
   await text("Earlier prompt").waitFor();
   await text("Done").waitFor();
   assert.equal(await view.locator("[data-message]").count(), 0);
+  await header.getByText(/^Computer /).waitFor();
   assert.equal(await privateText.count(), 0);
   await beta.type("/name Beta live");
   await menu(phone);
   await button(/Beta live/).waitFor();
+  await phone.getByRole("heading", { name: hostname(), exact: true }).waitFor();
   await button(/Alpha.*Current/).waitFor();
   await button("Close").click();
+  await header.getByText(hostname(), { exact: true }).waitFor();
   await text("Earlier prompt").waitFor();
   await view.evaluate(node => {
     const touch = clientX => new Touch({ identifier: 0, target: node, clientX, clientY: 120 });

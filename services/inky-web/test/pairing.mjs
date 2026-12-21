@@ -116,7 +116,7 @@ export function pairing(browser) {
     await phone.getByRole("link", { name: "Sign in with GitHub" }).click();
     await phone.getByText("Account devices").waitFor();
   }
-  const linked = phone => phone.getByRole("region", { name: "Computers" }).getByText(/^Computer /);
+  const linked = phone => phone.getByRole("region", { name: "Computers" }).getByRole("heading", { level: 3 });
   async function compare(phone, computer) {
     await camera(await computer.invite(), phone);
     const digits = await phone.getByText(/^\d{8}$/).innerText();

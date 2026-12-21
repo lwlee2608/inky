@@ -46,9 +46,10 @@ phone cannot reconnect.
    **Share this terminal**, or press Enter at **Phone linked**. Select **Read-only**
    or match the phone ID to **This browser** in Inky and confirm control for up to 12 hours. The phone can be
    offline when you approve it. Check the terminal's share ID, controller and deadline before leaving.
-4. On the phone, open **Account devices** and tap the terminal under **Shared terminals**. Match the `#` ID if
-   names repeat. Tap another share to switch. **Every signed-in phone linked to this computer**, including one
-   linked later, can read this share. Only the approved phone can act.
+4. On the phone, open **Shared terminals**. Tap a terminal under the computer’s hostname. If two computers share
+   a hostname, use the short device ID. If terminal names repeat, match the `#` ID. Tap another share to switch.
+   **Every signed-in phone linked to this computer** can read this share, even if you link it later.
+   Only the approved phone can act.
 
 Use ↑ and ↓ to move, Enter to select and Esc to cancel. The shortcuts `/inky pair`, `/inky share`,
 `/inky unshare` and `/inky forget` also work.
@@ -106,6 +107,7 @@ connects the terminals to the Go relay through one outbound connection. The help
 credential store where available. The browser keeps its private device key in IndexedDB. Keep both profiles safe.
 
 The browser and helper authenticate fresh encryption keys with their device keys and confirmed link. The relay
-can see account and device identities, traffic timing and sizes, but not terminal names, chat, questions or commands.
+can see account and device identities, traffic timing and sizes. It cannot see hostnames, terminal names, chat,
+questions or commands.
 **Trust the web app host:** its JavaScript can read decrypted text and use the browser's keys. Inky keeps no
 additional chat history. The browser tab stores an outstanding request ID to match a receipt, not command text.

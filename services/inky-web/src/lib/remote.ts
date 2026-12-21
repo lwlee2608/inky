@@ -18,6 +18,7 @@ export type Conversation = {
 export type Control = { id: string; until: number; run: string; issued: number; pending?: string; challenge?: string;
   active?: boolean; pendingAction?: Action; receipt?: Receipt };
 export type Share = { id: string; name: string; busy: boolean; conversation?: Conversation; control?: Control };
+type Snapshot = { shares: Share[]; hostname?: string };
 type Command = { action: "prompt" | "steer"; text: string } | { action: "stop" } |
   { action: "answer"; questionnaire: string; response: Response };
 export type Submit = (grant: Control, command: Command) => Promise<string | undefined>;
@@ -76,12 +77,12 @@ async function handshake({ account, view }: Session, link: Link, data: string, s
   // Only this authenticated, gap-free stream can refer to its last snapshot.
   let previous: Share[] | undefined;
   return {
-    proof: JSON.stringify({ exchange: ours, signature: proof, ...choice }),
+    proof: JSON.stringify({ exchange: ours, signature: proof, withHostname: true, ...choice }),
     async seal(body: object) {
       if (!input) throw new Error();
       return JSON.stringify({ ct: encode(await input.seal(text.encode(JSON.stringify(body)))) });
     },
-    async open(data: string): Promise<Share[] | undefined> {
+    async open(data: string): Promise<Snapshot | undefined> {
       const frame = JSON.parse(data);
       if (frame.id !== id) throw new Error();
       if (!stream) {
@@ -91,8 +92,11 @@ async function handshake({ account, view }: Session, link: Link, data: string, s
       if (frame.enc !== initial) throw new Error();
       // A replay, gap or reordering fails HPKE authentication. Start fresh.
       const raw = await stream.open(decode(frame.ct));
-      const list = JSON.parse(new TextDecoder().decode(raw));
-      if (list === null && previous) return; // encrypted heartbeat
+      const snapshot = JSON.parse(new TextDecoder().decode(raw));
+      if (snapshot === null && previous) return; // encrypted heartbeat
+      // Older helpers send the list without a computer name.
+      const list = Array.isArray(snapshot) ? snapshot : snapshot.shares;
+      const hostname = typeof snapshot.hostname === "string" && /^[\p{L}\p{N}_.-]{1,253}$/u.test(snapshot.hostname) ? snapshot.hostname : undefined;
       if (!Array.isArray(list) || list.length > 16 || !list.every(item => typeof item.id === "string" &&
           /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(item.id) && typeof item.name === "string" &&
           item.name.length <= 128 && typeof item.busy === "boolean" &&
@@ -106,12 +110,12 @@ async function handshake({ account, view }: Session, link: Link, data: string, s
         item.conversation = chat;
       }
       previous = list;
-      return list;
+      return { shares: list, hostname };
     },
   };
 }
 
-export function follow(session: Session, link: Link, show: (list?: Share[], submit?: Submit, result?: Outcome, action?: Action) => void, selected?: string) {
+export function follow(session: Session, link: Link, show: (snapshot?: Snapshot, submit?: Submit, result?: Outcome, action?: Action) => void, selected?: string) {
   let result: ReturnType<typeof promptResult> | undefined;
   let unsent: Action | undefined;
   let delay = 1000;
@@ -125,7 +129,7 @@ export function follow(session: Session, link: Link, show: (list?: Share[], subm
     let pending = 0;
     let request: { id: string; grant: string; action: Action; confirmed?: boolean; timeout: number } | undefined;
     let current: Control | undefined;
-    let list: Share[] | undefined;
+    let snapshot: Snapshot | undefined;
     let queue = Promise.resolve();
     let wall = Date.now(), last = performance.now();
     const stale = () => Date.now() - wall >= 10000 || performance.now() - last >= 10000;
@@ -167,18 +171,18 @@ export function follow(session: Session, link: Link, show: (list?: Share[], subm
       const { action } = command;
       if (ended || request || !result) return;
       if (action === "answer") {
-        if (command.questionnaire !== list?.find(s => s.id === selected)?.conversation?.questionnaire?.id || !fitsResponse(command.response)) return;
+        if (command.questionnaire !== snapshot?.shares.find(s => s.id === selected)?.conversation?.questionnaire?.id || !fitsResponse(command.response)) return;
       } else if (action !== "stop" && !validText(command.text)) return;
       const id = crypto.randomUUID();
       request = { id, grant: control.id, action, timeout: window.setTimeout(end, action === "steer" ? 27000 : 12000) };
-      show(list, submit, "sending", action);
+      show(snapshot, submit, "sending", action);
       const sent = await transmit({ id, grant: control.id, run: control.run, share: selected, issued: control.issued, ...command }, control, id);
       unsent = sent ? undefined : action;
       if (sent) return id;
     }
-    function display(next: Share[]) {
-      list = next;
-      current = next.find(s => s.id === selected)?.control;
+    function display(next: Snapshot) {
+      snapshot = next;
+      current = next.shares.find(s => s.id === selected)?.control;
       if (request && (request.grant !== current?.id || current.receipt?.id === request.id)) {
         clearTimeout(request.timeout);
         request = undefined;
@@ -214,12 +218,12 @@ export function follow(session: Session, link: Link, show: (list?: Share[], subm
           channel = await handshake(session, link, data, selected);
           if (!ended) socket.send(channel.proof);
         } else {
-          const list = await channel.open(data);
+          const update = await channel.open(data);
           if (ended || stale()) return end();
           wall = Date.now();
           last = performance.now();
           delay = 1000;
-          if (list) display(list);
+          if (update) display(update);
         }
         pending--;
       }).catch(end);

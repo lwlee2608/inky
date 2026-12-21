@@ -27,11 +27,12 @@ type relay struct {
 }
 
 type packet struct {
-	ID        string `json:"id"`
-	Exchange  string `json:"exchange,omitempty"`
-	Signature string `json:"signature,omitempty"`
-	Enc       string `json:"enc,omitempty"`
-	CT        string `json:"ct,omitempty"`
+	ID           string `json:"id"`
+	Exchange     string `json:"exchange,omitempty"`
+	Signature    string `json:"signature,omitempty"`
+	Enc          string `json:"enc,omitempty"`
+	CT           string `json:"ct,omitempty"`
+	WithHostname bool   `json:"withHostname,omitempty"`
 }
 
 // Bound the encoded fields before forwarding them over the shared helper socket.

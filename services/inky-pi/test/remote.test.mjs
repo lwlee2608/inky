@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
+import { hostname } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { Aes128Gcm, CipherSuite, DhkemP256HkdfSha256, HkdfSha256 } from "@hpke/core";
@@ -81,12 +82,17 @@ test("a fresh signed exchange and exact local approval protect a single ordered 
   const selection = await suite.seal({ senderKey: recipientKey, recipientPublicKey: peer,
     info: Buffer.from(JSON.stringify(["inky/remote/select", ...bound])) }, Buffer.from(list[15].id));
   const choice = { enc: Buffer.from(selection.enc).toString("base64"), ct: Buffer.from(selection.ct).toString("base64") };
-  await stream.receive({ id, exchange, signature: await mobile.sign(["inky/remote/phone", ...bound]), ...choice });
+  await stream.receive({ id, exchange, signature: await mobile.sign(["inky/remote/phone", ...bound]), withHostname: true, ...choice });
   const chat = frames.shift();
   assert(Buffer.byteLength(JSON.stringify(chat)) < 24576);
   const selected = await suite.createRecipientContext({ recipientKey, senderPublicKey: peer, enc: decode(chat.enc),
     info: Buffer.from(JSON.stringify(["inky/remote/list", ...bound])) });
-  const open = async frame => JSON.parse(Buffer.from(await selected.open(decode(frame.ct))).toString());
+  const open = async frame => {
+    const snapshot = JSON.parse(Buffer.from(await selected.open(decode(frame.ct))).toString());
+    if (snapshot === null) return null;
+    assert.equal(snapshot.hostname, hostname());
+    return snapshot.shares;
+  };
   const rows = await open(chat);
   assert.equal(rows.length, 16);
   assert.equal(rows[15].id, list[15].id);

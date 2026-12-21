@@ -151,15 +151,19 @@ function Controls({ share, submit, result, action, value, change, mobile }: {
   </form>;
 }
 
-type Props = { session: Session; link: Link; selected?: string; select: (id?: string) => void; nav?: Navigation;
+type Props = { computerName: string; registerHost: (invitation: string, hostname: string) => () => void;
+  session: Session; link: Link; selected?: string; select: (id?: string) => void; nav?: Navigation;
   draft?: Draft; setDraft: React.Dispatch<React.SetStateAction<Draft | undefined>> };
 
-export default function Terminals({ session, link, selected, select, draft, setDraft, nav }: Props) {
-  const [{ shares, submit, result, action }, setState] = useState<{ shares?: Share[]; submit?: Submit; result?: Outcome; action?: Action }>({});
+export default function Terminals({ session, link, selected, select, draft, setDraft, nav, registerHost, computerName }: Props) {
+  const [{ shares, hostname, submit, result, action }, setState] = useState<{
+    shares?: Share[]; hostname?: string; submit?: Submit; result?: Outcome; action?: Action;
+  }>({});
   const { account, view, username } = session;
   const { computer, phone, invitation, signature } = link;
   useEffect(() => follow({ account, view, username }, { computer, phone, invitation, signature },
-    (shares, submit, result, action) => {
+    (snapshot, submit, result, action) => {
+      const shares = snapshot?.shares;
       if (selected && shares) {
         const control = shares.find(s => s.id === selected)?.control;
         setDraft(previous => {
@@ -169,8 +173,11 @@ export default function Terminals({ session, link, selected, select, draft, setD
             ? { grant: control.id, text: previous.text } : undefined;
         });
       }
-      setState({ shares, submit, result, action });
+      setState({ ...snapshot, submit, result, action });
     }, selected), [account, view, username, computer, phone, invitation, signature, selected, setDraft]);
+  useLayoutEffect(() => {
+    if (hostname) return registerHost(invitation, hostname);
+  }, [invitation, hostname, registerHost]);
   const current = shares?.find(s => s.id === selected);
   const viewport = useChatViewport(!!nav && !!current && nav.screen === "chat");
   const swipe = useSwipe(right => { if (right) nav?.open("drawer"); });
@@ -205,7 +212,7 @@ export default function Terminals({ session, link, selected, select, draft, setD
     </>}
     </div>
     {current && <div ref={viewport} className={nav ? "mobile-chat" : "space-y-1"} hidden={hidden} {...(nav && !reading ? swipe : {})}>
-      {nav && <MobileChatHeader computer={computer} current={current} open={nav.open} back={reading ? () => setOpened(undefined) : undefined} />}
+      {nav && <MobileChatHeader computer={computerName} current={current} open={nav.open} back={reading ? () => setOpened(undefined) : undefined} />}
       {current.conversation ? <Chat chat={current.conversation} hidden={hidden || reading} mobile={!!nav} /> : <p role="status">Chat unavailable. Check Pi and the helper.</p>}
       {nav && form && !reading && <Button className="mx-4 my-2 h-11" onClick={() => setOpened(form.id)}>View questions</Button>}
       {form && <Questions key={`${form.id}:${control?.id}`} form={form} hidden={!!nav && !reading}

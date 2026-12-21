@@ -22,6 +22,48 @@ Keep the first valid Ask User response final.
 - **Navigation** — Use a menu button and swipe drawer. Group shares by computer. Keep Account devices → Shared terminals reachable. `agent`
 - **Chat** — Use one scroll area. Treat Markdown as untrusted text. Block raw HTML and automatic remote loads. `agent`
 
+## Mobile layouts
+
+**Terminal drawer** — Tap Menu or swipe to open. Tap a live terminal to switch chats.
+Close the drawer to keep the current chat.
+
+```text
+┌────────────────────────────────┐
+│ Shared terminals       [Close] │
+├────────────────────────────────┤
+│ Laptop                         │
+│   A12   ● Live       ✓ Current │
+│   B34   ● Live                 │
+│                                │
+│ Desktop              ○ Offline │
+├────────────────────────────────┤
+│ Account devices              › │
+│ Sign out                       │
+└────────────────────────────────┘
+```
+
+**Full-screen chat** — Only the conversation scrolls. Keep the access state and controls above the keyboard.
+
+```text
+┌────────────────────────────────┐
+│ [Menu]    Laptop / A12  ● Live │
+├────────────────────────────────┤
+│             You: Run the tests │
+│                                │
+│ Pi                             │
+│ ▸ Tool details                 │
+│ All 12 tests passed.           │
+│                                │
+├────────────────────────────────┤
+│ ✓ Control approved             │
+│ [Prompt Pi…]     [Send prompt] │
+└────────────────────────────────┘
+```
+
+- **Pi at work:** Replace Send prompt with Steer and Stop.
+- **Ask User:** Replace the prompt with the question, choices and Answer button.
+- **Read-only:** Show the access state without action controls.
+
 ## Progress
 
 Active: 1 · 0/6 tasks

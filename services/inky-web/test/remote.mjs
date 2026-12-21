@@ -175,9 +175,25 @@ async function chat(browser) {
   await button(/Alpha/).waitFor();
   assert.equal(await view.count(), 0);
   assert.equal(await button("Close").count(), 0);
+  // Simulate an older Pi snapshot after decoding, before web validation.
+  await phone.evaluate(() => {
+    const parse = JSON.parse;
+    JSON.parse = (...args) => {
+      const data = parse(...args);
+      if (Array.isArray(data)) for (const share of data) {
+        const rows = share?.conversation?.messages;
+        if (rows?.length) {
+          for (const row of rows) delete row.id;
+          JSON.parse = parse;
+        }
+      }
+      return data;
+    };
+  });
   await select(/Alpha/);
   await text("Earlier prompt").waitFor();
   await text("Done").waitFor();
+  assert.equal(await view.locator("[data-message]").count(), 0);
   assert.equal(await privateText.count(), 0);
   await beta.type("/name Beta live");
   await menu(phone);
@@ -274,20 +290,22 @@ async function chat(browser) {
   await text("After reload").waitFor();
   await text("Done").waitFor();
   assert(await gap() < 2);
-  const code = view.locator("pre");
-  await panel.evaluate(node => new Promise(resolve => {
-    node.addEventListener("scroll", () => requestAnimationFrame(resolve), { once: true });
-    node.scrollTop -= 400;
-  }));
-  const reading = (await code.boundingBox()).y;
-  assert(await gap() > 100);
+  await beta.type("Run the tests");
+  await text("No changes needed.").waitFor();
+  await phone.setViewportSize(keyboard);
+  await inView(button("Menu"));
+  await text("After reload").locator("..").evaluate(node => node.scrollIntoView({ block: "start" }));
+  await inView(text("After reload"));
+  const reading = (await text("After reload").boundingBox()).y;
+  assert(await gap() > 50);
   await menu(phone);
   await beta.type("While reading history");
   await phone.getByText("Done", { exact: true }).nth(1).waitFor({ state: "attached" });
   await button("Close").click();
   await text("While reading history").waitFor();
-  assert.equal((await code.boundingBox()).y, reading);
-  console.log("chat: drawer return showed the new reply at the bottom and kept an earlier reading position");
+  assert.equal((await text("After reload").boundingBox()).y, reading);
+  await phone.setViewportSize(mobile.viewport);
+  console.log("chat: older snapshots rendered without IDs; drawer return kept the bottom or an earlier message");
   await select(/Alpha/);
   console.log("chat: menu and swipe, same chat through resize, full desktop dashboard, reload restored only Beta and followed its reply");
   await text("Earlier prompt").waitFor();
@@ -1097,7 +1115,7 @@ async function questions(browser) {
     const session = await withQuestions(browser, `Questions-${mode}`, mode);
     const full = mode === "fullscreen";
     if (full) await checkAnswers(session);
-    await checkWithdrawal(session, mode, full ? 1 : 0);
+    await checkWithdrawal(session, mode, full ? 2 : 0);
   }
 }
 
@@ -1129,6 +1147,8 @@ async function checkAnswers({ desk, phone, button, chat, form, login, pair }) {
   const submit = button("Submit answers");
   const view = button("View questions");
   await phone.setViewportSize(keyboard);
+  await desk.type("Prepare questions");
+  await desk.wait(/Settled 1 · Model requests 1/);
   await desk.type("Ask batch");
   await desk.wait(/Which database/);
   await inView(view);
@@ -1140,8 +1160,6 @@ async function checkAnswers({ desk, phone, button, chat, form, login, pair }) {
   assert(await read.getByRole("radio").first().isDisabled());
   assert(await read.getByRole("checkbox").first().isDisabled());
   assert.equal(await read.locator("textarea, button, input:enabled").count(), 0);
-  // Older WebKit only exposes caretRangeFromPoint.
-  await phone.evaluate(() => { document.caretPositionFromPoint = undefined; });
   const cutoff = chat.getByText(/Some history was cut/);
   await cutoff.waitFor();
   const passage = chat.getByText("Before the questions, step 20.");
@@ -1217,7 +1235,7 @@ async function checkAnswers({ desk, phone, button, chat, form, login, pair }) {
   await chat.getByText("Result 3 verified").waitFor();
   await phone.getByText("Pi accepted the response.").waitFor();
   await form.waitFor({ state: "hidden" });
-  await desk.wait(/Settled 1 · Model requests 4/);
+  await desk.wait(/Settled 2 · Model requests 5/);
   assert.equal(await chat.getByText(/Result \d verified/).count(), 3);
   console.log("questions: desk won the next form, a late encrypted answer could not answer its identical successor, cancellation reached Pi once");
   await chat.getByText(/Tool details/).click();
@@ -1528,59 +1546,41 @@ async function run(browser) {
     await inView(prompt);
     assert(await atBottom());
   }
-  await panel.evaluate(node => { node.scrollTop = node.scrollHeight / 2; });
-  await inView(prompt);
-  for (const size of [{ width: 330, height: 300 }, { width: 390, height: 300 }, { width: 740, height: 360 }]) {
-    const rotation = size.width === 740;
-    if (rotation) {
-      await phone.setViewportSize({ width: 360, height: 740 });
-      await inView(prompt);
-    }
-    const point = await panel.evaluateHandle(node => {
-      const { left, top, width, height } = node.getBoundingClientRect();
-      const range = document.caretRangeFromPoint(left + width / 2, top + height / 2);
-      range.setEnd(range.startContainer, range.startOffset + 1);
-      return range;
-    });
-    const y = await point.evaluate(range => range.getBoundingClientRect().top);
-    await phone.setViewportSize(size);
-    await inView(prompt);
-    const rect = await point.evaluate(range => range.getBoundingClientRect());
-    const bounds = await panel.boundingBox();
-    assert(rect.top >= bounds.y && rect.bottom <= bounds.y + bounds.height);
-    if (!rotation) assert.equal(rect.top, y);
-    await point.dispose();
-  }
-  await phone.setViewportSize({ ...keyboard, height: 300 });
-  await inView(prompt);
-  console.log("run: resizing and rotation kept the bottom or the same visible character");
-  const code = chat.locator("pre").first();
-  await code.evaluate(node => node.scrollIntoView({ block: "start" }));
-  await panel.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
-  const before = (await code.boundingBox()).y;
   await desk.type("Run the tests");
   await chat.getByText(/No changes needed/).waitFor();
-  assert.equal((await code.boundingBox()).y, before);
+  await phone.setViewportSize({ width: 360, height: 740 });
+  await inView(prompt);
+  const anchor = text("Run the tests");
+  await anchor.evaluate(node => node.scrollIntoView({ block: "center" }));
+  await inView(anchor);
+  assert(!await atBottom());
+  await phone.setViewportSize({ width: 740, height: 360 });
+  await inView(prompt);
+  await inView(anchor);
+  await phone.setViewportSize({ ...keyboard, height: 300 });
+  await inView(anchor);
+  const before = (await anchor.boundingBox()).y;
+  await desk.type("Keep reading");
+  await text("Keep reading").waitFor();
+  assert.equal((await anchor.boundingBox()).y, before);
+  console.log("run: rotation and history rollover kept the same message in view");
   await panel.evaluate(node => { node.scrollTop = 800; });
   await inView(prompt);
   await desk.type("Replace history");
   await chat.getByText(/No changes needed/).waitFor({ state: "hidden" });
   assert.equal(await top(), 800);
   await chat.getByText(/Some history was cut/).waitFor();
-  console.log("run: rolling history preserved retained code and did not force a jump on an unmatched passage");
-  await phone.evaluate(() => { document.caretPositionFromPoint = undefined; });
   await desk.type("Hold run rollover");
-  const passage = text("Paragraph 360 of the streamed reply.");
-  await passage.evaluate(node => node.scrollIntoView({ block: "start" }));
-  await inView(passage);
-  const position = (await passage.boundingBox()).y;
-  const size = await latest.evaluate(node => node.textContent.length);
+  await latest.getByText(/Paragraph 449/).waitFor();
+  const streamed = await latest.locator("..").elementHandle();
+  const streamId = await streamed.getAttribute("data-message");
+  assert(streamId);
   desk.send("-l", "~");
   await latest.getByText(/Paragraph 479/).waitFor();
-  assert.equal(await latest.evaluate(node => node.textContent.length), size);
-  assert.equal((await passage.boundingBox()).y, position);
-  await phone.evaluate(() => { delete document.caretPositionFromPoint; });
-  console.log("run: the older caret API preserved the visible passage during equal-size streaming rollover");
+  await phone.getByText(/Live · Idle/).waitFor();
+  assert(await streamed.evaluate(node => node.isConnected));
+  assert.equal(await latest.locator("..").getAttribute("data-message"), streamId);
+  console.log("run: Pi saved the streamed reply under the same ID and React retained its row");
   await desk.type("Nested quote");
   await text(">".repeat(80) + " Quoted <img src=x>").waitFor();
   assert.equal(await chat.locator("blockquote, img").count(), 0);
@@ -1610,6 +1610,27 @@ async function run(browser) {
   await latest.locator("strong").waitFor();
   assert.equal((await paragraph.boundingBox()).y, y);
   console.log("run: completing streamed Markdown did not move the reader");
+
+  const done = chat.locator(".pi-reply").getByText("Done", { exact: true });
+  await desk.type("First task");
+  await done.first().waitFor();
+  await desk.type("Run the tests");
+  await latest.locator("strong").waitFor();
+  await desk.type("Second task");
+  await done.nth(1).waitFor();
+  const copies = chat.locator("[data-message]").filter({ has: phone.getByText("Done", { exact: true }) });
+  const firstId = await copies.first().getAttribute("data-message");
+  const secondId = await copies.last().getAttribute("data-message");
+  assert.notEqual(firstId, secondId);
+  await copies.first().evaluate(node => node.scrollIntoView({ block: "start" }));
+  await inView(done.first());
+  const original = await top();
+  await desk.type("Roll past first reply");
+  await done.nth(1).waitFor({ state: "hidden" });
+  await done.first().waitFor();
+  assert.equal(await copies.first().getAttribute("data-message"), secondId);
+  assert.equal(await top(), original);
+  console.log("run: a repeated reply did not become a false match when the first copy expired");
 }
 
 let browser;

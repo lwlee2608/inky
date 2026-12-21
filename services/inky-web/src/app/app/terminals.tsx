@@ -9,57 +9,29 @@ import Reply from "./reply";
 import { useChatViewport, useSwipe, type Navigation } from "./navigation";
 import type { Session } from "@/lib/scan";
 
-function caretAt(x: number, y: number) {
-  const caret = document.caretPositionFromPoint?.(x, y);
-  if (caret) return caret;
-  const range = document.caretRangeFromPoint?.(x, y);
-  return range && { offsetNode: range.startContainer, offset: range.startOffset };
-}
-
-// Anchor one visible passage. Both ends of a streamed message can change at once.
+// Prefer a message whose start is visible. Older Pi snapshots have no IDs.
 function bookmark(panel: HTMLElement) {
-  const { left, top, width, height } = panel.getBoundingClientRect();
-  const caret = caretAt(left + width / 2, top + height / 2);
-  if (!caret || !(caret.offsetNode instanceof Text) || !panel.contains(caret.offsetNode)) return;
-  const message = caret.offsetNode.parentElement?.closest("[data-message]");
-  if (!message) return;
-  const index = Math.min(caret.offset, caret.offsetNode.length - 1);
-  if (index < 0) return;
-  const range = document.createRange();
-  range.setStart(caret.offsetNode, index);
-  range.setEnd(caret.offsetNode, index + 1);
-  const before = document.createRange();
-  before.selectNodeContents(message);
-  before.setEnd(caret.offsetNode, index);
-  const offset = before.toString().length;
-  const start = Math.max(0, offset - 24);
-  return { text: message.textContent.slice(start, offset + 24), offset: offset - start, y: range.getBoundingClientRect().top - top };
+  const bounds = panel.getBoundingClientRect();
+  let visible;
+  for (const row of panel.querySelectorAll<HTMLElement>("[data-message]")) {
+    const rect = row.getBoundingClientRect();
+    if (rect.top >= bounds.bottom) break;
+    if (rect.bottom <= bounds.top) continue;
+    visible = { id: row.dataset.message, y: rect.top - bounds.top, height: rect.height };
+    if (visible.y >= 0) break;
+  }
+  return visible;
 }
 
-function restore(panel: HTMLElement, mark: NonNullable<ReturnType<typeof bookmark>>) {
-  const matches = Array.from(panel.querySelectorAll("[data-message]")).filter(row => row.textContent.includes(mark.text));
-  // Markdown can change around the reader. Only move for a unique match.
-  if (matches.length !== 1) return;
-  const [message] = matches;
-  const text = message.textContent;
-  const match = text.indexOf(mark.text);
-  if (match !== text.lastIndexOf(mark.text)) return;
-  let offset = match + mark.offset;
-  const walker = document.createTreeWalker(message, NodeFilter.SHOW_TEXT);
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const length = node.textContent!.length;
-    if (offset < length) {
-      const range = document.createRange();
-      range.setStart(node, offset);
-      range.setEnd(node, offset + 1);
-      const rect = range.getBoundingClientRect();
-      const bounds = panel.getBoundingClientRect();
-      const y = Math.max(0, Math.min(mark.y, Math.floor(bounds.height - rect.height)));
-      panel.scrollTop += rect.top - bounds.top - y;
-      return;
-    }
-    offset -= length;
-  }
+function restore(panel: HTMLElement, mark: NonNullable<ReturnType<typeof bookmark>>, reflow: boolean) {
+  const row = Array.from(panel.querySelectorAll<HTMLElement>("[data-message]")).find(node => node.dataset.message === mark.id);
+  if (!row) return;
+  const bounds = panel.getBoundingClientRect();
+  const rect = row.getBoundingClientRect();
+  // Approximate progress within a tall reply when rotation changes its wrapping.
+  const offset = reflow && mark.y < 0 ? mark.y * rect.height / mark.height : mark.y;
+  const y = reflow ? Math.min(offset, Math.max(0, bounds.height - rect.height)) : offset;
+  panel.scrollTop += rect.top - bounds.top - y;
 }
 
 function Chat({ chat, hidden, mobile }: { chat: Conversation; hidden: boolean; mobile: boolean }) {
@@ -76,7 +48,9 @@ function Chat({ chat, hidden, mobile }: { chat: Conversation; hidden: boolean; m
     const node = panel.current;
     if (!node?.clientHeight) return;
     if (pinned.current) node.scrollTop = node.scrollHeight;
-    else if (narrow && mark.current && (contentChanged || width.current !== node.clientWidth)) restore(node, mark.current);
+    else if (narrow && mark.current && (contentChanged || width.current !== node.clientWidth)) {
+      restore(node, mark.current, width.current !== node.clientWidth);
+    }
     width.current = node.clientWidth;
     if (narrow) trackPosition(node, narrow);
   }
@@ -98,7 +72,7 @@ function Chat({ chat, hidden, mobile }: { chat: Conversation; hidden: boolean; m
       <bdi>{name}</bdi> · <span className={status === "Failed" ? "text-destructive" : "text-muted-foreground"}>{status}</span>
     </span>)}
   </div>;
-  const messages = chat.messages.map(({ role, text }, index) => <div key={index} data-message=""
+  const messages = chat.messages.map(({ id, role, text }, index) => <div key={id ? `message:${id}` : index} data-message={id}
     className={mobile && role === "user" ? "ml-auto w-fit max-w-[90%] rounded-md bg-muted px-3 py-2" : undefined}>
     <p className={role === "user" ? "text-xs text-muted-foreground" : "text-xs text-primary"}>{role === "user" ? "You" : "Pi"}</p>
     {mobile && role === "assistant" ? <Reply text={text} /> : <p dir="auto" className="whitespace-pre-wrap wrap-anywhere">{text}</p>}

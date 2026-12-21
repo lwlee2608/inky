@@ -66,6 +66,7 @@
 .mobile-chat > [aria-label="Conversation"] > [tabindex] {
   flex: 1;
   max-height: none;
+  overflow-anchor: none;
   border: 0;
   padding: 1rem 0;
 }

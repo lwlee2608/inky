@@ -49,11 +49,18 @@ test("active path and streamed text exclude non-chat content and keep distinct i
   ] };
   f.emit("message_update", { message, assistantMessageEvent: { type: "text_delta" } });
   const live = f.read();
-  assert.deepEqual(live, { tools: [], waiting: false, truncated: false, messages: [
+  const ids = live.messages.map(m => m.id);
+  assert.equal(new Set(ids).size, 3);
+  for (const id of ids) assert.match(id, /^[\da-f-]{36}$/);
+  assert.deepEqual({ ...live, messages: live.messages.map(({ role, text }) => ({ role, text })) }, { tools: [], waiting: false, truncated: false, messages: [
     { role: "user", text: "same" }, { role: "user", text: "same" }, { role: "assistant", text: "same" },
   ] });
-  f.emit("message_end", { message });
-  f.add(message);
+  f.emit("message_update", { message: structuredClone(message), assistantMessageEvent: { type: "text_end" } });
+  assert.deepEqual(f.read(), live);
+  const final = structuredClone(message);
+  f.emit("message_end", { message: final });
+  f.add(final);
+  f.emit("agent_settled");
   assert.deepEqual(f.read(), live);
 });
 
@@ -67,7 +74,10 @@ test("only accepted Inky prompts and steers join bounded user history", () => {
   f.custom("private", "cancelled", "inky-steer");
   f.custom("private", "accepted", "inky-steer", false);
   f.custom("change direction", "accepted", "inky-steer");
-  assert.deepEqual(f.read().messages, [{ role: "user", text: "actual phone prompt" }, { role: "user", text: "change direction" }]);
+  const accepted = f.read().messages;
+  assert.deepEqual(accepted.map(({ role, text }) => ({ role, text })), [{ role: "user", text: "actual phone prompt" }, { role: "user", text: "change direction" }]);
+  assert.notEqual(accepted[0].id, accepted[1].id);
+  assert.deepEqual(f.read().messages, accepted);
   for (let i = 0; i < 24; i++) f.custom(String(i));
   assert.equal(f.read().messages.length, 24);
   assert.equal(f.read().truncated, true);
@@ -83,7 +93,7 @@ test("legacy user and assistant entries with absent or null content do not inter
     }
   }
   f.add({ role: "assistant", content: [{ type: "text", text: "After" }] });
-  assert.deepEqual(f.read().messages, [{ role: "user", text: "Before" }, { role: "assistant", text: "After" }]);
+  assert.deepEqual(f.read().messages.map(({ role, text }) => ({ role, text })), [{ role: "user", text: "Before" }, { role: "assistant", text: "After" }]);
 });
 
 test("skill history shows only invocations, even when the expanded body exceeds the chat budget", () => {
@@ -290,6 +300,7 @@ test("oversized text and tool names stay bounded and preserve the latest reply",
     assert(result.truncated);
     assert.equal(result.tools.length, 8);
     assert.equal(result.messages.length, 1);
+    assert(Buffer.byteLength(JSON.stringify(result.messages)) <= 10301);
     assert(result.messages[0].text.endsWith("end"));
     assert(Buffer.byteLength(JSON.stringify(result)) <= 12800);
   }

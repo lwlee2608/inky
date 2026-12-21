@@ -13,6 +13,7 @@ Keep the first valid Ask User response final.
 ## Decisions
 
 - **Interview depth** — Key decisions only.
+- **Build mode** — Orchestrator. Workers and reviewers use `velocirouter/gpt-6.3-astra` at high effort.
 - **Scope** — Mobile `/app` only. Keep the desktop dashboard and other routes unchanged.
 - **Reference** — Follow Claude Mobile for navigation, chat layout and gestures. Keep Inky’s dark theme, cyan, type, pixel art and component style.
 - **Design review** — Compare full screens before and after with identical sample data. Include desktop for parity.

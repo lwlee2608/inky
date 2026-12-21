@@ -64,6 +64,30 @@ test("active path and streamed text exclude non-chat content and keep distinct i
   assert.deepEqual(f.read(), live);
 });
 
+test("a delayed message_end keeps exactly one reply through persistence, never across a branch reset", () => {
+  const f = fixture();
+  const reply = text => ({ role: "assistant", content: [{ type: "text", text }] });
+  const stream = text => f.emit("message_update", { message: reply(text), assistantMessageEvent: { type: "text_delta" } });
+  stream("Partial");
+  const [{ id }] = f.read().messages;
+  const final = reply("Final");
+  f.emit("message_end", { message: final });
+  const expected = [{ id, role: "assistant", text: "Final" }];
+  assert.deepEqual(f.read().messages, expected);
+  f.add(final);
+  assert.deepEqual(f.read().messages, expected);
+  f.add({ role: "toolResult", toolName: "read", toolCallId: "private" });
+  assert.deepEqual(f.read().messages, expected);
+  stream("Later");
+  const rows = f.read().messages;
+  assert.notEqual(rows[1].id, id);
+  assert.deepEqual(rows.map(m => m.text), ["Final", "Later"]);
+  f.emit("message_end", { message: reply("Old branch") });
+  f.add({ role: "user", content: "New branch" }, null);
+  f.emit("session_tree");
+  assert.deepEqual(f.read().messages.map(m => m.text), ["New branch"]);
+});
+
 test("only accepted Inky prompts and steers join bounded user history", () => {
   const f = fixture();
   f.custom("private", "cancelled");

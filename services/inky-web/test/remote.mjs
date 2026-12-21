@@ -1460,17 +1460,23 @@ async function run(browser) {
   await button("Send prompt").click();
   await phone.getByText("Prompt started.").waitFor();
   await text("Holding turn").waitFor();
+  const stopping = await text("Holding turn").locator("../..").elementHandle();
   await editor.fill("Keep phone draft");
   await button("Stop").click();
   await desk.wait(/Holding Stop cleanup/);
   await desk.type("During Stop");
   await desk.wait(/Desk submission during Stop/);
+  await sleep(300); // Let the 200 ms snapshot flush while the later message_end hook waits.
+  assert(await stopping.evaluate(node => node.isConnected));
+  assert.equal(await text("Holding turn").count(), 1);
   desk.send("-l", "~");
   await desk.wait(/Settled 3 · Model requests 5 · Aborted/);
   await desk.wait(/Resumed safely: During Stop/);
   await phone.getByText("Run stopped.").waitFor();
   await desk.wait(/Settled 4 · Model requests 6/);
   await text("During Stop").waitFor();
+  assert(await stopping.evaluate(node => node.isConnected));
+  assert.equal(await text("Holding turn").count(), 1);
   assert.equal(await text("During Stop").count(), 1);
   await phone.getByText(/Live · Idle/).waitFor();
   assert.equal(await phone.getByRole("textbox", { name: "Prompt Pi" }).inputValue(), "Keep phone draft");

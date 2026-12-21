@@ -131,7 +131,7 @@ function recent(ctx: ExtensionContext, live: LiveTool[], pending: PendingResult[
             tools.push({ name, status: status === "Running" ? "Unfinished" : status });
           }
         }
-      } else if (message.role === "user" || message.role === "assistant") {
+      } else if (message !== partial?.message && (message.role === "user" || message.role === "assistant")) {
         if (remaining > 40 && messages.length < 24) add(message, messageId(message));
         else {
           truncated = true;
@@ -164,6 +164,7 @@ export function conversation(pi: ExtensionAPI, changed: () => void) {
   // unchanged. Bind before persistence, even if nobody is watching yet.
   const pendingResults: PendingResult[] = [];
   pi.on("message_start", ({ message }) => {
+    partial = undefined;
     if (message.role !== "toolResult") return;
     for (const call of message.nestedCalls?.calls ?? []) {
       if (call.status !== "unfinished") continue;
@@ -212,15 +213,18 @@ export function conversation(pi: ExtensionAPI, changed: () => void) {
   });
   pi.on("message_update", ({ message, assistantMessageEvent: event }) => {
     if (message.role !== "assistant" || (event.type !== "text_delta" && event.type !== "text_end")) return;
-    partial = { id: partial?.id ?? randomUUID(), message };
+    partial = { id: partial && !ids.has(partial.message) ? partial.id : randomUUID(), message };
     changed();
   });
   pi.on("message_end", ({ message }) => {
     if (message.role === "assistant") {
       if (!partial && !message.content?.some(block => block.type === "text")) return;
-      // Pi appends this final object, which can differ from every streaming update.
-      if (partial) ids.set(message, partial.id);
-      partial = undefined;
+      // Later hooks may delay persistence. Keep the final object visible once,
+      // even if a snapshot runs before Pi appends that same object to history.
+      if (partial) {
+        ids.set(message, partial.id);
+        partial.message = message;
+      }
     } else if (message.role !== "user" && !(message.role === "custom" && message.customType === promptType)) return;
     // Pi persists the finalized message after this hook; read it on the next flush.
     changed();

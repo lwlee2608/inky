@@ -68,6 +68,17 @@ function Chat({ chat, hidden, mobile }: { chat: Conversation; hidden: boolean; m
       <bdi>{name}</bdi> · <span className={status === "Failed" ? "text-destructive" : "text-muted-foreground"}>{status}</span>
     </span>)}
   </div>;
+  const messages = chat.messages.map(({ role, text }, index) => <div key={index} data-message=""
+    className={mobile && role === "user" ? "ml-auto w-fit max-w-[90%] rounded-md bg-muted px-3 py-2" : undefined}>
+    <p className={role === "user" ? "text-xs text-muted-foreground" : "text-xs text-primary"}>{role === "user" ? "You" : "Pi"}</p>
+    {mobile && role === "assistant" ? <Reply text={text} /> : <p dir="auto" className="whitespace-pre-wrap wrap-anywhere">{text}</p>}
+  </div>);
+  // Keep activity in the same scroll area, above the text we follow.
+  if (mobile && tools) messages.splice(chat.messages.at(-1)?.role === "assistant" ? -1 : messages.length, 0,
+    <details key="tools" onToggle={followBottom}>
+      <summary className="cursor-pointer py-3 text-sm text-muted-foreground">Tool details ({chat.tools.length})</summary>
+      {tools}
+    </details>);
   return <section aria-label="Conversation" hidden={hidden} className="space-y-2 pt-2">
     {!mobile && notice}
     <div ref={panel} tabIndex={0} className="max-h-[50svh] space-y-3 overflow-y-auto rounded-md border bg-background p-3"
@@ -78,15 +89,7 @@ function Chat({ chat, hidden, mobile }: { chat: Conversation; hidden: boolean; m
       }}>
       {mobile && notice}
       {!chat.messages.length && <p className="text-muted-foreground">No messages yet.</p>}
-      {chat.messages.map(({ role, text }, index) => <div key={index} data-message=""
-        className={mobile && role === "user" ? "ml-auto w-fit max-w-[90%] rounded-md bg-muted px-3 py-2" : undefined}>
-        <p className={role === "user" ? "text-xs text-muted-foreground" : "text-xs text-primary"}>{role === "user" ? "You" : "Pi"}</p>
-        {mobile && role === "assistant" ? <Reply text={text} /> : <p dir="auto" className="whitespace-pre-wrap wrap-anywhere">{text}</p>}
-      </div>)}
-      {mobile && tools && <details onToggle={followBottom}>
-        <summary className="cursor-pointer py-3 text-sm text-muted-foreground">Tool details ({chat.tools.length})</summary>
-        {tools}
-      </details>}
+      {messages}
     </div>
     {chat.waiting && !chat.questionnaire && <p role="status" className="text-primary">Pi needs input at the desk.</p>}
     {!mobile && tools}

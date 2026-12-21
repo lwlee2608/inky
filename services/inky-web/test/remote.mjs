@@ -1183,6 +1183,13 @@ async function checkAnswers({ desk, phone, button, chat, form, login, pair }) {
   await desk.wait(/Settled 1 · Model requests 4/);
   assert.equal(await chat.getByText(/Result \d verified/).count(), 3);
   console.log("questions: desk won the next form, a late encrypted answer could not answer its identical successor, cancellation reached Pi once");
+  await chat.getByText(/Tool details/).click();
+  await chat.locator("details[open]").waitFor();
+  await phone.setViewportSize({ ...keyboard, height: 250 });
+  await inView(phone.getByLabel("Prompt Pi"));
+  await chat.locator("[tabindex]").evaluate(node => { node.scrollTop = node.scrollHeight; });
+  await inView(chat.getByText("Result 3 verified"));
+  await phone.setViewportSize(keyboard);
 }
 
 async function checkWithdrawal({ desk, phone, button, chat, form, approve }, mode, settled) {

@@ -20,6 +20,54 @@ test("refuse invitations before opening the UI or spawning a helper if Pi record
   }
 });
 
+test("Inky menu keeps the terminal private until selection and can withdraw control without ending the share", async t => {
+  process.env = { INKY_ORIGIN: origin };
+  const hooks = {}, frames = [];
+  let command, receive, widget;
+  registerInky({
+    events: { on: () => () => {} },
+    on(event, handler) { hooks[event] = handler; },
+    registerCommand(_, options) { command = options.handler; },
+    getSessionName: () => "Desk",
+  }, import.meta.url, (origin, _, lost, listener) => {
+    receive = listener;
+    return { origin, ready: true, send: frame => frames.push(frame), close() {} };
+  });
+  hooks.session_start();
+  t.after(hooks.session_shutdown);
+  const choices = [];
+  const ctx = {
+    mode: "tui", isIdle: () => true, sessionManager: { getLeafId: () => null, getLeafEntry() {} },
+    ui: { notify() {}, onTerminalInput: () => () => {}, setWidget(_, lines) { widget = lines?.[0]; },
+      select(title, options) {
+        const [heading, first, index] = choices.shift();
+        assert.match(title, heading);
+        assert.equal(options[0], first);
+        return options[index];
+      },
+      confirm: () => true,
+    },
+  };
+  choices.push([/Private/, "Link a phone"]);
+  await command("", ctx);
+  receive({ phones: [{ phone: "xxabcdefgh", invitation: "link" }] });
+  choices.push([/1 linked phone/, "Share this terminal", 0], [/all linked phones/, "Read-only"]);
+  await command("", ctx);
+  assert.deepEqual(frames, []);
+  choices.push([/Private/, "Share this terminal", 0], [/all linked phones/, "Read-only", 1]);
+  await command("", ctx);
+  assert.match(widget, /F6 withdraw control/);
+  choices.push([/abcdefgh has control/, "Change access", 1]);
+  await command("", ctx);
+  assert.match(widget, /Read-only/);
+  assert.equal(frames.at(-1).id, frames[0].id);
+  assert.equal(frames.at(-1).approval, null);
+  choices.push([/Read-only/, "Change access", 1]);
+  await command("", ctx);
+  assert.deepEqual(frames.at(-1), { unshare: true });
+  assert.equal(widget, undefined);
+});
+
 test("only an absent entry after Pi's preflight guard proves desk readiness", async () => {
   let calls = 0;
   const ctx = { mode: "tui", sessionManager: { getEntry: () => undefined }, async navigateTree(id) {
@@ -100,7 +148,7 @@ test("streaming hooks never read history or queue helper writes and unshare canc
   }, import.meta.url, origin => ({ origin, ready: true, send: frame => frames.push(frame) }));
   hooks.session_start();
   const ctx = {
-    mode: "tui", ui: { setWidget() {}, select: () => "Read-only" }, isIdle: () => false, waitForIdle: async () => {},
+    mode: "tui", ui: { setWidget() {}, notify() {}, select: () => "Read-only" }, isIdle: () => false, waitForIdle: async () => {},
     sessionManager: { getLeafId: () => null, getLeafEntry() { reads++; } },
   };
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });

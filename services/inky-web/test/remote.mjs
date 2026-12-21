@@ -25,13 +25,17 @@ async function list(browser) {
   };
   const connections = async () => (await fetch(`${provider}/connections`, { signal: AbortSignal.timeout(3000) })).json();
   await empty(a);
+  await terminals(a).getByText("Share this terminal", { exact: true }).waitFor();
   const before = await connections();
   assert.equal(before.active, 1);
   const unlinked = await login("after-rename");
   await online(unlinked).waitFor();
   await pi.type("/name Release checklist");
-  await pi.command(" share");
-  await pi.wait(/Shared with linked phones · Read-only/);
+  await pi.menu("Share this terminal");
+  await pi.wait(/Share recent chat/);
+  pi.send("Enter");
+  const sharedScreen = await pi.wait(/Shared with linked phones · Read-only/);
+  assert(sharedScreen.includes("Account devices → Shared terminals"));
   await shared(a, "Release checklist");
   const b = await login("after-rename");
   await pair(b, pi, 1);
@@ -42,13 +46,13 @@ async function list(browser) {
   assert.equal(await terminals(unlinked).count(), 0);
   assert.equal(await unlinked.getByText("Release checklist").count(), 0);
   console.log("list: only linked profiles saw the shared name and live Idle → Busy → Idle status");
-  await pi.command(" unshare");
+  await pi.menu("Stop sharing");
   await empty(a);
   await empty(b);
   const lost = await a.getByText("This browser", { exact: true }).locator("..").locator("p").first().innerText();
   await a.context().setOffline(true);
   await terminals(a).waitFor({ state: "hidden", timeout: 12000 });
-  await pi.command(" forget");
+  await pi.menu("Forget a phone");
   const choice = await pi.wait(/Forget a phone/);
   if (!choice.includes(lost)) { pi.send("Down"); await pi.wait(new RegExp(lost.replaceAll("+", "\\+"))); }
   pi.send("Enter");
@@ -640,14 +644,19 @@ async function prompt(browser) {
 }
 
 async function withQuestions(browser, name, mode) {
-  const { fixture, login, pair, linked } = pairing(browser);
+  const { fixture, login, pair, linked, approve: approveLink } = pairing(browser);
   await fixture("rename");
   const desk = terminal(origin, name, name, mode ?? "fullscreen");
   const phone = await login("after-rename");
-  await pair(phone, desk, 1);
   await desk.type(`/name ${name}`);
-  async function approve() {
-    await desk.type("/inky share");
+  await approveLink(phone, desk);
+  desk.send("Enter");
+  const result = await desk.wait(/Phone linked/);
+  assert(result.includes("still private") && result.includes("Press Enter to choose"));
+  await linked(phone).first().waitFor();
+  async function approve(first = false) {
+    if (first) desk.send("Enter");
+    else await desk.menu("Change access");
     const selector = await desk.wait(/Share recent chat/);
     assert.match(selector, /live questions and previews with all linked phones/);
     desk.send("Down", "Enter");
@@ -655,7 +664,7 @@ async function withQuestions(browser, name, mode) {
     desk.send("Enter");
     await desk.wait(/F6 withdraw control/);
   }
-  await approve();
+  await approve(true);
   const button = text => phone.getByRole("button", { name: text });
   await button(new RegExp(`${name}.*Idle`)).click();
   await button("Send prompt").waitFor();

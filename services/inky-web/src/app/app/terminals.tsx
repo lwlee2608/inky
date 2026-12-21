@@ -106,7 +106,10 @@ export default function Terminals({ session, link, selected, select, draft, setD
   const control = current?.control;
   const accepted = control?.receipt?.status === "answered" && control.receipt.questionnaire === form?.id;
   return <section aria-label="Shared terminals" className="ml-6 space-y-1 text-sm">
-    {!shares ? <p role="status">Checking shared terminals…</p> : !shares.length ? <p>No shared terminals.</p> : <>
+    {!shares ? <p role="status">Checking shared terminals…</p> : !shares.length ? <>
+      <p>No shared terminals.</p>
+      <p>In Pi, run <code className="text-primary">/inky</code> and choose <strong>Share this terminal</strong>.</p>
+    </> : <>
       <h3 className="font-medium">Shared terminals{current && !current.control && " · Read-only"}</h3>
       <ul className="space-y-1">{shares.map(share => <li key={share.id}>
         <button type="button" aria-pressed={share.id === selected} onClick={() => select(share.id === selected ? undefined : share.id)}

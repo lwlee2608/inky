@@ -84,7 +84,7 @@ export default function Scanner({ session }: { session?: Session }) {
       compare(qr, attempt.session, signal, result => {
         if (result === "refresh") cancel();
         else if (result) setStatus(result);
-        else cancel("Scan ended or could not be verified. Run /inky for a new QR code.");
+        else cancel("Scan ended or could not be verified. In Pi, run /inky and choose Link a phone for a new QR code.");
       });
     }).catch(() => { if (!signal.aborted) cancel("Camera unavailable. Please try again."); });
     window.addEventListener("blur", () => { attempt.controller.abort(); cancel(); }, { signal });
@@ -131,7 +131,7 @@ export default function Scanner({ session }: { session?: Session }) {
       {status === "ready" && <>
         <div className="space-y-1 text-left">
           <h2 className="text-xl">Pair a computer</h2>
-          <p>Run <code className="text-primary">/inky</code> in Pi on your computer to show the QR code.</p>
+          <p>In Pi on your computer, run <code className="text-primary">/inky</code> and choose <strong>Link a phone</strong> to show the QR code.</p>
           <p className="text-sm text-muted-foreground">Only scan a QR code from your own Pi.</p>
         </div>
         {error && <ErrorAlert message={error} />}
@@ -159,7 +159,7 @@ export default function Scanner({ session }: { session?: Session }) {
         {status.approve ? <>
           <p>Link only if the account, devices and digits match.</p>
           <Button size="lg" className="w-full" onClick={status.approve}>Link this computer</Button>
-        </> : <p>Confirm in Pi to finish linking.</p>}
+        </> : <p>On your computer, <strong>press Enter in Pi</strong> to finish the link.</p>}
       </div>}
       {status !== "ready" && <Button variant="outline" size="lg" className="w-full" onClick={() => cancel()}>Cancel</Button>}
     </section>

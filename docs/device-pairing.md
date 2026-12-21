@@ -1,7 +1,7 @@
 # Pair a phone with Pi locally
 
 Inky shows whether Pi is running on a paired computer. **Online** does not mean anyone can see or control a terminal.
-After pairing, [share and control a terminal](overview.md#link-once-then-share-a-terminal) with `/inky share`.
+To [share and control a terminal](overview.md#link-once-then-share-a-terminal), run `/inky` and choose **Share this terminal**.
 [Pi Remote](https://github.com/lwlee2608/pi-extensions/tree/main/packages/remote) is a separate tool for sharing live
 sessions. Inky does not start it, use its credentials or import its links.
 
@@ -39,10 +39,13 @@ INKY_ORIGIN=http://localhost:3000 pnpm -C services/inky-pi exec pi -e ./src/inde
 ```
 
 1. Sign in to Inky on your phone. Check the account. On iPhone, pair Safari and the home-screen app separately.
-2. In Pi, run `/inky`. In Inky, tap **Scan QR code**. Scan only your own terminal. Don't share or record the QR.
-3. Compare the GitHub account, both device names and all eight digits. If they match, tap **Link this computer**,
-   then press Enter in Pi. Otherwise cancel. A QR works once and expires after two minutes.
-4. Check **Account devices**. **Linked to this browser** identifies this browser's verified links. Other signed-in
+2. In Pi, run `/inky` and choose **Link a phone**. On the phone, tap **Scan QR code**.
+   Scan only your own terminal. Do not share or record the QR. It works once and expires after two minutes.
+3. Compare the GitHub account, both device IDs and all eight digits. If they match, tap **Link this computer**
+   on the phone. **Press Enter in Pi** to finish the link. If anything differs, press Esc.
+4. At **Phone linked**, press Enter to choose access or Esc to close without a new share.
+   If you already share this terminal, the new phone has read access.
+5. Check **Account devices**. **Linked to this browser** identifies this browser's verified links. Other signed-in
    browsers on the account can see status and remove devices, but they do not inherit those links.
 
 ## Reconnect or remove a device
@@ -54,7 +57,7 @@ INKY_ORIGIN=http://localhost:3000 pnpm -C services/inky-pi exec pi -e ./src/inde
   for a retry. Unlock the OS credential store if needed. Keep the profile directory private and intact.
 - After sign-out, 24 hours or a server restart, sign in again. Keep the same browser storage and SQLite database;
   no new scan is needed. If pairing was interrupted, check the device list before you try again.
-- Run `/inky forget` to unlink one phone from this computer. To revoke a lost device across the account, select
-  **Remove** next to its name, then **Remove device**. Removing a phone also ends its associated Inky sessions.
-  Removing a computer disconnects it and blocks its old key. To link again, start a fresh `/inky` scan and approve
+- In `/inky`, choose **Forget a phone** to unlink it from this computer. To revoke a lost device across the
+  account, select **Remove** next to its name, then **Remove device**. This also ends its Inky sessions.
+  Removing a computer disconnects it and blocks its old key. To link again, choose **Link a phone** and approve
   on both devices.

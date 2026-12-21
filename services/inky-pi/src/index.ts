@@ -7,21 +7,8 @@ import { conversation } from "./conversation.ts";
 import { questions } from "./questions.ts";
 import { control, controlLifetime, type Grant, type Phone, type Command } from "./control.ts";
 import { VERSION, type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
-import { matchesKey, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
-import QRCode from "qrcode";
-
-// Two modules per cell, with a four-module white border even on a dark terminal.
-function renderQR(text: string) {
-  const { size, data } = QRCode.create(text, { errorCorrectionLevel: "L" }).modules;
-  const pixel = (x: number, y: number) => x < 0 || y < 0 || x >= size || y >= size ? 0 : data[y * size + x];
-  const rows: string[] = [];
-  for (let y = -5; y < size + 4; y += 2) {
-    let line = "";
-    for (let x = -4; x < size + 4; x++) line += " ▀▄█"[pixel(x, y) + 2 * pixel(x, y + 1)];
-    rows.push(`\x1b[30;107m${line}\x1b[0m`);
-  }
-  return rows;
-}
+import { matchesKey } from "@earendil-works/pi-tui";
+import { deviceDialog } from "./devices.ts";
 
 // Preserve local CA trust, never arbitrary Node flags, credentials or TLS bypasses.
 export function helperOptions(origin: string) {
@@ -136,7 +123,7 @@ export function registerInky(pi: ExtensionAPI, helper: URL, connect = attach) {
     });
     shared.ctx.ui.setWidget("inky", [approval
       ? `F6 withdraw control · Shared ${id} Phone ${approval.phone.slice(2, 10)} until ${until}`
-      : `● Shared with linked phones · Read-only · ${id}`], { placement: "belowEditor" });
+      : `● Shared with linked phones · Read-only · ${id} · /inky to manage`], { placement: "belowEditor" });
     update(false, true);
   }
   function receive(frame: Record<string, unknown>) {
@@ -205,15 +192,35 @@ export function registerInky(pi: ExtensionAPI, helper: URL, connect = attach) {
     session?.close();
     session = undefined;
   });
+  function stop(ctx: ExtensionCommandContext) {
+    if (shared) session?.send({ unshare: true });
+    end();
+    ctx.ui.notify("This terminal is private. Your phones stay linked.", "info");
+  }
+
+  async function menu(ctx: ExtensionCommandContext) {
+    const status = !shared ? "Private" : shared.approval
+      ? `Phone ${shared.approval.phone.slice(2, 10)} has control` : "Read-only";
+    const devices = phones.length ? `${phones.length} linked phone${phones.length === 1 ? "" : "s"}` : "";
+    const title = ["Inky", status, devices].filter(Boolean).join(" · ");
+    const actions: [string, string][] = [[shared ? "Change access" : "Share this terminal", "share"]];
+    if (shared?.approval) actions.push(["Withdraw control (keep read-only access)", "withdraw"]);
+    if (shared) actions.push(["Stop sharing", "unshare"]);
+    const link: [string, string] = ["Link a phone", "pair"];
+    if (!shared && !phones.length) actions.unshift(link);
+    else actions.push(link);
+    actions.push(["Forget a phone", "forget"]);
+    const hint = shared ? "On your phone: Account devices → Shared terminals"
+      : phones.length ? "Share this terminal to view Pi on your phone." : "Link a phone, then share this terminal to view Pi.";
+    const choice = await ctx.ui.select(`${title}\n${hint}`, actions.map(([label]) => label));
+    return actions.find(([label]) => label === choice)?.[1];
+  }
+
   pi.registerCommand("inky", {
-    description: "Link a phone, forget a phone, share or unshare this terminal",
+    description: "Open the Inky menu to link a phone or manage terminal access",
     async handler(args, ctx) {
-      const action = args.trim();
-      if (action === "unshare") {
-        if (shared) session?.send({ unshare: true });
-        end();
-        return;
-      }
+      let action: string | undefined = args.trim();
+      if (action === "unshare") return stop(ctx);
       if (ctx.mode !== "tui" || !process.env.INKY_ORIGIN) {
         ctx.ui.notify("Set INKY_ORIGIN to your Inky web origin and run /inky in interactive Pi.", "error");
         return;
@@ -227,121 +234,48 @@ export function registerInky(pi: ExtensionAPI, helper: URL, connect = attach) {
         ctx.ui.notify("Restart Pi with your Inky origin.", "error");
         return;
       }
-      if (action === "share") {
-        if (!active.ready) return ctx.ui.notify("Helper unavailable. Retry /inky share.", "warning");
-        // Start observing before the UI yields: a desk run may start or
-        // enter settlement during the local decision.
-        prompts.observe(ctx);
-        const attempt = ++epoch;
-        const options = supportsAdmission ? phones.map(p => `Approve Phone ${p.phone.slice(2, 10)} for 12 hours`) : [];
-        const choices = [shared?.approval ? "Read-only (withdraw control)" : "Read-only", ...options];
-        const available = phones;
-        const choice = await ctx.ui.select("Share recent chat, live questions and previews with all linked phones", choices);
-        if (!choice || attempt !== epoch) return;
-        const phone = available[options.indexOf(choice)];
-        if (phone && !await ctx.ui.confirm(`Approve Phone ${phone.phone.slice(2, 10)} for 12 hours?`,
-            "This phone can ask Pi to run commands and change files with your permissions. Replaces any current controller.")) return;
-        if (attempt !== epoch || !active.ready) return;
-        if (phone && !phones.some(p => p.invitation === phone.invitation && p.phone === phone.phone)) {
-          return ctx.ui.notify("Link changed. Retry /inky share.", "warning");
+      if (!action) {
+        const current = epoch;
+        action = await menu(ctx);
+        if (!action || current !== epoch || active !== session) return;
+        if (action === "unshare") return stop(ctx);
+        if (action === "withdraw") {
+          if (shared?.approval) { epoch++; approve(); }
+          return;
         }
-        // Manual compaction and branch summaries can change isIdle without agent events.
-        shared ??= { id: randomUUID(), ctx, ask: questions(pi, changed), timer: setInterval(() => update(true), 500).unref() };
-        approve(phone && { ...phone, id: randomUUID(), until: Date.now() + controlLifetime });
-        return;
       }
-      if (action && action !== "forget") return ctx.ui.notify("Use /inky, /inky forget, /inky share or /inky unshare.", "warning");
-      const { origin, path } = active;
-      await ctx.ui.custom<void>((tui, theme, kb, done) => {
-        let lines = ["Starting Inky…"];
-        let client: ReturnType<typeof createConnection> | undefined;
-        let send: ReturnType<typeof messages> | undefined;
-        const deadline = performance.now() + 8000;
-        const wait = setInterval(() => {
-          if (!active.ready && performance.now() < deadline) return;
-          clearInterval(wait);
-          if (!active.ready) return update(["Helper unavailable. Check INKY_ORIGIN and restart Pi."]);
-          client = createConnection(path);
-          send = messages(client, receive);
-          client.once("connect", () => send?.({ origin, role: "command", forget: args.trim() === "forget" }));
-          client.once("close", ended);
-        }, 50);
-        let closed = false;
-        let finished = false;
-        let visible = false;
-        let action: string | number | undefined;
-        let phones: string[] = [];
-        let index = 0;
-        function choose() {
-          update(["Forget a phone on this computer only", `↑ ↓ Phone ${phones[index]}`, "Enter to select"]);
-        }
-        function close() {
-          if (closed) return;
-          closed = true;
-          cancel = undefined;
-          clearInterval(wait);
-          client?.destroy();
-          done();
-        }
-        cancel = close;
-        function update(next: string[]) {
-          if (closed) return;
-          visible = false;
-          lines = next;
-          tui.requestRender();
-        }
-        function ended() {
-          action = undefined;
-          phones = [];
-          if (!finished) update(["Scan ended. Check linked devices in Inky or run /inky again."]);
-        }
-        function receive(message: unknown) {
-          const { qr, username, account, computer, phone, digits, confirm, result } = message as Record<string, string>;
-          if (result) {
-            finished = true;
-            update([result]);
-          } else if ("phones" in (message as object)) {
-            phones = (message as { phones: string[] }).phones;
-            choose();
-          } else if (qr) {
-            update([`Scan in Inky at ${origin} • expires in 2 minutes`, ...renderQR(qr)]);
-          } else {
-            if (confirm) action = "approve";
-            update([
-              "Compare with your phone", `@${username} (#${account})`, `Computer ${computer} • Phone ${phone}`,
-              `Code: ${digits}`, confirm ? "Enter to link if everything matches" : "Waiting for approval on your phone…",
-            ]);
-          }
-        }
-        return {
-          render(width) {
-            const fits = lines.length < tui.terminal.rows && lines.every(line => visibleWidth(line) <= width);
-            visible = fits;
-            const content = fits ? lines : ["Enlarge the terminal to see the scan."];
-            return [...content, theme.fg("muted", finished ? "Esc to close" : "Esc to cancel")].map(line => truncateToWidth(line, width));
-          },
-          handleInput(data) {
-            if (kb.matches(data, "tui.select.cancel")) return close();
-            if (!visible || !send || !client?.writable) return;
-            if (kb.matches(data, "tui.select.confirm") && action !== undefined) {
-              send(action);
-              action = undefined;
-              update(["Saving…"]);
-            } else if (phones.length) {
-              if (kb.matches(data, "tui.select.confirm")) {
-                action = index;
-                update([`Enter to forget Phone ${phones[index]} on this computer only`]);
-                phones = [];
-              } else if (kb.matches(data, "tui.select.up") || kb.matches(data, "tui.select.down")) {
-                index = (index + (kb.matches(data, "tui.select.up") ? -1 : 1) + phones.length) % phones.length;
-                choose();
-              }
-            }
-          },
-          invalidate() {},
-          dispose: close,
-        };
-      }, { overlay: true, overlayOptions: { width: "95%" } });
+      if (action === "pair" || action === "forget") {
+        const current = epoch;
+        const next = await deviceDialog(ctx, active, action === "forget", () => !!shared, close => { cancel = close; });
+        if (!next || current !== epoch || active !== session || shared) return;
+      } else if (action !== "share") {
+        return ctx.ui.notify("Run /inky to choose an action.", "warning");
+      }
+      if (!active.ready) return ctx.ui.notify("Helper unavailable. Reopen /inky in a moment.", "warning");
+      // Observe before the share decision: a desk run may start or enter settlement.
+      prompts.observe(ctx);
+      const attempt = ++epoch;
+      const available = phones;
+      const options = supportsAdmission ? available.map(p => `Approve Phone ${p.phone.slice(2, 10)} for control (12 hours)`) : [];
+      const choices = [shared?.approval ? "Read-only (withdraw control)" : "Read-only", ...options];
+      const hint = !supportsAdmission ? "Control requires Pi 1.10.0."
+        : !options.length ? "No phone available for control. Check your link or connection."
+        : 'For control, match the ID under “This browser” on your phone.';
+      const choice = await ctx.ui.select("Share recent chat, live questions and previews with all linked phones\n" + hint, choices);
+      if (!choice || attempt !== epoch) return;
+      const phone = available[options.indexOf(choice)];
+      if (phone && !await ctx.ui.confirm(`Approve Phone ${phone.phone.slice(2, 10)} for 12 hours?`,
+        "This phone can ask Pi to run commands and change files with your permissions. " +
+        "It replaces any current controller. Press F6 to withdraw control.")) return;
+      if (attempt !== epoch || !active.ready) return;
+      if (phone && !phones.some(p => p.invitation === phone.invitation && p.phone === phone.phone)) {
+        return ctx.ui.notify("Phone link changed. Reopen /inky and check the phone ID.", "warning");
+      }
+      const firstShare = !shared;
+      // Manual compaction and branch summaries can change isIdle without agent events.
+      shared ??= { id: randomUUID(), ctx, ask: questions(pi, changed), timer: setInterval(() => update(true), 500).unref() };
+      approve(phone && { ...phone, id: randomUUID(), until: Date.now() + controlLifetime });
+      if (firstShare && shared) ctx.ui.notify(`On your phone: Account devices → Shared terminals → #${shared.id.slice(0, 8)}.`, "info");
     },
   });
 }

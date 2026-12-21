@@ -237,6 +237,7 @@ async function chat(browser) {
   assert.equal(await phone.evaluate(() => localStorage.getItem("inky:last-terminal")), remembered);
   await phone.setViewportSize(mobile.viewport);
   await home.waitFor();
+  assert.equal(await phone.evaluate(() => localStorage.getItem("inky:last-terminal")), null);
   console.log("chat: rotated switch and deselection survived mobile reload; desktop reload did not restore chat");
   await select(/Beta/);
   await view.getByText(/History ends$/).waitFor();
@@ -244,6 +245,7 @@ async function chat(browser) {
   await view.getByText(/History ends$/).waitFor();
   assert.equal(await view.count(), 1);
   assert.equal(await text("Earlier prompt").count(), 0);
+  await deferredEdits(phone, wide);
   const panel = view.locator("[tabindex]");
   const gap = () => panel.evaluate(node => node.scrollHeight - node.clientHeight - node.scrollTop);
   assert(await gap() < 2);
@@ -442,6 +444,44 @@ async function chat(browser) {
   await restartPhone(browser, beta);
 }
 
+async function deferredEdits(phone, wide) {
+  const saved = () => phone.evaluate(() => localStorage.getItem("inky:last-terminal"));
+  for (const clear of [false, true]) {
+    for (const same of [false, true]) {
+      if (!same) {
+        await switchTo(phone, /Alpha/);
+        await phone.getByText("Earlier prompt", { exact: true }).waitFor();
+      }
+      const tab = await phone.context().newPage();
+      await tab.setViewportSize(wide);
+      await tab.goto(`${origin}/app`);
+      const before = await saved();
+      await tap(tab, /Alpha/).click();
+      await tab.getByText("Earlier prompt", { exact: true }).waitFor();
+      if (clear) {
+        await tap(tab, /Alpha/).click();
+        await tab.getByRole("region", { name: "Conversation" }).waitFor({ state: "hidden" });
+      }
+      assert.equal(await saved(), before);
+      // Choose Beta after the desktop edit, including an explicit reselection.
+      await switchTo(phone, same ? /Beta.*Current/ : /Beta/);
+      const reply = phone.getByText(/History ends$/);
+      await reply.waitFor();
+      const newer = await saved();
+      assert.notEqual(newer, before);
+      await tab.setViewportSize(mobile.viewport);
+      if (clear) await tab.getByRole("heading", { name: "Shared terminals" }).waitFor();
+      else await tap(tab, "Menu").waitFor();
+      assert.equal(await saved(), newer);
+      await tab.close();
+      await phone.reload();
+      await reply.waitFor();
+      assert.equal(await saved(), newer);
+    }
+  }
+  console.log("chat: deferred desktop picks and clears respected later mobile choices and same-terminal taps");
+}
+
 async function restartPhone(browser, desk) {
   const { login, approve } = pairing(browser);
   const launch = () => chromium.launchPersistentContext(`${process.env.INKY_TEST_HOME}/chrome`, {
@@ -620,7 +660,8 @@ async function prompt(browser) {
   assert.equal(await saved(), overwritten);
   await select(a, /Target.*Current/);
   assert.equal(await editor(a).inputValue(), "Only for Target");
-  assert.equal(await saved(), target);
+  assert.equal(JSON.parse(await saved()).id, JSON.parse(target).id);
+  assert.notEqual(await saved(), target);
   await a.reload();
   assert.equal(await editor(a).inputValue(), "");
   console.log("prompt: passive close respected the other tab; reselecting Target kept its draft and restored Target on reload");

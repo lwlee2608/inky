@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Devices from "./devices";
-import { recall, remember, type Choice, type Screen } from "./navigation";
+import { deferChoice, recall, remember, type Choice, type Screen } from "./navigation";
 import type { Draft } from "./terminals";
 import { ScanLine } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -55,16 +55,17 @@ export default function Scanner({ session, mobile, actions, dismissFailure }: {
   // Persistence belongs to the visit, not the current orientation. A
   // desktop-only visit opts in only if it later enters the mobile layout.
   const mobileView = useRef<string | undefined>(undefined);
-  const desktopEdit = useRef<string | undefined>(undefined);
+  const desktopEdit = useRef<{ view: string; sync?: () => void } | undefined>(undefined);
   useLayoutEffect(() => {
     if (!mobile || !session || mobileView.current === session.view) return;
     mobileView.current = session.view;
-    if (desktopEdit.current === session.view) remember(choice, recall(session));
-  }, [mobile, session, choice]);
+    if (desktopEdit.current?.view === session.view) desktopEdit.current.sync?.();
+    desktopEdit.current = undefined;
+  }, [mobile, session]);
 
   function choose(next?: Choice) {
     if (mobileView.current === view) remember(next, choice);
-    else desktopEdit.current = view;
+    else if (session) desktopEdit.current = { view: session.view, sync: deferChoice(session, next) };
     setChoice(next);
     // An explicit tap on the same choice updates storage, not the draft.
     if (next !== choice) setDraft(undefined);

@@ -24,11 +24,24 @@ export function recall({ account, view }: Pick<Session, "account" | "view">): Ch
   } catch { /* Storage is optional. */ }
 }
 
-export function remember(choice?: Choice, previous?: Choice) {
+export function remember(choice?: Choice, previous?: Choice, expected?: string | null) {
   try {
-    if (choice) localStorage.setItem(last, JSON.stringify(choice));
-    else if (previous && localStorage.getItem(last) === JSON.stringify(previous)) localStorage.removeItem(last);
+    if (expected !== undefined && localStorage.getItem(last) !== expected) return;
+    // Even a tap on the current terminal supersedes an older desktop edit.
+    if (choice) localStorage.setItem(last, JSON.stringify({ ...choice, revision: crypto.randomUUID() }));
+    else if (previous) {
+      const saved = recall(previous);
+      if (saved?.invitation === previous.invitation && saved.id === previous.id) localStorage.removeItem(last);
+    }
   } catch { /* Keep the in-memory selection. */ }
+}
+
+export function deferChoice(session: Session, choice?: Choice) {
+  try {
+    const before = localStorage.getItem(last);
+    const previous = choice ? undefined : recall(session);
+    return () => remember(choice, previous, before);
+  } catch { /* No snapshot, no deferred write. */ }
 }
 
 export function useSwipe(move: (right: boolean) => void) {

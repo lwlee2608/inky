@@ -67,6 +67,30 @@ try {
   assert(session.secure && session.httpOnly && session.sameSite === "Lax");
   console.log("Signed in; account persisted across reload");
 
+  const logoutError = page.getByText("Could not sign out. Please try again.");
+  const marker = () => page.evaluate(() => sessionStorage.getItem("inky:logout-failed"));
+  const failLogout = async () => {
+    await page.route("**/api/v1/auth/logout", route => route.fulfill({ status: 503 }), { times: 1 });
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await logoutError.waitFor();
+    assert.equal(await marker(), null);
+  };
+  for (const prior of ["", "old-view"]) {
+    await page.evaluate(value => sessionStorage.setItem("inky:logout-failed", value), prior);
+    await page.reload();
+    await account("before-rename");
+    assert.equal(await marker(), null);
+    assert.equal(await logoutError.count(), 0);
+  }
+  await failLogout();
+  await page.reload();
+  await account("before-rename");
+  assert.equal(await logoutError.count(), 0);
+  await failLogout();
+  await focus(page);
+  await account("before-rename");
+  assert.equal(await logoutError.count(), 0);
+
   await visibility("hidden");
   await fixture("tuesday");
   await page.evaluate(() => {
@@ -97,6 +121,7 @@ try {
 
   await page.goto(`${origin}/app`);
   await account("before-rename");
+  await failLogout();
   await visibility("hidden");
   const other = await context.newPage();
   await other.goto(`${origin}/app`);
@@ -109,6 +134,9 @@ try {
   await other.getByText("@operator", { exact: true }).waitFor();
   await visibility("visible");
   await account("operator");
+  assert.equal(await logoutError.count(), 0);
+  assert.equal(await marker(), null);
+  console.log("Pairing disabled: stale markers cleared and logout errors stayed local to one verified visit");
   const accountTab = await context.newPage();
   await accountTab.goto(`${origin}/app`);
   await accountTab.getByText("@operator", { exact: true }).waitFor();

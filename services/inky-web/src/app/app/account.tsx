@@ -20,7 +20,7 @@ function subscribe(change: () => void) {
 
 export default function Account() {
   const { data: user, error: loadError } = useForeground<User>("/api/v1/auth/visit", "POST");
-  const [failedView, setFailedView] = useState<string | null>(() => {
+  const [failedView, setFailedView] = useState<string | User | null>(() => {
     try { return sessionStorage.getItem(failureKey); } catch { return null; }
   });
   const [signingOut, setSigningOut] = useState(false);
@@ -30,14 +30,20 @@ export default function Account() {
   const checking = !user && !loadError;
   // An offline visit may leave the sign-in unknown. Bind the failure once,
   // then discard it rather than carrying it into a different sign-in.
-  if (!signingOut && view && failedView !== null && failedView !== view) {
-    setFailedView(failedView === "" ? view : null);
+  // Without pairing there is no view ID. Only the exact visit that
+  // attempted logout can display its error, and it stays in memory.
+  if (!signingOut && failedView !== null) {
+    if (typeof failedView !== "string") {
+      if (failedView !== user) setFailedView(null);
+    } else if (user && failedView !== view) {
+      setFailedView(failedView === "" && view ? view : null);
+    }
   }
   const logoutFailed = !checking && !signingOut && failedView !== null;
   useLayoutEffect(() => {
     if (signingOut) return;
     try {
-      if (failedView === null) sessionStorage.removeItem(failureKey);
+      if (typeof failedView !== "string") sessionStorage.removeItem(failureKey);
       else sessionStorage.setItem(failureKey, failedView);
     } catch { /* Storage is optional. */ }
   }, [failedView, signingOut]);
@@ -45,9 +51,9 @@ export default function Account() {
   async function signOut() {
     setSigningOut(true);
     forgetOnLogout();
-    const attempted = view ?? "";
+    const attempted = view ?? user ?? "";
     // Preserve the block across reloads, including an interrupted retry.
-    try { sessionStorage.setItem(failureKey, attempted); } catch { /* Storage is optional. */ }
+    try { if (typeof attempted === "string") sessionStorage.setItem(failureKey, attempted); } catch { /* Storage is optional. */ }
     try {
       const response = await fetch("/api/v1/auth/logout", { method: "POST" });
       if (!response.ok) throw new Error();

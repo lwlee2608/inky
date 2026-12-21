@@ -25,20 +25,18 @@ function bookmark(panel: HTMLElement) {
   before.selectNodeContents(message);
   before.setEnd(caret.offsetNode, index);
   const offset = before.toString().length;
-  const start = Math.max(0, offset - 64);
-  return { text: message.textContent.slice(start, offset + 448), offset: offset - start, y: range.getBoundingClientRect().top - top };
+  const start = Math.max(0, offset - 24);
+  return { text: message.textContent.slice(start, offset + 24), offset: offset - start, y: range.getBoundingClientRect().top - top };
 }
 
 function restore(panel: HTMLElement, mark: NonNullable<ReturnType<typeof bookmark>>) {
   const matches = Array.from(panel.querySelectorAll("[data-message]")).filter(row => row.textContent.includes(mark.text));
-  if (!matches.length) {
-    panel.scrollTop = 0; // The passage expired. Show the cutoff notice.
-    return;
-  }
+  // Markdown can change around the reader. Only move for a unique match.
+  if (matches.length !== 1) return;
   const [message] = matches;
   const text = message.textContent;
   const match = text.indexOf(mark.text);
-  if (matches.length > 1 || match !== text.lastIndexOf(mark.text)) return; // Don't jump to another occurrence.
+  if (match !== text.lastIndexOf(mark.text)) return;
   let offset = match + mark.offset;
   const walker = document.createTreeWalker(message, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -72,7 +70,7 @@ function Chat({ chat, hidden, mobile }: { chat: Conversation; hidden: boolean; m
     if (!node || hidden) return;
     if (pinned.current) followBottom();
     else if (mobile) {
-      if (chat.truncated && mark.current) restore(node, mark.current);
+      if (mark.current) restore(node, mark.current);
       mark.current = bookmark(node);
     }
   }, [chat, hidden, mobile]);

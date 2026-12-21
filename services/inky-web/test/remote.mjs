@@ -1121,6 +1121,12 @@ async function checkAnswers({ desk, phone, button, chat, form, login, pair }) {
   assert(await read.getByRole("radio").first().isDisabled());
   assert(await read.getByRole("checkbox").first().isDisabled());
   assert.equal(await read.locator("textarea, button, input:enabled").count(), 0);
+  const cutoff = chat.getByText(/Some history was cut/);
+  await cutoff.waitFor();
+  const passage = chat.getByText("Before the questions, step 20.");
+  await passage.evaluate(node => node.scrollIntoView({ block: "center" }));
+  await inView(passage);
+  const position = (await passage.boundingBox()).y;
   await view.click();
   await chat.waitFor({ state: "hidden" });
   assert.equal(await form.locator("fieldset").count(), 8);
@@ -1160,6 +1166,9 @@ async function checkAnswers({ desk, phone, button, chat, form, login, pair }) {
   await inView(button("Cancel questionnaire"));
   await submit.click();
   await chat.getByText("Result 1 verified").waitFor();
+  await cutoff.waitFor({ state: "hidden" });
+  assert.equal((await passage.boundingBox()).y, position);
+  console.log("questions: restoring earlier history after submit kept the visible passage in place");
   await reader.getByText("Result 1 verified").waitFor();
   await read.waitFor({ state: "hidden" });
   await view.click();
@@ -1497,10 +1506,13 @@ async function run(browser) {
   await desk.type("Run the tests");
   await chat.getByText(/No changes needed/).waitFor();
   assert.equal((await code.boundingBox()).y, before);
+  await panel.evaluate(node => { node.scrollTop = 800; });
+  await inView(prompt);
   await desk.type("Replace history");
   await chat.getByText(/No changes needed/).waitFor({ state: "hidden" });
-  await inView(chat.getByText(/Some history was cut/));
-  console.log("run: rolling history preserved a retained code block and showed the cutoff when it expired");
+  assert.equal(await top(), 800);
+  await chat.getByText(/Some history was cut/).waitFor();
+  console.log("run: rolling history preserved retained code and did not force a jump on an unmatched passage");
   await desk.type("Hold run rollover");
   const passage = text("Paragraph 360 of the streamed reply.");
   await passage.evaluate(node => node.scrollIntoView({ block: "start" }));
@@ -1532,6 +1544,15 @@ async function run(browser) {
   await text("Alpha complete").waitFor();
   assert.equal((await retained.boundingBox()).y, reading);
   console.log("run: a tool completion and the next reply kept the previous message in place");
+  await desk.type("Hold run Markdown");
+  const paragraph = text("Read this passage before the formatting changes.");
+  await paragraph.evaluate(node => node.scrollIntoView({ block: "center" }));
+  await inView(paragraph);
+  const y = (await paragraph.boundingBox()).y;
+  desk.send("-l", "~");
+  await latest.locator("strong").waitFor();
+  assert.equal((await paragraph.boundingBox()).y, y);
+  console.log("run: completing streamed Markdown did not move the reader");
 }
 
 let browser;

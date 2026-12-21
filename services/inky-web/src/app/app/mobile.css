@@ -30,33 +30,125 @@
 
 .mobile-chat:not([hidden]) {
   position: fixed;
-  inset: 0;
+  inset: 0 0 auto;
+  height: 100dvh;
   margin: 0;
   display: flex;
   flex-direction: column;
-  overflow-y: auto;
+  overflow: clip;
   background: var(--background);
   font-size: 1rem;
   line-height: 1.5;
 }
 
-.mobile-chat > :not(header) {
+.mobile-chat > :is(section, p, span) {
   padding-inline: 1rem;
 }
 
-.mobile-chat > :last-child {
-  padding-bottom: 1rem;
+.mobile-chat > :is(p, span) {
+  padding-bottom: 0.5rem;
+  font-size: 0.875rem;
+  line-height: 1.25;
 }
 
-.mobile-chat > [aria-label="Conversation"] {
-  flex: 1 0 10rem;
+.mobile-chat > section {
+  flex: 1;
+  min-height: 0;
+}
+
+.mobile-chat > [aria-label="Conversation"]:not([hidden]) {
   display: flex;
   flex-direction: column;
+  padding-top: 0;
 }
 
 .mobile-chat > [aria-label="Conversation"] > [tabindex] {
-  flex: 1 1 0;
+  flex: 1;
   max-height: none;
   border: 0;
-  padding-inline: 0;
+  padding: 1rem 0;
+}
+
+.mobile-chat > [aria-label="Ask User"] {
+  overflow-y: auto;
+  padding-bottom: 1rem;
+  scroll-padding-block: 0.75rem;
+}
+
+.mobile-chat section button,
+.composer :is(textarea, button) {
+  min-height: 2.75rem;
+}
+
+.composer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.5rem;
+  border-top: 1px solid var(--border);
+  background: var(--card);
+  padding: 0.75rem 1rem;
+  font-size: 0.875rem;
+  line-height: 1.25;
+}
+
+.composer label {
+  flex: 1;
+  min-width: 0;
+}
+
+.composer textarea {
+  field-sizing: content;
+  max-height: 6rem;
+  resize: none;
+}
+
+.composer :is(p, div > span) {
+  flex-basis: 100%;
+  order: -1;
+}
+
+.composer [data-variant="destructive"] {
+  color: var(--background);
+}
+
+.pi-reply :is(h1, h2, h3, h4, h5, h6) {
+  font: 600 1.125rem/1.4 var(--font-sans);
+  letter-spacing: normal;
+}
+
+.pi-reply :is(ul, ol) {
+  list-style: revert;
+  padding-left: 1.5rem;
+}
+
+.pi-reply blockquote {
+  border-left: 2px solid var(--border);
+  padding-left: 0.75rem;
+  color: var(--muted-foreground);
+}
+
+.pi-reply pre,
+.pi-reply :not(pre) > code {
+  border-radius: 3px;
+  background: var(--card);
+  padding: 0.125rem 0.25rem;
+  font-size: 0.875rem;
+}
+
+.pi-reply pre {
+  padding: 0.75rem;
+  white-space: pre-wrap;
+}
+
+.pi-reply :is(.hljs-keyword, .hljs-built_in, .hljs-title, .hljs-attr, :not(pre) > code) {
+  color: var(--primary);
+}
+
+.pi-reply :is(.hljs-string, .hljs-number, .hljs-literal) {
+  color: var(--destructive);
+}
+
+.pi-reply .hljs-comment {
+  color: var(--muted-foreground);
 }

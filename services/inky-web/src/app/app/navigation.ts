@@ -1,4 +1,4 @@
-import { useRef, type TouchEvent } from "react";
+import { useLayoutEffect, useRef, type TouchEvent } from "react";
 import type { Session } from "@/lib/scan";
 
 export type Choice = Pick<Session, "account" | "view"> & { invitation: string; id: string };
@@ -32,6 +32,34 @@ export function remember(choice?: Choice, previous?: Choice) {
       if (saved?.invitation === previous.invitation && saved.id === previous.id) localStorage.removeItem(last);
     }
   } catch { /* Keep the in-memory selection. */ }
+}
+
+// A software keyboard can shrink and pan only the visual viewport, not 100dvh.
+export function useChatViewport(active: boolean) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const chat = ref.current;
+    const viewport = window.visualViewport;
+    if (!active || !chat || !viewport) return;
+    const fit = () => {
+      chat.style.height = `${viewport.height}px`;
+      chat.style.top = `${viewport.offsetTop}px`;
+    };
+    const resize = () => {
+      fit();
+      const field = document.activeElement;
+      if (chat.contains(field) && field?.matches("input, textarea")) field.scrollIntoView({ block: "nearest" });
+    };
+    fit();
+    viewport.addEventListener("resize", resize);
+    viewport.addEventListener("scroll", fit);
+    return () => {
+      viewport.removeEventListener("resize", resize);
+      viewport.removeEventListener("scroll", fit);
+      chat.style.height = chat.style.top = "";
+    };
+  }, [active]);
+  return ref;
 }
 
 export function useSwipe(move: (right: boolean) => void) {

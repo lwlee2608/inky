@@ -116,6 +116,8 @@ async function chat(browser) {
   const alpha = terminal(origin, "alpha");
   const beta = terminal(origin, "beta", "alpha");
   const phone = await login("after-rename");
+  const loads = [];
+  phone.on("request", req => { if (req.url().startsWith("https://invalid.invalid")) loads.push(req.url()); });
   const button = name => tap(phone, name);
   const home = phone.getByRole("heading", { name: "Shared terminals" });
   await phone.getByRole("heading", { name: "Pair a computer" }).waitFor();
@@ -258,6 +260,10 @@ async function chat(browser) {
   assert.equal(await view.count(), 1);
   assert.equal(await text("Earlier prompt").count(), 0);
   console.log("chat: desktop startup stayed on the dashboard; a landscape pick resumed immediately on mobile and after rotation and reload");
+  await view.locator("pre .hljs-keyword").filter({ hasText: "const" }).waitFor();
+  assert(await view.locator("pre").evaluate(code => code.scrollWidth <= code.clientWidth && code.getBoundingClientRect().right <= innerWidth));
+  assert.equal(await view.locator("img, a").count(), 0);
+  assert.deepEqual(loads, []);
   const panel = view.locator("[tabindex]");
   const gap = () => panel.evaluate(node => node.scrollHeight - node.clientHeight - node.scrollTop);
   assert(await gap() < 2);
@@ -321,7 +327,10 @@ async function chat(browser) {
   assert.equal(await view.getByText(/History ends$/).count(), 0);
   await text("First fragment and second fragment").waitFor();
   await text("Pi needs input at the desk.").waitFor();
-  await view.getByText(/local_check · Running/).waitFor();
+  const activity = view.getByText(/local_check · Running/);
+  assert(!await activity.isVisible());
+  await view.getByText(/Tool details/).click();
+  await activity.waitFor();
   assert.equal(await privateText.count(), 0);
   console.log("chat: switched during streaming; active branch, partial reply, truncation, running tool and desk input verified");
   await phone.context().setOffline(true);
@@ -333,6 +342,7 @@ async function chat(browser) {
   await text("Alpha complete").waitFor({ timeout: 15000 });
   assert.equal(await text("Alpha complete").count(), 1);
   assert.equal(await view.getByText(/First fragment/).count(), 1);
+  await view.getByText(/Tool details/).click();
   await view.getByText(/local_check · Done/).waitFor();
   assert.equal(await text("Pi needs input at the desk.").count(), 0);
   assert.equal(await privateText.count(), 0);
@@ -1070,10 +1080,41 @@ async function questions(browser) {
   }
 }
 
-async function checkAnswers({ desk, phone, button, chat, form }) {
+async function inView(locator) {
+  await locator.waitFor();
+  assert(await locator.evaluate(async node => {
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const { top, bottom, left, right } = node.getBoundingClientRect();
+    const view = window.visualViewport;
+    return top >= view.offsetTop && bottom <= view.offsetTop + view.height && left >= 0 && right <= innerWidth &&
+      node.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2));
+  }), `${locator} outside the visible viewport`);
+}
+
+const keyboard = { width: 390, height: 344 };
+
+async function checkAnswers({ desk, phone, button, chat, form, login, pair }) {
+  const reader = await login("after-rename");
+  await pair(reader, desk, 1);
+  await tap(reader, /Questions-fullscreen/).click();
+  await reader.getByText("Read-only", { exact: true }).waitFor();
   const submit = button("Submit answers");
+  const view = button("View questions");
+  await phone.setViewportSize(keyboard);
   await desk.type("Ask batch");
   await desk.wait(/Which database/);
+  await inView(view);
+  assert.equal(await phone.getByRole("textbox").count(), 0);
+  await tap(reader, "View questions").click();
+  const read = reader.getByRole("region", { name: "Ask User" });
+  await read.getByText("Preview", { exact: true }).click();
+  await read.getByText(/Private preview/).waitFor();
+  assert(await read.getByRole("radio").first().isDisabled());
+  assert(await read.getByRole("checkbox").first().isDisabled());
+  assert.equal(await read.locator("textarea, button, input:enabled").count(), 0);
+  await view.click();
+  await chat.waitFor({ state: "hidden" });
+  assert.equal(await form.locator("fieldset").count(), 8);
   await submit.click();
   await form.getByText(/Answer question 1/).waitFor();
   await form.getByText("Preview", { exact: true }).click();
@@ -1084,16 +1125,35 @@ async function checkAnswers({ desk, phone, button, chat, form }) {
   await custom.first().fill("Another database");
   await form.getByRole("radio", { name: /SQLite/ }).check();
   assert.equal(await custom.first().inputValue(), "");
+  for (const choice of await form.getByRole("radio", { name: "Sandbox" }).all()) await choice.check();
   await form.getByRole("checkbox", { name: "Search" }).check();
   await form.getByRole("checkbox", { name: "Export" }).check();
   await custom.last().fill("Offline support");
   await form.getByLabel("Question note").first().fill("Local data");
+  const last = form.getByLabel("Question note").last();
+  await phone.setViewportSize(mobile.viewport);
+  await last.fill("Prioritize search");
+  await phone.setViewportSize(keyboard);
+  await inView(last);
+  await inView(button("Back"));
+  await button("Back").click();
+  await inView(view);
+  await chat.waitFor();
+  await view.click();
+  assert.equal(await last.inputValue(), "Prioritize search");
+  await desk.wait(/Which database/);
   await form.getByLabel("Global note").fill("🦑".repeat(300));
   await submit.click();
   await form.getByText(/Shorten your answers/).waitFor();
   await form.getByLabel("Global note").fill("Ship soon");
+  await form.evaluate(node => { node.scrollTop = node.scrollHeight; });
+  await inView(submit);
+  await inView(button("Cancel questionnaire"));
   await submit.click();
   await chat.getByText("Result 1 verified").waitFor();
+  await reader.getByText("Result 1 verified").waitFor();
+  await read.waitFor({ state: "hidden" });
+  await view.click();
   await form.getByText("Which environment?").waitFor();
   await phone.getByText("Pi accepted the previous response.", { exact: true }).waitFor();
   assert(await submit.isEnabled());
@@ -1112,6 +1172,7 @@ async function checkAnswers({ desk, phone, button, chat, form }) {
   await chat.getByText("Result 2 verified").waitFor();
   await phone.evaluate(() => window.heldInput.release());
   await phone.getByText(/Answer rejected/).waitFor();
+  await view.click();
   assert(!await form.getByRole("radio", { name: "Staging" }).isChecked());
   await button("Cancel questionnaire").click();
   await chat.getByText("Result 3 verified").waitFor();
@@ -1131,6 +1192,7 @@ async function checkWithdrawal({ desk, phone, button, chat, form, approve }, mod
   const submit = button("Submit answers");
   const custom = form.getByLabel("Custom answer");
   await desk.type("Ask environment");
+  await button("View questions").click();
   await custom.fill("Withdraw this draft");
   checkController(await desk.wait(/Which environment\?/));
   await interceptInput(phone, 2, "hold");
@@ -1143,6 +1205,7 @@ async function checkWithdrawal({ desk, phone, button, chat, form, approve }, mod
   assert.equal(await custom.count(), 0);
   await phone.evaluate(() => window.heldInput.release());
   await form.waitFor({ state: "hidden" });
+  await button("View questions").click();
   await form.getByText(/Read-only/).waitFor();
   assert.equal(await submit.count(), 0);
   desk.send("Escape");
@@ -1209,6 +1272,7 @@ async function demo(browser) {
   await button("Steer").click();
   await phone.getByText("Waiting for the next turn…").waitFor();
   desk.send("-l", "~");
+  for (const page of [phone, reader]) await tap(page, "View questions").click();
   await form.getByRole("radio", { name: "Sandbox" }).check();
   await reader.getByText("Which environment?").waitFor();
   assert.equal(await reader.getByRole("button", { name: "Submit answers" }).count(), 0);
@@ -1335,6 +1399,44 @@ async function run(browser) {
   assert((await desk.wait(/Settled 5 · Model requests 8/)).includes("Separate desk draft"));
   assert.equal(await text("Queued at desk").count(), 1);
   console.log("run: Stop refused with desk input, Pi consumed the queue once and kept the separate draft");
+
+  await desk.type("Run the tests");
+  await chat.locator("strong").filter({ hasText: "All 12 tests passed." }).waitFor();
+  await phone.getByText(/Live · Idle/).waitFor();
+  const prompt = phone.getByRole("textbox", { name: "Prompt Pi" });
+  const panel = chat.locator("[tabindex]");
+  const top = () => panel.evaluate(node => node.scrollTop);
+  const atBottom = () => panel.evaluate(node => node.scrollHeight - node.clientHeight - node.scrollTop < 2);
+  await prompt.focus();
+  await phone.setViewportSize(keyboard);
+  await inView(prompt);
+  await inView(button("Send prompt"));
+  await inView(phone.getByText("Control approved"));
+  assert(await atBottom());
+  await prompt.fill("One\nTwo\nThree");
+  await inView(prompt);
+  assert(await atBottom());
+  await prompt.fill("");
+  await desk.type("Hold run while reading");
+  const latest = chat.locator(".pi-reply").last();
+  await latest.getByText("Holding turn", { exact: true }).waitFor();
+  await editor.fill("New direction");
+  await inView(button("Steer"));
+  await inView(button("Stop"));
+  assert(await atBottom());
+  await panel.evaluate(node => new Promise(resolve => {
+    node.addEventListener("scroll", () => requestAnimationFrame(resolve), { once: true });
+    node.scrollTop = 80;
+  }));
+  await editor.fill("One\nTwo\nThree");
+  await phone.setViewportSize({ ...keyboard, height: 300 });
+  await inView(editor);
+  assert.equal(await top(), 80);
+  desk.send("-l", "~");
+  await phone.getByText(/Live · Idle/).waitFor();
+  await latest.getByText("Holding turn until released", { exact: true }).waitFor();
+  assert.equal(await top(), 80);
+  console.log("run: keyboard and editor height changes preserved the bottom or earlier reading position during a streamed reply");
 }
 
 let browser;

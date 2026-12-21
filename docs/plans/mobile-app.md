@@ -169,10 +169,10 @@ The latest reply, access state and available actions stay in view as Pi works.
 
 **Blocked by:** 1
 
-- [ ] Format Pi replies as Markdown with highlighted code. Distinguish user text and fold tool details. Follow new text only at the bottom (services/inky-web).
-- [ ] Keep the access state and prompt visible above the keyboard. Show Steer or Stop when available (services/inky-web).
-- [ ] Open Ask User in a scrollable full-screen form. Keep Back separate from cancellation (services/inky-web).
-- [ ] Compare full screens before and after at phone and desktop widths with the same local sample data (services/inky-web).
+- [x] Format Pi replies as Markdown with highlighted code. Distinguish user text and fold tool details. Follow new text only at the bottom (services/inky-web).
+- [x] Keep the access state and prompt visible above the keyboard. Show Steer or Stop when available (services/inky-web).
+- [x] Open Ask User in a scrollable full-screen form. Keep Back separate from cancellation (services/inky-web).
+- [x] Compare full screens before and after at phone and desktop widths with the same local sample data (services/inky-web).
 
 **Verify:** Extend the local mobile checks. Run `make -C services/inky-server test-remote`.
 At phone width, reduce the viewport height. The prompt or **View questions** stays visible.

@@ -17,12 +17,75 @@ Keep the first valid Ask User response final.
 - **Reference** — Follow Claude Mobile for navigation, chat layout and gestures. Keep Inky’s dark theme, cyan, type, pixel art and component style.
 - **Design review** — Compare full screens before and after with identical sample data. Include desktop for parity.
 - **Return** — Remember the last share ID across reloads and browser restarts. Scope it to the account and link. Never persist chat or drafts.
-- **First visit** — Show the terminal list. Offer Scan QR code without a link, or `/inky` instructions without a share. `agent`
+- **First visit** — Show Pair a computer without a link. Otherwise, show the terminal list with `/inky` instructions if no terminal is shared.
+- **Pairing** — Reuse the [device pairing flow](device-pairing.md) in full screen. A link alone grants no terminal access.
 - **Reset** — Restore only after fresh checks of the same sign-in, link and live share. Never open another share as a fallback. `agent`
 - **Navigation** — Use a menu button and swipe drawer. Group shares by computer. Keep Account devices → Shared terminals reachable. `agent`
 - **Chat** — Use one scroll area. Treat Markdown as untrusted text. Block raw HTML and automatic remote loads. `agent`
 
 ## Mobile layouts
+
+### Pair a computer
+
+Show this screen when the phone has no link. For another computer, choose **Pair a computer** in the drawer.
+
+```text
+┌────────────────────────────────┐
+│ Pair a computer                │
+├────────────────────────────────┤
+│ Signed in as @alex             │
+│                                │
+│ In Pi, run /inky and choose    │
+│ Link a phone.                  │
+│                                │
+│ Only scan a QR code from       │
+│ your own Pi.                   │
+│                                │
+│         [Scan QR code]         │
+└────────────────────────────────┘
+```
+
+**Scan** — Ask for camera access only after the tap. Stop the camera after a scan, on exit or on blur.
+
+```text
+┌────────────────────────────────┐
+│ ‹ Back       Scan QR code      │
+├────────────────────────────────┤
+│                                │
+│       ┌──            ──┐       │
+│                                │
+│          Camera view           │
+│                                │
+│       └──            ──┘       │
+│                                │
+│ Fit the code inside the frame. │
+└────────────────────────────────┘
+```
+
+**Verify** — Compare the account, both device IDs and all eight digits with Pi. Cancel if any value differs.
+
+```text
+┌────────────────────────────────┐
+│ Compare with Pi                │
+├────────────────────────────────┤
+│ Account          @alex (#1234) │
+│ Computer              a18c74b2 │
+│ Phone                 c035a98d │
+│                                │
+│            48271963            │
+│                                │
+│ Do all details match Pi?       │
+├────────────────────────────────┤
+│      [Link this computer]      │
+│            [Cancel]            │
+└────────────────────────────────┘
+```
+
+- **Confirm in Pi:** After phone approval, replace the link button with “On your computer, press the key shown in Pi.” Keep Cancel available.
+- **Linked:** Return to the terminal list. If the computer has no shares, show how to share a terminal with `/inky`.
+- **Retry:** If the camera is blocked, explain how to allow access and retry. For an expired code, request a new QR code from Pi.
+
+### Terminals and chat
 
 **Terminal drawer** — Tap Menu or swipe to open. Tap a live terminal to switch chats.
 Close the drawer to keep the current chat.
@@ -37,6 +100,7 @@ Close the drawer to keep the current chat.
 │                                │
 │ Desktop              ○ Offline │
 ├────────────────────────────────┤
+│ Pair a computer              › │
 │ Account devices              › │
 │ Sign out                       │
 └────────────────────────────────┘
@@ -66,7 +130,7 @@ Close the drawer to keep the current chat.
 
 ## Progress
 
-Active: 1 · 0/6 tasks
+Active: 1 · 0/7 tasks
 
 ### Slice 1 — Find, switch and resume terminals
 
@@ -74,11 +138,14 @@ The selected chat fills the phone screen. Account controls stay out of the conve
 
 **Blocked by:** none
 
+- [ ] Adapt the scanner for full-screen use on first visit and from the drawer. Keep both approvals and retry options (services/inky-web).
 - [ ] Add the drawer with terminal IDs, live status, device links and account actions. Retain admin access (services/inky-web).
 - [ ] Show one active chat with all controls. Keep it active when the drawer closes or the layout changes (services/inky-web).
 - [ ] Restore the last valid choice. Handle first use, offline computers, removed shares and sign-in changes (services/inky-web).
 
 **Verify:** Extend and run `make -C services/inky-server test-remote CASE=chat` locally.
+Test camera denial, cancellation and an expired QR code. Retry and approve on both devices.
+Check that the list shows no private terminals. Start a second link from the drawer.
 Switch terminals, close the drawer and reload. Only the last chat returns and still receives replies.
 A new sign-in or removal of the share restores the list. Check the desktop dashboard at full width.
 

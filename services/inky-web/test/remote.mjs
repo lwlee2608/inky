@@ -409,16 +409,33 @@ async function chat(browser) {
 }
 
 async function restartPhone(browser, desk) {
-  const { login, pair } = pairing(browser);
+  const { login, approve } = pairing(browser);
   const launch = () => chromium.launchPersistentContext(`${process.env.INKY_TEST_HOME}/chrome`, {
     ...mobile, channel: "chrome", args: ["--use-fake-device-for-media-stream"],
   });
   const first = await launch();
   try {
     const page = await login("after-rename", first);
-    await pair(page, desk, 1);
+    await page.setViewportSize({ width: 844, height: 390 });
+    await page.getByRole("heading", { name: "Account devices" }).waitFor();
+    await approve(page, desk);
+    const inventory = Promise.withResolvers();
+    await page.route("**/api/v1/pair/devices", route => inventory.resolve(route), { times: 1 });
+    desk.send("Enter");
+    await desk.wait(/Phone linked/);
+    const held = await inventory.promise;
+    assert.equal(await tap(page, /Beta live/).count(), 0);
+    await held.continue();
+    await desk.cancel();
     await tap(page, /Beta live/).click();
-    await page.getByText("After reload", { exact: true }).waitFor();
+    const reply = page.getByText("After reload", { exact: true });
+    await reply.waitFor();
+    await page.setViewportSize(mobile.viewport);
+    await tap(page, "Menu").waitFor();
+    await reply.waitFor();
+    await page.reload();
+    await reply.waitFor();
+    console.log("chat: landscape pairing receipt did not override a newer selection on rotation or reload");
   } finally { await first.close(); }
   const next = await launch();
   try {

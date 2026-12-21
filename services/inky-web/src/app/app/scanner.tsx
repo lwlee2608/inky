@@ -67,6 +67,7 @@ export default function Scanner({ session, mobile, actions, dismissFailure }: {
     setChoice(next);
     setDraft(undefined);
     if (next) {
+      setReceipt(undefined);
       dismissFailure?.();
       open("chat");
     }
@@ -125,7 +126,7 @@ export default function Scanner({ session, mobile, actions, dismissFailure }: {
   function start() {
     if (!session) return;
     const controller = new AbortController();
-    open("pair");
+    open(mobile ? "pair" : "drawer");
     setReceipt(undefined);
     setAttempt({ session, controller });
     setStatus("camera");
@@ -187,8 +188,9 @@ export default function Scanner({ session, mobile, actions, dismissFailure }: {
         {!mobile && pair}
         <Devices key={session.view} session={session} choice={choice} setChoice={choose} draft={draft} setDraft={setDraft}
           mobile={mobile} nav={{ screen, open }} actions={actions} pair={pair}
-          checkReceipt={mobile && receipt ? invitations => {
+          checkReceipt={receipt ? invitations => {
             setReceipt(undefined);
+            if (screen !== "pair") return;
             if (invitations.has(receipt)) open("drawer");
             else setError("Link not confirmed. In Pi, run /inky and choose Link a phone for a new QR code.");
           } : undefined} />

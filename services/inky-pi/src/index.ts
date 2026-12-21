@@ -246,9 +246,8 @@ export function registerInky(pi: ExtensionAPI, helper: URL, connect = attach) {
         }
       }
       if (action === "pair" || action === "forget") {
-        const current = epoch;
         const next = await deviceDialog(ctx, active, action === "forget", () => !!shared, close => { cancel = close; });
-        if (!next || current !== epoch || active !== session || shared) return;
+        if (!next || active !== session || shared) return;
       } else if (action !== "share") {
         return ctx.ui.notify("Run /inky to choose an action.", "warning");
       }

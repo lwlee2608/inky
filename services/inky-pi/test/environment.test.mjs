@@ -53,6 +53,11 @@ test("Inky menu keeps the terminal private until selection and can withdraw cont
   };
   choices.push([/Private/, "Link a phone"]);
   await command("", ctx);
+  let opened = false;
+  ctx.ui.custom = () => { opened = true; };
+  choices.push([/Private/, "Link a phone", 0, disconnect]);
+  await command("", ctx);
+  assert(opened);
   receive({ phones: [{ phone: "xxabcdefgh", invitation: "link" }] });
   choices.push([/1 linked phone/, "Share this terminal", 0], [/all linked phones/, "Read-only"]);
   await command("", ctx);

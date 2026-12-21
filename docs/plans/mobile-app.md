@@ -169,10 +169,10 @@ The latest reply, access state and available actions stay in view as Pi works.
 
 **Blocked by:** 1
 
-- [ ] Format Pi replies as Markdown with highlighted code. Distinguish user text and fold tool details. Follow new text only at the bottom (services/inky-web).
-- [ ] Keep the access state and prompt visible above the keyboard. Show Steer or Stop when available (services/inky-web).
-- [ ] Open Ask User in a scrollable full-screen form. Keep Back separate from cancellation (services/inky-web).
-- [ ] Compare full screens before and after at phone and desktop widths with the same local sample data (services/inky-web).
+- [x] Format Pi replies as Markdown with highlighted code. Distinguish user text and fold tool details. Follow new text only at the bottom (services/inky-web).
+- [x] Keep the access state and prompt visible above the keyboard. Show Steer or Stop when available (services/inky-web).
+- [x] Open Ask User in a scrollable full-screen form. Keep Back separate from cancellation (services/inky-web).
+- [x] Compare full screens before and after at phone and desktop widths with the same local sample data (services/inky-web).
 
 **Verify:** Extend the local mobile checks. Run `make -C services/inky-server test-remote`.
 At phone width, reduce the viewport height. The prompt or **View questions** stays visible.
@@ -182,6 +182,10 @@ With the keyboard open, expand a preview and reach the last note in an eight-que
 Use Back and reopen the form. Pi must receive no response. Test submit and cancel on separate forms.
 Verify that readers cannot act and that the first valid response closes the form on all devices.
 Scroll back during a reply. Text stays in place. Expand tool activity. Check that code stays within the screen.
+
+**Limitation:** If history cuts off an opening code fence, Markdown can misformat the rest of the reply because Pi does not mark individual messages as truncated.
+
+**Limitation:** If the start of one very long reply falls out of history, the reading position within that reply can shift.
 
 ## Demo
 

@@ -4,11 +4,12 @@ import { Button } from "@/components/ui/button";
 import type { Share } from "@/lib/remote";
 import { useSwipe, type Navigation } from "./navigation";
 
-export function MobileChatHeader({ computer, current, open }: {
-  computer: string; current: Share; open: Navigation["open"];
+export function MobileChatHeader({ computer, current, open, back }: {
+  computer: string; current: Share; open: Navigation["open"]; back?: () => void;
 }) {
   return <header className="flex items-center gap-3 border-b bg-card p-2">
-    <Button variant="ghost" className="size-11" aria-label="Menu" onClick={() => open("drawer")}><Menu className="size-5" /></Button>
+    {back ? <Button variant="ghost" className="h-11 px-2" onClick={back}><ChevronLeft /> Back</Button> :
+      <Button variant="ghost" className="size-11" aria-label="Menu" onClick={() => open("drawer")}><Menu className="size-5" /></Button>}
     <div className="min-w-0 grow">
       <p className="truncate text-xs text-muted-foreground">Computer {computer.slice(2, 10)} / #{current.id.slice(0, 8)}</p>
       <p className="truncate font-medium"><bdi>{current.name}</bdi></p>

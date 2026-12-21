@@ -4,8 +4,8 @@ import { fitsResponse, type Questionnaire, type Response } from "@/lib/remote";
 
 const field = "mt-1 block w-full rounded-md border bg-background p-2 text-base";
 
-export default function Questions({ form, locked, respond }: {
-  form: Questionnaire; locked: boolean; respond?: (response: Response) => void;
+export default function Questions({ form, hidden, locked, respond }: {
+  form: Questionnaire; hidden: boolean; locked: boolean; respond?: (response: Response) => void;
 }) {
   const [answers, setAnswers] = useState(() => form.questions.map(() => ({ selected: [] as number[], custom: "", notes: "" })));
   const [note, setNote] = useState("");
@@ -20,7 +20,7 @@ export default function Questions({ form, locked, respond }: {
     setError("");
     respond?.(response);
   }
-  return <section aria-label="Ask User" className="space-y-3 pt-3 wrap-anywhere">
+  return <section aria-label="Ask User" hidden={hidden} className="space-y-3 pt-3 wrap-anywhere">
     <h4 className="font-semibold text-primary">Ask User</h4>
     {form.questions.map((q, i) => {
       const answer = answers[i];

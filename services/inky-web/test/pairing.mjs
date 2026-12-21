@@ -30,6 +30,7 @@ export function pairing(browser) {
   async function camera(rows, phone = first, prompt = false, exit = "back") {
     await phone.evaluate(({ lines, prompt }) => {
       window.stream = null;
+      window.cameraCalls = 0;
       const canvas = document.createElement("canvas");
       canvas.width = canvas.height = 480;
       const ctx = canvas.getContext("2d");
@@ -41,7 +42,7 @@ export function pairing(browser) {
         if ("▄█".includes(cell)) ctx.fillRect(50 + x * 10, 60 + y * 20, 10, 10);
       }));
       navigator.mediaDevices.getUserMedia = async () => {
-        if (prompt) {
+        if (++window.cameraCalls === 1 && prompt) {
           window.dispatchEvent(new FocusEvent("blur"));
           await new Promise(resolve => { window.grant = resolve; });
         }
@@ -77,6 +78,19 @@ export function pairing(browser) {
         await phone.evaluate(() => window.dispatchEvent(new FocusEvent("focus")));
         await phone.getByRole("button", { name: "Scan QR code" }).waitFor();
         await phone.evaluate(() => window.grant());
+      } else if (prompt === "grant") {
+        const visit = Promise.withResolvers();
+        await phone.route("**/api/v1/auth/visit", route => visit.resolve(route), { times: 1 });
+        await phone.evaluate(async () => {
+          window.grant();
+          await new Promise(resolve => setTimeout(resolve, 0));
+          if (!window.stream || window.stream.active) throw new Error("Late camera grant stayed active while blurred");
+          window.dispatchEvent(new FocusEvent("focus"));
+        });
+        const pending = await visit.promise;
+        assert.equal(await phone.evaluate(() => window.cameraCalls), 1);
+        await pending.continue();
+        await phone.waitForFunction(() => window.cameraCalls === 2);
       } else {
         await phone.evaluate(() => window.grant());
         await phone.evaluate(() => window.dispatchEvent(new FocusEvent("focus")));
@@ -92,6 +106,7 @@ export function pairing(browser) {
       } else await button(phone, "Back").click();
     }
     await phone.waitForFunction(() => window.stream && !window.stream.active);
+    assert.equal(await phone.evaluate(() => window.cameraCalls), prompt === "grant" ? 2 : 1);
   }
   async function fixture(path) {
     assert((await fetch(`${provider}/${path}`, { method: "POST", signal: AbortSignal.timeout(3000) })).ok);

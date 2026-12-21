@@ -34,6 +34,9 @@ try {
   await scan.click();
   await page.getByText(/Allow camera access/).waitFor();
 
+  await camera([], page, false, "blur");
+  await scan.waitFor();
+  assert.equal(await page.evaluate(() => window.cameraCalls), 1);
   const first = await pi.invite();
   for (const event of ["hide", "background"]) {
     await camera(first, page, event);

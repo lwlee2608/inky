@@ -77,17 +77,20 @@ export default function Scanner({ session, mobile, actions }: { session?: Sessio
     return () => controller.abort();
   }, [controller]);
 
-  // A permission prompt can blur the window. Wait for the original sign-in to
-  // return before attaching the stream. An active scan never survives blur.
+  // useForeground clears the session synchronously on blur. Permission can
+  // arrive before focus returns or while the new visit is still in flight.
+  const foreground = useRef(session);
+  const retry = useRef<AbortController | null>(null);
+  useLayoutEffect(() => { foreground.current = session; }, [session]);
   const same = session && session.view === attempt?.session.view && session.account === attempt.session.account;
   useEffect(() => {
-    if (!attempt) return;
-    if (same === undefined && status === "camera") {
-      if (!attempt.stream) return;
-      const timer = setTimeout(cancel, 5000);
-      return () => clearTimeout(timer);
+    if (!same || !attempt || status !== "camera" || !video.current) return;
+    if (retry.current === attempt.controller) {
+      retry.current = null;
+      void capture(attempt.session, attempt.controller, false);
+      return;
     }
-    if (!same || !attempt.stream || status !== "camera" || !video.current) return;
+    if (!attempt.stream) return;
     const { signal } = attempt.controller;
     scan(video.current, attempt.stream, signal).then(qr => {
       if (signal.aborted) return;
@@ -102,14 +105,18 @@ export default function Scanner({ session, mobile, actions }: { session?: Sessio
     }).catch(() => { if (!signal.aborted) cancel("Camera unavailable. Please try again."); });
   }, [attempt, same, status]);
 
-  async function start() {
+  function start() {
     if (!session) return;
     const controller = new AbortController();
-    const { signal } = controller;
     open("pair");
     setAttempt({ session, controller });
     setStatus("camera");
     setError("");
+    void capture(session, controller, true);
+  }
+
+  async function capture(session: Session, controller: AbortController, canRetry: boolean) {
+    const { signal } = controller;
     let stream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
@@ -120,6 +127,12 @@ export default function Scanner({ session, mobile, actions }: { session?: Sessio
     try {
       const stop = () => stream.getTracks().forEach(track => track.stop());
       if (signal.aborted) return stop();
+      if (foreground.current?.view !== session.view || foreground.current.account !== session.account) {
+        stop();
+        if (canRetry) retry.current = controller;
+        else cancel("Camera paused. Please try again.");
+        return;
+      }
       signal.addEventListener("abort", stop, { once: true });
       window.addEventListener("blur", () => { controller.abort(); cancel(); }, { signal });
       // Cookies may have changed in another window without a focus event.

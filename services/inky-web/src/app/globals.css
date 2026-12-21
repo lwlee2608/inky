@@ -68,7 +68,9 @@
 
 @layer components {
   .skyline {
-    background: url("/rooftops.svg") center bottom / cover no-repeat;
+    background:
+      url("/inky.svg") center top / auto 56% no-repeat,
+      url("/rooftops.svg") center bottom / cover no-repeat;
   }
 
   .account-page {

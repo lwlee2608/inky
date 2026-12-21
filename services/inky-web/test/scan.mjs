@@ -3,7 +3,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { chromium } from "playwright-core";
 import { terminal } from "../../inky-pi/test/terminal.mjs";
 import { origin, provider, ready, stop } from "./local.mjs";
-import { pairing, button, devices } from "./pairing.mjs";
+import { pairing, button, devices, mobile } from "./pairing.mjs";
 
 async function empty(phone) {
   await devices(phone);
@@ -181,12 +181,28 @@ try {
   await pi.wait(/Scan ended/);
   await pi.cancel();
   await empty(a);
-  await approve(a, pi);
-  assert.equal((await approvals(a)).length, 1);
-  await pi.cancel();
+  const wide = { width: 844, height: 390 };
   const retryCode = a.getByText(/Link not confirmed.*new QR code/);
-  await retryCode.waitFor();
-  await button(a, "Scan QR code").waitFor();
+  async function failedApproval(computer, expire) {
+    for (const [start, finish] of [[wide, mobile.viewport], [mobile.viewport, wide]]) {
+      await a.setViewportSize(start);
+      await approve(a, computer);
+      assert.equal(await retryCode.count(), 0);
+      await a.setViewportSize(finish);
+      await a.getByText(/press the key shown in Pi/).waitFor();
+      if (expire) {
+        await fixture("expire");
+        computer.send("Enter");
+        await computer.wait(/Scan ended/);
+      } else assert.equal((await approvals(a)).length, 1);
+      await computer.cancel();
+      await retryCode.waitFor();
+      await button(a, "Scan QR code").waitFor();
+      await a.setViewportSize(mobile.viewport);
+      await retryCode.waitFor();
+    }
+  }
+  await failedApproval(pi, false);
   await empty(a);
   assert.deepEqual(await approvals(a), []);
   await approve(a, pi);
@@ -320,18 +336,23 @@ try {
   const refreshed = await approvals(a);
   assert.equal(refreshed.length, 1);
   assert.notDeepEqual(refreshed, pending);
-  await approve(a, laptop);
-  await fixture("expire");
-  laptop.send("Enter");
-  await laptop.wait(/Scan ended/);
-  await laptop.cancel();
-  await retryCode.waitFor();
-  await button(a, "Scan QR code").waitFor();
+  await failedApproval(laptop, true);
   await pair(a, laptop, 2);
   assert.equal(await retryCode.count(), 0);
-  console.log("Cancellation and expiry after approval offered a new QR, even with another link; retry linked both computers");
-  await pair(second, pi, 1);
-  await pair(second, laptop, 2);
+  console.log("Cancellation and expiry after approval offered a new QR across both rotations, with and without an existing link; retry linked both computers");
+  for (const [computer, start, finish, count] of [[pi, wide, mobile.viewport, 1], [laptop, mobile.viewport, wide, 2]]) {
+    await second.setViewportSize(start);
+    await approve(second, computer);
+    await second.setViewportSize(finish);
+    await second.getByText(/press the key shown in Pi/).waitFor();
+    computer.send("Enter");
+    await computer.wait(/Phone linked/);
+    if (finish === wide) await second.getByText("Linked to this browser").nth(count - 1).waitFor();
+    await second.setViewportSize(mobile.viewport);
+    await linked(second).nth(count - 1).waitFor();
+    assert.equal(await second.getByText(/Link not confirmed/).count(), 0);
+    await computer.cancel();
+  }
   await devices(a);
   const lost = await a.getByText("This browser", { exact: true }).locator("..").locator("p").first().innerText();
   const list = async phone => phone.evaluate(async () => {

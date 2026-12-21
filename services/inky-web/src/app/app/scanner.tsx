@@ -127,7 +127,7 @@ export default function Scanner({ session, mobile, actions, dismissFailure }: {
   function start() {
     if (!session) return;
     const controller = new AbortController();
-    open(mobile ? "pair" : "drawer");
+    open("pair");
     setReceipt(undefined);
     setAttempt({ session, controller });
     setStatus("camera");

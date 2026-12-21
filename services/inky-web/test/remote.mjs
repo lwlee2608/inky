@@ -274,17 +274,19 @@ async function chat(browser) {
   await text("After reload").waitFor();
   await text("Done").waitFor();
   assert(await gap() < 2);
+  const code = view.locator("pre");
   await panel.evaluate(node => new Promise(resolve => {
     node.addEventListener("scroll", () => requestAnimationFrame(resolve), { once: true });
-    node.scrollTop = 128;
+    node.scrollTop -= 400;
   }));
+  const reading = (await code.boundingBox()).y;
   assert(await gap() > 100);
   await menu(phone);
   await beta.type("While reading history");
   await phone.getByText("Done", { exact: true }).nth(1).waitFor({ state: "attached" });
   await button("Close").click();
   await text("While reading history").waitFor();
-  assert.equal(await panel.evaluate(node => node.scrollTop), 128);
+  assert.equal((await code.boundingBox()).y, reading);
   console.log("chat: drawer return showed the new reply at the bottom and kept an earlier reading position");
   await select(/Alpha/);
   console.log("chat: menu and swipe, same chat through resize, full desktop dashboard, reload restored only Beta and followed its reply");
@@ -1437,6 +1439,20 @@ async function run(browser) {
   await latest.getByText("Holding turn until released", { exact: true }).waitFor();
   assert.equal(await top(), 80);
   console.log("run: keyboard and editor height changes preserved the bottom or earlier reading position during a streamed reply");
+
+  await desk.type("Long history");
+  await text("History ends").waitFor();
+  const code = chat.locator("pre").first();
+  await code.evaluate(node => node.scrollIntoView({ block: "start" }));
+  await panel.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+  const before = (await code.boundingBox()).y;
+  await desk.type("Run the tests");
+  await chat.getByText(/No changes needed/).waitFor();
+  assert.equal((await code.boundingBox()).y, before);
+  await desk.type("Replace history");
+  await chat.getByText(/No changes needed/).waitFor({ state: "hidden" });
+  await inView(chat.getByText(/Some history was cut/));
+  console.log("run: rolling history preserved a retained code block and showed the cutoff when it expired");
 }
 
 let browser;

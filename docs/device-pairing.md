@@ -47,6 +47,8 @@ INKY_ORIGIN=http://localhost:3000 pnpm -C services/inky-pi exec pi -e ./src/inde
    If you already share this terminal, the new phone has read access.
 5. Check **Account devices**. **Linked to this browser** identifies this browser's verified links. Other signed-in
    browsers on the account can see status and remove devices, but they do not inherit those links.
+   Pi shares its hostname only with linked browsers, even when no terminal is shared. Inky shows the short ID
+   if the computer is offline, the hostname is unavailable or two computers have the same name.
 
 ## Reconnect or remove a device
 

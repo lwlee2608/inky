@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Monitor, Smartphone } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ErrorAlert } from "@/components/error-alert";
@@ -44,6 +44,15 @@ type Props = { session: Session; choice?: Choice; setChoice: (choice?: Choice) =
 
 export default function Devices({ session, choice, setChoice, draft, setDraft, mobile, nav, actions, pair, checkReceipt }: Props) {
   const [list, setList] = useState<Awaited<ReturnType<typeof inventory>>>();
+  const [hosts, setHosts] = useState(() => new Map<string, string>());
+  const registerHost = useCallback((invitation: string, hostname: string) => {
+    setHosts(prev => new Map(prev).set(invitation, hostname));
+    return () => setHosts(prev => {
+      const next = new Map(prev);
+      next.delete(invitation);
+      return next;
+    });
+  }, []);
   const [remove, setRemove] = useState("");
   const [error, setError] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -98,6 +107,11 @@ export default function Devices({ session, choice, setChoice, draft, setDraft, m
     {mobile && error && pair}
     {mobile && actions}
   </div>;
+  const counts = new Map<string, number>();
+  for (const hostname of hosts.values()) {
+    const key = hostname.toLowerCase();
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
   const manage = !mobile || nav.screen === "devices";
   const pairing = mobile && !manage && (nav.screen === "pair" || !list.linked.size);
   return <Drawer mobile={mobile} nav={nav} actions={actions} pair={pair} username={session.username}
@@ -115,8 +129,12 @@ export default function Devices({ session, choice, setChoice, draft, setDraft, m
     </>}
     {list.devices.map(device => {
       const id = device.public;
-      const name = `${device.kind === "computer" ? "Computer" : "Phone"} ${id.slice(2, 10)}`;
       const link = list.linked.get(id);
+      const hostname = link && hosts.get(link.invitation);
+      const short = id.slice(2, 10);
+      const label = hostname ?? (device.kind === "computer" ? "Computer" : "Phone");
+      const suffix = !hostname ? short : counts.get(hostname.toLowerCase()) === 1 ? undefined : `· ${short}`;
+      const name = suffix ? `${label} ${suffix}` : label;
       if (!manage && !link) return null;
       const selected = link && choice?.account === session.account && choice.view === session.view &&
         choice.invitation === link.invitation ? choice.id : undefined;
@@ -124,8 +142,9 @@ export default function Devices({ session, choice, setChoice, draft, setDraft, m
       return <div key={id} className="space-y-2 border-t pt-3">
         <div className="drawer-row flex items-start gap-2">
           <Icon aria-hidden className="mt-1 size-4 shrink-0 text-muted-foreground" />
-          <div className="grow">
-            <p className="font-medium">{name}</p>
+          <div className="min-w-0 grow">
+            {device.kind === "computer" ? <h3 className="wrap-anywhere font-medium"><bdi>{name}</bdi></h3> :
+              <p className="font-medium">{name}</p>}
             {id === list.phone && <p className="text-sm text-primary">This browser</p>}
             {manage && list.linked.has(id) && <p className="text-sm text-primary">Linked to this browser</p>}
             {device.kind === "computer" && <p className="flex items-center gap-1.5 text-sm text-muted-foreground" role="status">
@@ -135,8 +154,9 @@ export default function Devices({ session, choice, setChoice, draft, setDraft, m
           </div>
           {manage && remove !== id && <Button variant="ghost" className="h-11 px-2 text-muted-foreground" disabled={busy} aria-label={`Remove ${name}`} onClick={() => setRemove(id)}>Remove</Button>}
         </div>
-        {!busy && link && online?.has(id) && <Terminals key={`${link.invitation}:${selected}`} session={session} link={link}
-          nav={mobile ? nav : undefined} draft={selected ? draft : undefined} setDraft={setDraft} selected={selected} select={id => {
+        {!busy && link && online?.has(id) && <Terminals key={link.invitation} session={session} link={link}
+          registerHost={registerHost} computerName={{ label, suffix }} nav={mobile ? nav : undefined}
+          draft={selected ? draft : undefined} setDraft={setDraft} selected={selected} select={id => {
             if (mobile && id && id === selected) return setChoice(choice);
             setChoice(id ? { account: session.account, view: session.view, invitation: link.invitation, id } : undefined);
           }} />}

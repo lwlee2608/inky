@@ -4,7 +4,7 @@ import { follow, validText, type Conversation, type Share, type Submit } from "@
 import type { Action, Outcome } from "@/lib/prompt-result";
 import { Button } from "@/components/ui/button";
 import Questions from "./questions";
-import { MobileChatHeader } from "./mobile";
+import { MobileChatHeader, type ComputerName } from "./mobile";
 import Reply from "./reply";
 import { useChatViewport, useSwipe, type Navigation } from "./navigation";
 import type { Session } from "@/lib/scan";
@@ -151,15 +151,33 @@ function Controls({ share, submit, result, action, value, change, mobile }: {
   </form>;
 }
 
-type Props = { session: Session; link: Link; selected?: string; select: (id?: string) => void; nav?: Navigation;
+type Props = { computerName: ComputerName;
+  session: Session; link: Link; selected?: string; select: (id?: string) => void; nav?: Navigation;
   draft?: Draft; setDraft: React.Dispatch<React.SetStateAction<Draft | undefined>> };
 
-export default function Terminals({ session, link, selected, select, draft, setDraft, nav }: Props) {
-  const [{ shares, submit, result, action }, setState] = useState<{ shares?: Share[]; submit?: Submit; result?: Outcome; action?: Action }>({});
+// The name belongs to the live link. Only the stream resets on each selection.
+export default function Terminals({ registerHost, ...props }: Props & {
+  registerHost: (invitation: string, hostname: string) => () => void;
+}) {
+  const [hostname, setHostname] = useState<string>();
+  const { invitation } = props.link;
+  useLayoutEffect(() => {
+    if (hostname) return registerHost(invitation, hostname);
+  }, [invitation, hostname, registerHost]);
+  return <TerminalStream key={props.selected} {...props} setHostname={setHostname} />;
+}
+
+function TerminalStream({ session, link, selected, select, draft, setDraft, nav, setHostname, computerName }: Props & {
+  setHostname: (hostname?: string) => void;
+}) {
+  const [{ shares, submit, result, action }, setState] = useState<{
+    shares?: Share[]; submit?: Submit; result?: Outcome; action?: Action;
+  }>({});
   const { account, view, username } = session;
   const { computer, phone, invitation, signature } = link;
   useEffect(() => follow({ account, view, username }, { computer, phone, invitation, signature },
-    (shares, submit, result, action) => {
+    (snapshot, submit, result, action) => {
+      const shares = snapshot?.shares;
       if (selected && shares) {
         const control = shares.find(s => s.id === selected)?.control;
         setDraft(previous => {
@@ -169,8 +187,9 @@ export default function Terminals({ session, link, selected, select, draft, setD
             ? { grant: control.id, text: previous.text } : undefined;
         });
       }
+      setHostname(snapshot?.hostname);
       setState({ shares, submit, result, action });
-    }, selected), [account, view, username, computer, phone, invitation, signature, selected, setDraft]);
+    }, selected), [account, view, username, computer, phone, invitation, signature, selected, setDraft, setHostname]);
   const current = shares?.find(s => s.id === selected);
   const viewport = useChatViewport(!!nav && !!current && nav.screen === "chat");
   const swipe = useSwipe(right => { if (right) nav?.open("drawer"); });
@@ -205,7 +224,7 @@ export default function Terminals({ session, link, selected, select, draft, setD
     </>}
     </div>
     {current && <div ref={viewport} className={nav ? "mobile-chat" : "space-y-1"} hidden={hidden} {...(nav && !reading ? swipe : {})}>
-      {nav && <MobileChatHeader computer={computer} current={current} open={nav.open} back={reading ? () => setOpened(undefined) : undefined} />}
+      {nav && <MobileChatHeader computer={computerName} current={current} open={nav.open} back={reading ? () => setOpened(undefined) : undefined} />}
       {current.conversation ? <Chat chat={current.conversation} hidden={hidden || reading} mobile={!!nav} /> : <p role="status">Chat unavailable. Check Pi and the helper.</p>}
       {nav && form && !reading && <Button className="mx-4 my-2 h-11" onClick={() => setOpened(form.id)}>View questions</Button>}
       {form && <Questions key={`${form.id}:${control?.id}`} form={form} hidden={!!nav && !reading}

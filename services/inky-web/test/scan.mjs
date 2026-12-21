@@ -557,7 +557,7 @@ try {
     await revoke(`Computer ${computer.public.slice(2, 10)}`);
   }
   await pair(second, pi, 1);
-  assert.equal(await second.getByText(/^Computer /).count(), 1);
+  assert.equal(await linked(second).count(), 1);
   const online = second.getByText("Online", { exact: true });
   const offline = second.getByText("Offline", { exact: true });
   async function connections(active, after = -1) {
@@ -597,13 +597,12 @@ try {
   await signIn(second);
   await online.waitFor();
   assert.equal(await linked(second).count(), 1);
-  const name = await linked(second).locator("..").locator("p").first().innerText();
   const owner = await login("after-rename");
   const beforeRevoke = await connections(1);
   await devices(owner);
-  await revoke(name, owner);
+  await revoke(await owner.getByText(/^Computer /).innerText(), owner);
   await connections(0, beforeRevoke);
-  await second.getByText(name, { exact: true }).waitFor({ state: "hidden", timeout: 12000 });
+  await linked(second).waitFor({ state: "hidden", timeout: 12000 });
   await second.getByText("Account devices").waitFor();
   assert.equal(await linked(second).count(), 0);
   assert.deepEqual(await approvals(second), []);

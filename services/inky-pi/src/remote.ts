@@ -1,5 +1,6 @@
 import { Aes128Gcm, CipherSuite, DhkemP256HkdfSha256, HkdfSha256, type SenderContext, type RecipientContext } from "@hpke/core";
 import { createHash, randomUUID } from "node:crypto";
+import { hostname } from "node:os";
 import { commandLifetime, uuid, validCommand, type Grant, type Receipt, type Command } from "./control.ts";
 import type { Conversation } from "./conversation.ts";
 import { approved, type profile } from "./profile.ts";
@@ -11,10 +12,11 @@ export type Controller = {
 export type Share = { id: string; name: string; busy: boolean; conversation?: Conversation;
   run?: string; active?: boolean; control?: Controller; send?: (frame: object) => void };
 type Device = Awaited<ReturnType<typeof profile>>;
-type Frame = { id: string; phone: string; invitation: string; view: string; exchange: string; signature: string; enc?: string; ct?: string; close?: boolean };
+type Frame = { id: string; phone: string; invitation: string; view: string; exchange: string; signature: string;
+  enc?: string; ct?: string; withHostname?: boolean; close?: boolean };
 type Reader = {
   phone: string; invitation: string; fields: string[]; keys?: CryptoKeyPair; sender?: SenderContext;
-  selected?: string; sending?: boolean; sent?: { list: string; chat?: string };
+  hostname?: string; selected?: string; sending?: boolean; sent?: { list: string; chat?: string };
   input?: RecipientContext; opening?: boolean;
 };
 const suite = new CipherSuite({ kem: new DhkemP256HkdfSha256(), kdf: new HkdfSha256(), aead: new Aes128Gcm() });
@@ -56,8 +58,7 @@ function payload(shares: Share[], reader: Reader, heartbeat: boolean, control?: 
   const fingerprint = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
   const sent = { list: fingerprint(rows), chat: conversation && fingerprint(conversation) };
   const same = reader.sent?.chat === sent.chat;
-  // List-only clients always expect an array. A selected stream can acknowledge
-  // liveness with encrypted null, or send just the summaries on a list change.
+  // Selected streams can acknowledge liveness with encrypted null.
   if (same && reader.sent?.list === sent.list) {
     if (!heartbeat) return;
     if (reader.selected && !control) return { bytes: Buffer.from("null"), sent };
@@ -66,12 +67,14 @@ function payload(shares: Share[], reader: Reader, heartbeat: boolean, control?: 
   // unrelated chat update. The phone need not have a synchronized clock.
   if (selected && "control" in selected) Object.assign(selected.control as object, { issued: Date.now() });
   if (selected && conversation) Object.assign(selected, same ? { unchanged: true } : { conversation });
-  const bytes = Buffer.from(JSON.stringify(rows));
+  // Only clients that opt in understand the encrypted envelope, including an empty list.
+  const snapshot = reader.hostname ? { hostname: reader.hostname, shares: rows } : rows;
+  const bytes = Buffer.from(JSON.stringify(snapshot));
   if (bytes.length <= 18000) return { bytes, sent };
   for (const row of rows) {
     while (Buffer.byteLength(JSON.stringify(row.name)) > 200) row.name = row.name.slice(0, -1);
   }
-  return { bytes: Buffer.from(JSON.stringify(rows)), sent };
+  return { bytes: Buffer.from(JSON.stringify(snapshot)), sent };
 }
 
 // The helper challenges each reader with a fresh signed exchange key. Neither
@@ -98,7 +101,7 @@ export function remote(origin: string, account: string, device: Device, nonce: s
     reader.keys = keys;
     send({ id, exchange, signature });
   }
-  async function authorize({ id, exchange, signature, enc, ct }: Frame, reader: Reader) {
+  async function authorize({ id, exchange, signature, enc, ct, withHostname }: Frame, reader: Reader) {
     const senderKey = reader.keys;
     reader.keys = undefined;
     const fields = [...reader.fields, exchange];
@@ -111,6 +114,12 @@ export function remote(origin: string, account: string, device: Device, nonce: s
         info: Buffer.from(JSON.stringify(["inky/remote/select", ...fields])), enc: Buffer.from(enc, "base64") });
       reader.selected = Buffer.from(await reader.input.open(Buffer.from(ct, "base64"))).toString();
       if (!uuid(reader.selected)) throw new Error();
+    }
+    if (withHostname === true) {
+      try {
+        const name = hostname();
+        if (Buffer.byteLength(JSON.stringify(name)) <= 255) reader.hostname = name;
+      } catch { /* Keep the device ID if the OS cannot supply a name. */ }
     }
     const info = Buffer.from(JSON.stringify(["inky/remote/list", ...fields]));
     reader.sender = await suite.createSenderContext({ senderKey, recipientPublicKey, info });

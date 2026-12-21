@@ -42,8 +42,15 @@ Show this screen when the phone has no link. For another computer, choose **Pair
 │ your own Pi.                   │
 │                                │
 │         [Scan QR code]         │
+├────────────────────────────────┤
+│ Account devices              › │
+│ Sign out                       │
 └────────────────────────────────┘
 ```
+
+**Account recovery** — No link or camera access is required to remove a lost device or sign out.
+If the browser key is invalid, direct the user to **Account devices → Reset browser key and sign out**.
+After reset, sign in and pair again. Other devices keep their links.
 
 **Scan** — Ask for camera access only after the tap. Stop the camera after a scan, on exit or on blur.
 
@@ -125,12 +132,17 @@ Close the drawer to keep the current chat.
 ```
 
 - **Pi at work:** Replace Send prompt with Steer and Stop.
-- **Ask User:** Replace the prompt with the question, choices and Answer button.
-- **Read-only:** Show the access state without action controls.
+- **Ask User:** Replace the prompt with **View questions**. Open the questionnaire in a full-screen view.
+- **Read-only:** Let readers view questions and previews, but not edit, submit or cancel.
+
+**Questionnaire** — The form scrolls instead of the chat. Support up to eight questions, single or multiple choices,
+previews, custom answers, per-question notes and a global note. Keep the focused field, **Submit answers** and
+**Cancel questionnaire** reachable with the keyboard open. **Back** returns to chat without a response.
+Only **Cancel questionnaire** sends a cancellation to Pi.
 
 ## Progress
 
-Active: 1 · 0/7 tasks
+Active: 1 · 0/8 tasks
 
 ### Slice 1 — Find, switch and resume terminals
 
@@ -139,11 +151,12 @@ The selected chat fills the phone screen. Account controls stay out of the conve
 **Blocked by:** none
 
 - [ ] Adapt the scanner for full-screen use on first visit and from the drawer. Keep both approvals and retry options (services/inky-web).
-- [ ] Add the drawer with terminal IDs, live status, device links and account actions. Retain admin access (services/inky-web).
+- [ ] Add the drawer with terminal IDs, live status and account actions. Keep device removal, key reset and sign-out accessible before pairing. Retain admin access (services/inky-web).
 - [ ] Show one active chat with all controls. Keep it active when the drawer closes or the layout changes (services/inky-web).
 - [ ] Restore the last valid choice. Handle first use, offline computers, removed shares and sign-in changes (services/inky-web).
 
 **Verify:** Extend and run `make -C services/inky-server test-remote CASE=chat` locally.
+Without a link or camera permission, remove a lost device and sign out. Test reset with an invalid browser key.
 Test camera denial, cancellation and an expired QR code. Retry and approve on both devices.
 Check that the list shows no private terminals. Start a second link from the drawer.
 Switch terminals, close the drawer and reload. Only the last chat returns and still receives replies.
@@ -156,11 +169,15 @@ The latest reply, access state and available actions stay in view as Pi works.
 **Blocked by:** 1
 
 - [ ] Format Pi replies as Markdown with highlighted code. Distinguish user text and fold tool details. Follow new text only at the bottom (services/inky-web).
-- [ ] Keep the access state and prompt visible above the keyboard. Show Steer, Stop or Ask User when available (services/inky-web).
+- [ ] Keep the access state and prompt visible above the keyboard. Show Steer or Stop when available (services/inky-web).
+- [ ] Open Ask User in a scrollable full-screen form. Keep Back separate from cancellation (services/inky-web).
 - [ ] Compare full screens before and after at phone and desktop widths with the same local sample data (services/inky-web).
 
 **Verify:** Extend the local mobile checks. Run `make -C services/inky-server test-remote`.
-At phone width, reduce the viewport height. The prompt stays visible. Ask User replaces it. Readers cannot act.
+At phone width, reduce the viewport height. The prompt or **View questions** stays visible.
+With the keyboard open, expand a preview and reach the last note in an eight-question form.
+Use Back and reopen the form. Pi must receive no response. Test submit and cancel on separate forms.
+Verify that readers cannot act and that the first valid response closes the form on all devices.
 Scroll back during a reply. Text stays in place. Expand tool activity. Check that code stays within the screen.
 
 ## Demo

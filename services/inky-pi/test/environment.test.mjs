@@ -1,8 +1,31 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { stripVTControlCharacters } from "node:util";
+import { initTheme } from "@earendil-works/pi-coding-agent";
+import { getKeybindings } from "@earendil-works/pi-tui";
 import inky, { deskReady, helperOptions, registerInky } from "../src/index.ts";
 
 const origin = "https://inky.test";
+initTheme("dark");
+const theme = { fg: (_, text) => text };
+
+function access(factory, select = () => 0) {
+  const terminal = { rows: 14, columns: 44 };
+  let choice;
+  const dialog = factory({ terminal }, theme, getKeybindings(), value => { choice = value; });
+  const show = () => dialog.render(terminal.columns).map(stripVTControlCharacters).join("\n");
+  terminal.rows = 5;
+  assert.match(show(), /Enlarge/);
+  dialog.handleInput("\r");
+  assert.equal(choice, undefined);
+  terminal.rows = 14;
+  const screen = show();
+  const index = screen.includes("for 12 hours?") ? 0 : select(screen);
+  if (index === 1) dialog.handleInput("\x1b[B");
+  dialog.handleInput(index === undefined ? "\x1b" : "\r");
+  dialog.dispose();
+  return choice;
+}
 const { env, execArgv } = process;
 test.afterEach(() => {
   process.env = env;
@@ -48,15 +71,21 @@ test("Inky menu keeps the terminal private until selection and can withdraw cont
         assert.equal(options[0], first);
         return options[index];
       },
-      confirm: () => true,
+      custom(factory) {
+        return access(factory, screen => {
+          const [heading, first, index] = choices.shift();
+          assert.match(screen.replace(/\s+/g, " "), heading);
+          assert(screen.includes(first));
+          return index;
+        });
+      },
     },
   };
   choices.push([/Private/, "Link a phone"]);
   await command("", ctx);
   let opened = false;
-  ctx.ui.custom = () => { opened = true; };
   choices.push([/Private/, "Link a phone", 0, disconnect]);
-  await command("", ctx);
+  await command("", { ...ctx, ui: { ...ctx.ui, custom() { opened = true; } } });
   assert(opened);
   receive({ phones: [{ phone: "xxabcdefgh", invitation: "link" }] });
   choices.push([/1 linked phone/, "Share this terminal", 0], [/all linked phones/, "Read-only"]);
@@ -116,7 +145,7 @@ test("compaction and branch summaries update shared status without agent events"
   hooks.session_start();
   let compacting = true, summarizing = false, samples = 0;
   const ctx = {
-    mode: "tui", ui: { setWidget() {}, notify() {}, select: () => "Read-only" },
+    mode: "tui", ui: { setWidget() {}, notify() {}, custom: factory => access(factory) },
     sessionManager: { getLeafId: () => null, getLeafEntry: () => undefined },
     waitForIdle: async () => {},
     isIdle() { samples++; return !compacting && !summarizing; },
@@ -165,7 +194,7 @@ test("streaming hooks never read history or queue helper writes and unshare canc
   }, import.meta.url, origin => ({ origin, ready: true, send: frame => frames.push(frame) }));
   hooks.session_start();
   const ctx = {
-    mode: "tui", ui: { setWidget() {}, notify() {}, select: () => "Read-only" }, isIdle: () => false, waitForIdle: async () => {},
+    mode: "tui", ui: { setWidget() {}, notify() {}, custom: factory => access(factory) }, isIdle: () => false, waitForIdle: async () => {},
     sessionManager: { getLeafId: () => null, getLeafEntry() { reads++; } },
   };
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });

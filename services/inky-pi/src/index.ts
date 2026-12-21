@@ -6,8 +6,8 @@ import { local, messages } from "./local.ts";
 import { conversation } from "./conversation.ts";
 import { questions } from "./questions.ts";
 import { control, controlLifetime, type Grant, type Phone, type Command } from "./control.ts";
-import { VERSION, type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
-import { matchesKey } from "@earendil-works/pi-tui";
+import { ExtensionSelectorComponent, VERSION, type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import { matchesKey, truncateToWidth } from "@earendil-works/pi-tui";
 import { deviceDialog } from "./devices.ts";
 
 // Preserve local CA trust, never arbitrary Node flags, credentials or TLS bypasses.
@@ -88,6 +88,31 @@ export async function deskReady(ctx: ExtensionCommandContext) {
   try { await ctx.navigateTree(missing, { summarize: false }); }
   catch (error) { return error instanceof Error && error.message === `Entry ${missing} not found`; }
   return false;
+}
+
+// Inline selectors can scroll the disclosure and phone ID off the top of a split pane.
+function accessChoice(ctx: ExtensionCommandContext, title: string, options: string[]) {
+  return ctx.ui.custom<string | undefined>((tui, theme, kb, done) => {
+    const selector = new ExtensionSelectorComponent(title, options, done, () => done(undefined));
+    let visible = false;
+    return {
+      render(width) {
+        const rows = tui.terminal.rows;
+        const lines = selector.render(width);
+        const compact = lines.length > rows ? lines.filter(line => line.length) : lines;
+        visible = compact.length <= rows;
+        if (visible) return compact;
+        return [theme.fg("warning", "Enlarge this pane to review access."), "Esc to cancel"]
+          .slice(0, rows).map(line => truncateToWidth(line, width));
+      },
+      handleInput(data) {
+        if (kb.matches(data, "tui.select.cancel")) return done(undefined);
+        if (visible) selector.handleInput(data);
+      },
+      invalidate() { selector.invalidate(); },
+      dispose() { selector.dispose(); },
+    };
+  }, { overlay: true, overlayOptions: { width: "100%" }, blocked: { kind: "permission", message: "Review terminal access" } });
 }
 
 export function registerInky(pi: ExtensionAPI, helper: URL, connect = attach) {
@@ -260,17 +285,19 @@ export function registerInky(pi: ExtensionAPI, helper: URL, connect = attach) {
       prompts.observe(ctx);
       const attempt = ++epoch;
       const available = phones;
-      const options = supportsAdmission ? available.map(p => `Approve Phone ${p.phone.slice(2, 10)} for control (12 hours)`) : [];
+      const options = supportsAdmission ? available.map(p => `Approve Phone ${p.phone.slice(2, 10)} (12h control)`) : [];
       const choices = [shared?.approval ? "Read-only (withdraw control)" : "Read-only", ...options];
       const hint = !supportsAdmission ? "Control requires Pi 1.10.0."
         : !options.length ? "No phone available for control. Check your link or connection."
-        : 'For control, match the ID under “This browser” on your phone.';
-      const choice = await ctx.ui.select("Share recent chat, live questions and previews with all linked phones\n" + hint, choices);
+        : 'Match the ID under “This browser”.';
+      const choice = await accessChoice(ctx, "Share recent chat, live questions and previews with all linked phones\n" + hint, choices);
       if (!choice || attempt !== epoch) return;
       const phone = available[options.indexOf(choice)];
-      if (phone && !await ctx.ui.confirm(`Approve Phone ${phone.phone.slice(2, 10)} for 12 hours?`,
-        "This phone can ask Pi to run commands and change files with your permissions. " +
-        "It replaces any current controller. Press F6 to withdraw control.")) return;
+      if (phone) {
+        const title = `Approve Phone ${phone.phone.slice(2, 10)} for 12 hours?\n` +
+          "It can ask Pi to run commands and change files as you. Replaces any current controller. F6 withdraws control.";
+        if (await accessChoice(ctx, title, ["Approve", "Cancel"]) !== "Approve") return;
+      }
       if (attempt !== epoch || !active.ready) return;
       if (phone && !phones.some(p => p.invitation === phone.invitation && p.phone === phone.phone)) {
         return ctx.ui.notify("Phone link changed. Reopen /inky and check the phone ID.", "warning");

@@ -52,18 +52,19 @@ export default function Scanner({ session, mobile, actions, dismissFailure }: {
     setDraft(undefined);
     open("chat");
   }
-  // A wide layout can change or clear the choice. Sync that edit only
-  // when this view returns to mobile, never on a desktop-only visit.
-  const wideEdit = useRef<string | undefined>(undefined);
+  // Persistence belongs to the visit, not the current orientation. A
+  // desktop-only visit opts in only if it later enters the mobile layout.
+  const mobileView = useRef<string | undefined>(undefined);
+  const desktopEdit = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
-    if (!mobile || !session || wideEdit.current !== session.view) return;
-    wideEdit.current = undefined;
-    remember(choice, recall(session));
+    if (!mobile || !session || mobileView.current === session.view) return;
+    mobileView.current = session.view;
+    if (desktopEdit.current === session.view) remember(choice, recall(session));
   }, [mobile, session, choice]);
 
   function choose(next?: Choice) {
-    if (mobile) remember(next, choice);
-    else wideEdit.current = view;
+    if (mobileView.current === view) remember(next, choice);
+    else desktopEdit.current = view;
     setChoice(next);
     setDraft(undefined);
     if (next) {

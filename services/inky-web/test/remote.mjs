@@ -228,6 +228,13 @@ async function chat(browser) {
   await phone.reload();
   await button(/Alpha/).waitFor();
   assert.equal(await view.count(), 0);
+  const remembered = await phone.evaluate(() => localStorage.getItem("inky:last-terminal"));
+  await button(/Beta/).click();
+  await view.getByText(/History ends$/).waitFor();
+  assert.equal(await phone.evaluate(() => localStorage.getItem("inky:last-terminal")), remembered);
+  await button(/Beta/).click();
+  await view.waitFor({ state: "hidden" });
+  assert.equal(await phone.evaluate(() => localStorage.getItem("inky:last-terminal")), remembered);
   await phone.setViewportSize(mobile.viewport);
   await home.waitFor();
   console.log("chat: rotated switch and deselection survived mobile reload; desktop reload did not restore chat");
@@ -405,6 +412,7 @@ async function chat(browser) {
   assert.equal(await phone.evaluate(() => sessionStorage.getItem("inky:logout-failed")), null);
   console.log("chat: portrait and landscape logout failures with and without a loaded session blocked restoration through retry, refocus and reload; new sign-in and explicit return verified");
   await recovery(browser, lost);
+  await alpha.command(" share");
   await restartPhone(browser, beta);
 }
 
@@ -444,7 +452,27 @@ async function restartPhone(browser, desk) {
     await page.getByText("After reload", { exact: true }).waitFor();
     assert.equal(await page.getByRole("region", { name: "Conversation" }).count(), 1);
     console.log("chat: restarted Chrome with the disposable profile and resumed Beta under the original sign-in");
+    await page.setViewportSize({ width: 844, height: 390 });
+    await tap(page, /Alpha/).click();
+    await page.getByText("Alpha complete", { exact: true }).waitFor();
   } finally { await next.close(); }
+  const switched = await launch();
+  try {
+    const page = await localPhone(switched);
+    await page.goto(`${origin}/app`);
+    await page.getByText("Alpha complete", { exact: true }).waitFor();
+    await page.setViewportSize({ width: 844, height: 390 });
+    await tap(page, /Alpha/).click();
+    await page.getByRole("region", { name: "Conversation" }).waitFor({ state: "hidden" });
+  } finally { await switched.close(); }
+  const cleared = await launch();
+  try {
+    const page = await localPhone(cleared);
+    await page.goto(`${origin}/app`);
+    await tap(page, /Alpha/).waitFor();
+    assert.equal(await page.getByRole("region", { name: "Conversation" }).count(), 0);
+    console.log("chat: Chrome closed in landscape after switching and deselecting; portrait restart respected each edit");
+  } finally { await cleared.close(); }
 }
 
 async function recovery(browser, lost) {

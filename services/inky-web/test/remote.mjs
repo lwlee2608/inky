@@ -653,7 +653,6 @@ async function withQuestions(browser, name, mode) {
   desk.send("Enter");
   const result = await desk.wait(/Phone linked/);
   assert(result.includes("still private") && result.includes("Press Enter to choose"));
-  await linked(phone).first().waitFor();
   async function approve(first = false) {
     if (first) desk.send("Enter");
     else await desk.menu("Change access");
@@ -665,6 +664,7 @@ async function withQuestions(browser, name, mode) {
     await desk.wait(/F6 withdraw control/);
   }
   await approve(true);
+  await linked(phone).first().waitFor();
   const button = text => phone.getByRole("button", { name: text });
   await button(new RegExp(`${name}.*Idle`)).click();
   await button("Send prompt").waitFor();

@@ -29,7 +29,8 @@ type Page = {
 };
 
 export function deviceDialog(ctx: ExtensionCommandContext, active: { origin: string; path: string; ready: boolean },
-    forget: boolean, sharing: () => boolean, onClose: (close?: () => void) => void) {
+    forget: boolean, sharing: () => boolean, verified: (invitation: string, phone: string) => boolean,
+    onClose: (close?: () => void) => void) {
   const { origin, path } = active;
   return ctx.ui.custom<"share" | undefined>((tui, theme, kb, done) => {
     const key = (name: "confirm" | "cancel" | "up" | "down") => {
@@ -43,6 +44,8 @@ export function deviceDialog(ctx: ExtensionCommandContext, active: { origin: str
     let send: ReturnType<typeof messages> | undefined;
     let phones: string[] = [];
     let index = 0;
+    let phoneID = "", invitation = "";
+    let pending: NodeJS.Timeout | undefined;
     const deadline = performance.now() + 8000;
     const wait = setInterval(() => {
       if (!active.ready && performance.now() < deadline) return;
@@ -62,6 +65,7 @@ export function deviceDialog(ctx: ExtensionCommandContext, active: { origin: str
       if (closed) return;
       closed = true;
       onClose(undefined);
+      clearInterval(pending);
       clearInterval(wait);
       client?.destroy();
       done(next);
@@ -73,6 +77,19 @@ export function deviceDialog(ctx: ExtensionCommandContext, active: { origin: str
       page = next;
       tui.requestRender();
     }
+    function continueToShare() {
+      if (verified(invitation, phoneID)) return close("share");
+      show({ title: "Phone linked", details: ["Waiting for the phone list…"], finished: true });
+      const until = performance.now() + 5000;
+      pending = setInterval(() => {
+        if (verified(invitation, phoneID)) return close("share");
+        if (performance.now() < until) return;
+        clearInterval(pending);
+        pending = undefined;
+        show({ title: "Phone linked, but not ready for control", finished: true,
+          details: ["Reopen /inky to retry or share read-only."] });
+      }, 100);
+    }
     function choose() {
       show({ title: `Forget a phone · ${index + 1} of ${phones.length}`,
         details: [`Phone ${phones[index]}`, 'Match the ID under “This browser” on your phone.'],
@@ -83,6 +100,7 @@ export function deviceDialog(ctx: ExtensionCommandContext, active: { origin: str
       if (typeof result === "string") {
         // A helper from an earlier Pi session may still send the old link message.
         if (result.startsWith("Phone linked")) {
+          invitation = typeof message.invitation === "string" ? message.invitation : "";
           const shared = sharing();
           show({ title: "Phone linked", tone: "success", finished: true, offerShare: !shared,
             details: [shared ? "On your phone: Account devices → Shared terminals" : "This terminal is still private."],
@@ -94,6 +112,7 @@ export function deviceDialog(ctx: ExtensionCommandContext, active: { origin: str
       } else if (typeof qr === "string") {
         show({ title: "1/3 · On your phone, tap Scan QR code", details: [origin], qr: renderQR(qr) });
       } else {
+        if (typeof phone === "string") phoneID = phone;
         show({ title: confirm ? "3/3 · Confirm here in Pi" : "2/3 · Compare with your phone",
           details: [`@${username} (#${account})`, `Computer ${computer} • Phone ${phone}`, `Code: ${digits}`],
           prompt: confirm ? `If all details match, press ${enter} to link this phone`
@@ -134,7 +153,8 @@ export function deviceDialog(ctx: ExtensionCommandContext, active: { origin: str
         if (!visible) return;
         const confirm = kb.matches(data, "tui.select.confirm");
         if (page.finished) {
-          if (confirm) close(page.offerShare ? "share" : undefined);
+          if (confirm && page.offerShare) continueToShare();
+          else if (confirm && !pending) close();
           return;
         }
         if (!send || !client?.writable) return;

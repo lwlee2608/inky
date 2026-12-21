@@ -246,7 +246,11 @@ export function registerInky(pi: ExtensionAPI, helper: URL, connect = attach) {
         }
       }
       if (action === "pair" || action === "forget") {
-        const next = await deviceDialog(ctx, active, action === "forget", () => !!shared, close => { cancel = close; });
+        const before = phones;
+        const next = await deviceDialog(ctx, active, action === "forget", () => !!shared,
+          (invitation, id) => !supportsAdmission || phones.some(p => invitation ? p.invitation === invitation
+            : p.phone.slice(2, 10) === id && !before.some(old => old.invitation === p.invitation)),
+          close => { cancel = close; });
         if (!next || active !== session || shared) return;
       } else if (action !== "share") {
         return ctx.ui.notify("Run /inky to choose an action.", "warning");

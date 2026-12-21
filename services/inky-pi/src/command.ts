@@ -139,5 +139,5 @@ async function command(dir: string, origin: string, open: OpenStore, client: Soc
   state.account = account;
   state.pins = state.pins.filter(pin => pin.phone !== phone || pin.invitation === id);
   save();
-  send({ result: "Phone linked." });
+  send({ result: "Phone linked.", invitation: id });
 }

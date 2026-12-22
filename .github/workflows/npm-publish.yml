@@ -1,0 +1,134 @@
+name: CI and npm publish
+
+on:
+  push:
+    branches: [main]
+    tags: ['inky-pi-v*']
+    paths: ['services/inky-pi/**', '.github/workflows/npm-publish.yml']
+  pull_request:
+    branches: [main, 'integrate/**']
+    paths: ['services/inky-pi/**', '.github/workflows/npm-publish.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: services/inky-pi
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: services/inky-pi/package.json
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm check
+      - run: pnpm test
+      - name: Build and check the npm package
+        run: |
+          npm pack
+          npm publish ./*.tgz --ignore-scripts --access public --dry-run
+      - name: Start the packaged helper from node_modules
+        run: |
+          tmp=$(mktemp -d)
+          npm install --prefix "$tmp" --ignore-scripts --legacy-peer-deps --no-audit --no-fund ./*.tgz
+          cd "$tmp/node_modules/@lwlee2608/pi-inky"
+          test -f "$(node -p "require('./package.json').pi.extensions[0]")"
+          HOME="$tmp" INKY_ORIGIN=http://localhost node dist/helper.js &
+          helper=$!
+          trap 'kill "$helper" 2>/dev/null || true' EXIT
+          for _ in {1..40}; do
+            if [[ -S "$tmp/.inky/pi.sock" ]]; then exit 0; fi
+            kill -0 "$helper"
+            sleep 0.1
+          done
+          echo '::error::Inky helper did not open its socket'
+          exit 1
+      - uses: actions/upload-artifact@v7
+        if: startsWith(github.ref, 'refs/tags/inky-pi-v')
+        with:
+          name: pi-inky
+          path: services/inky-pi/*.tgz
+          if-no-files-found: error
+          overwrite: true
+
+  publish:
+    needs: check
+    if: startsWith(github.ref, 'refs/tags/inky-pi-v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+    concurrency:
+      group: npm-publish-inky-pi
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: pi-inky
+          path: services/inky-pi
+      - name: Check release tag and choose npm channel
+        run: |
+          expected="inky-pi-v$(node -p "require('./package.json').version")"
+          if [[ "$GITHUB_REF_NAME" != "$expected" ]]; then
+            echo "::error::Expected tag $expected, got $GITHUB_REF_NAME"
+            exit 1
+          fi
+          if git merge-base --is-ancestor HEAD origin/main; then
+            echo 'DIST_TAG=latest' >> "$GITHUB_ENV"
+          else
+            status=$?
+            [[ $status == 1 ]] || exit "$status"
+            echo 'DIST_TAG=next' >> "$GITHUB_ENV"
+          fi
+      - name: Check whether this version exists
+        id: version
+        run: |
+          node --input-type=module <<'NODE'
+          import { appendFileSync, readFileSync } from 'node:fs';
+          const { name, version } = JSON.parse(readFileSync('package.json', 'utf8'));
+          const url = 'https://registry.npmjs.org/' + name.replace('/', '%2F') + '/' + version;
+          const response = await fetch(url);
+          if (response.status === 404) {
+            appendFileSync(process.env.GITHUB_OUTPUT, 'publish=true\n');
+          } else if (response.ok && (await response.json()).version === version) {
+            console.log(name + '@' + version + ' already published; skipping');
+          } else {
+            throw new Error('Unexpected npm registry response: ' + response.status);
+          }
+          NODE
+      - name: Publish the checked tarball via npm trusted publishing
+        if: steps.version.outputs.publish == 'true'
+        run: npm publish ./*.tgz --ignore-scripts --access public --tag "$DIST_TAG"
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            echo "Release $GITHUB_REF_NAME already exists; skipping"
+          elif [[ "$DIST_TAG" == next ]]; then
+            gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --prerelease
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes
+          fi

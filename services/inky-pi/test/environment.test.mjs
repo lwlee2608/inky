@@ -32,6 +32,21 @@ test.afterEach(() => {
   process.execArgv = execArgv;
 });
 
+test("use hosted Inky by default and honor an explicit origin", () => {
+  for (const expected of ["https://inky-web-production.up.railway.app", origin]) {
+    process.env = expected === origin ? { INKY_ORIGIN: origin } : {};
+    const hooks = {};
+    let actual;
+    registerInky({
+      on(event, handler) { hooks[event] = handler; },
+      registerCommand() {},
+    }, import.meta.url, value => { actual = value; return { close() {} }; });
+    hooks.session_start();
+    assert.equal(actual, expected);
+    hooks.session_shutdown();
+  }
+});
+
 test("refuse invitations before opening the UI or spawning a helper if Pi records frames", async () => {
   let command;
   inky({ on() {}, registerCommand(_, options) { command = options.handler; } });

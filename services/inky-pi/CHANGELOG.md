@@ -1,0 +1,7 @@
+# Changelog
+
+## [0.1.0]
+
+- Link a phone to Pi with a QR code and choose which terminals to share.
+- Follow live replies and tool activity from a phone browser.
+- Approve one phone to send prompts, steer Pi, answer supported questions or stop a run.

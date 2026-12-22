@@ -73,7 +73,12 @@ function attach(origin: string, helper: URL, lost: () => void, receive: (frame: 
 }
 
 export default function inky(pi: ExtensionAPI) {
-  registerInky(pi, new URL("./helper.ts", import.meta.url));
+  const helper = import.meta.url.endsWith(".ts") ? "./helper.ts" : "./helper.js";
+  registerInky(pi, new URL(helper, import.meta.url));
+}
+
+function webOrigin() {
+  return process.env.INKY_ORIGIN ?? "https://inky-web-production.up.railway.app";
 }
 
 const supportsAdmission = VERSION === "1.10.0";
@@ -208,7 +213,8 @@ export function registerInky(pi: ExtensionAPI, helper: URL, connect = attach) {
     }
   }
   pi.on("session_start", () => {
-    if (!session && process.env.INKY_ORIGIN) session = connect(process.env.INKY_ORIGIN, helper, () => { phones = []; end(true); }, receive);
+    const origin = webOrigin();
+    if (!session && origin) session = connect(origin, helper, () => { phones = []; end(true); }, receive);
   });
   pi.on("session_shutdown", () => {
     end();
@@ -246,8 +252,8 @@ export function registerInky(pi: ExtensionAPI, helper: URL, connect = attach) {
     async handler(args, ctx) {
       let action: string | undefined = args.trim();
       if (action === "unshare") return stop(ctx);
-      if (ctx.mode !== "tui" || !process.env.INKY_ORIGIN) {
-        ctx.ui.notify("Set INKY_ORIGIN to your Inky web origin and run /inky in interactive Pi.", "error");
+      if (ctx.mode !== "tui") {
+        ctx.ui.notify("Run /inky in interactive Pi.", "error");
         return;
       }
       if (process.env.PI_TUI_DEBUG === "1" || process.env.PI_TUI_WRITE_LOG) {
@@ -255,8 +261,8 @@ export function registerInky(pi: ExtensionAPI, helper: URL, connect = attach) {
         return;
       }
       const active = session;
-      if (!active || active.origin !== process.env.INKY_ORIGIN) {
-        ctx.ui.notify("Restart Pi with your Inky origin.", "error");
+      if (!active || active.origin !== webOrigin()) {
+        ctx.ui.notify("Check INKY_ORIGIN and restart Pi.", "error");
         return;
       }
       if (!action) {

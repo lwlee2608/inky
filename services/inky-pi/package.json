@@ -1,10 +1,34 @@
 {
-  "name": "inky-pi",
-  "private": true,
+  "name": "@lwlee2608/pi-inky",
+  "version": "0.1.0",
+  "description": "Monitor and control the Pi coding agent from your phone. Follow live replies, send prompts, steer Pi and stop runs remotely.",
   "type": "module",
-  "pi": { "extensions": ["./src/index.ts"] },
+  "license": "MIT",
+  "author": "lwlee2608",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lwlee2608/inky.git",
+    "directory": "services/inky-pi"
+  },
+  "homepage": "https://inky-web-production.up.railway.app",
+  "keywords": [
+    "pi-package",
+    "pi-extension",
+    "pi-coding-agent",
+    "inky",
+    "remote-control",
+    "mobile",
+    "phone",
+    "remote-access",
+    "ai-agent"
+  ],
+  "files": ["dist/*.js", "CHANGELOG.md"],
+  "publishConfig": { "access": "public" },
+  "pi": { "extensions": ["./dist/index.js"] },
   "engines": { "node": ">=22.19.0" },
   "scripts": {
+    "build": "rm -rf dist && tsc --noEmit false --noEmitOnError --rewriteRelativeImportExtensions --rootDir src --outDir dist --removeComments",
+    "prepack": "npm run build",
     "check": "tsc --noEmit",
     "test": "node --test --test-timeout=10000 test/*.test.mjs"
   },

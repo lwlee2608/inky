@@ -1,0 +1,74 @@
+# Inky for Pi
+
+Follow a live [Pi](https://pi.dev) session from your phone. Read replies, check tool activity and switch
+between terminals. Give one phone control to send prompts, steer Pi or stop a run. Pi stays on your computer.
+
+## Install
+
+Use interactive Pi on macOS or Linux with Node.js 22.19 or later. **Phone control requires Pi 1.10.0.**
+On other Pi versions, Inky offers read-only access.
+
+```sh
+pi install npm:@lwlee2608/pi-inky
+```
+
+Start Pi or run `/reload` in an open session. Keep Pi open and your computer awake.
+
+## Link your phone
+
+1. On your phone, open [Inky](https://inky-web-production.up.railway.app/app) and sign in with GitHub.
+2. In Pi, run `/inky` and choose **Link a phone**.
+3. In Inky, tap **Scan QR code** and scan your terminal. The code expires after two minutes. Keep it private.
+4. Compare the GitHub account, both device IDs and all eight digits. If they match, tap **Link this computer**
+   on your phone, then press **Enter** in Pi. If anything differs, press **Esc**.
+
+## Share a terminal
+
+Each terminal starts private. **Online** means your computer is connected, not that a terminal is shared.
+
+1. Press **Enter** at **Phone linked**, or run `/inky` and choose **Share this terminal**.
+2. Choose **Read-only** for your first share. To grant control, match the phone ID to **This browser**
+   and approve that phone for up to 12 hours.
+3. On your phone, open **Shared terminals** and select the terminal. If it says **Untitled**, run
+   `/name Release checklist` in Pi to give it a name.
+
+**A phone with control can ask Pi to run commands and change files with your permissions.**
+Approve only a phone you trust. Press **F6** in Pi to withdraw control and keep read access.
+Run `/inky unshare` to stop all access to this terminal.
+
+With control, send a prompt while Pi is idle or steer it during a run. Tap **Stop** to interrupt the run.
+Stop does not undo changes. You can also answer questions from a compatible Ask User extension.
+Other dialogs stay at your desk.
+
+## Commands
+
+| In Pi | Action |
+| --- | --- |
+| `/inky` | Open the menu and check access. |
+| `/inky pair` | Link a phone browser. |
+| `/inky share` | Share this terminal or change access. |
+| `/inky unshare` | Stop access without a new scan next time. |
+| `/inky forget` | Unlink a phone from this computer. |
+
+## Privacy
+
+All linked phones can read a shared terminal, including phones you link later. They can see up to 24 recent
+messages, even from before the share, plus tool status, supported questions and previews. Check for sensitive
+text first. Inky omits model reasoning, raw tool arguments and tool results.
+
+Inky stores device data in `~/.inky` and uses the OS credential store when available. Linked browsers can see
+your computer name even when no terminal is shared. The relay sees account and device IDs, traffic sizes and
+times, but not chat or commands. Use only a web app you trust: it can read decrypted messages.
+
+## Troubleshooting
+
+- **No terminal on the phone:** Run `/inky share` in the right terminal. Reload, exit and session changes end a share.
+- **No camera or expired code:** Allow camera access in your phone browser and run `/inky pair` again.
+- **Phone no longer linked:** Use the same browser as before. On iPhone, Safari and the home-screen app need separate links.
+- **Connection lost:** Check chat before you resend a prompt. Pi may already have acted on it.
+- **Lost phone:** Use **Account devices → Remove** from another browser. Sign-out alone does not revoke access.
+
+To use another trusted Inky server, set `INKY_ORIGIN` to its HTTPS origin without a path or trailing slash.
+Close all Pi sessions first. Restart Pi and open the same address on your phone.
+
+To uninstall, run `pi remove npm:@lwlee2608/pi-inky`.

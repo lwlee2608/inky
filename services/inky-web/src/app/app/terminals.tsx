@@ -146,10 +146,11 @@ function Controls({ share, submit, result, action, value, change, mobile }: {
           placeholder={running ? "Steer Pi…" : "Prompt Pi…"}
           className="block field-sizing-content max-h-33 min-h-9 w-full resize-none bg-transparent py-1.5 pl-3 text-base outline-none" />
       </label>
+      {/* Tab from the draft must reach Steer before Stop. */}
+      {(!running || !!draft.trim()) && <Button key={control.run} type="submit" size="icon" className={`${round} order-last`} aria-label={running ? "Steer" : "Send prompt"}
+        disabled={disabled || !validText(draft)}><ArrowUp /></Button>}
       {running && <Button key={`stop:${control.run}`} type="button" variant="secondary" size="icon" className={round} aria-label="Stop" disabled={disabled}
         onClick={() => void submit(control, { action: "stop" })}><Square className="size-3 fill-current" /></Button>}
-      {(!running || !!draft.trim()) && <Button key={control.run} type="submit" size="icon" className={round} aria-label={running ? "Steer" : "Send prompt"}
-        disabled={disabled || !validText(draft)}><ArrowUp /></Button>}
     </div>
   </form>;
 }

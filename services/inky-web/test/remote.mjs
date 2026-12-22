@@ -1474,6 +1474,8 @@ async function run(browser) {
   await text("Holding turn").waitFor();
   const editor = phone.getByRole("textbox", { name: /Steer Pi/ });
   await editor.fill("Change direction");
+  await editor.press("Tab");
+  assert(await button("Steer").evaluate(node => node === document.activeElement));
   await button("Steer").click();
   await phone.getByText("Waiting for the next turn…").waitFor();
   assert.equal(await text("Change direction").count(), 0);

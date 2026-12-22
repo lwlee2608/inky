@@ -75,25 +75,9 @@
     @apply flex items-center justify-center gap-3;
   }
 
-  .mascot path {
-    --inward: 1px;
-    transform: translateX(var(--inward));
-  }
-
-  .mascot .pinky {
-    --inward: -1px;
-  }
-
-  @keyframes glance {
-    0%, 11%, 25%, 34%, 50%, 61%, 75%, 84%, 100% { transform: translateX(var(--inward)); }
-    12%, 20%, 35%, 49%, 62%, 70%, 85%, 99% { transform: translateX(calc(-1 * var(--inward))); }
-    21%, 24% { transform: translateY(-2px); }
-    71%, 74% { transform: translateY(1px); }
-  }
-
   @media (prefers-reduced-motion: no-preference) {
     .mascot path {
-      animation: glance 20s steps(2) infinite;
+      transition: transform 160ms steps(2);
     }
 
     .session-art .signal {

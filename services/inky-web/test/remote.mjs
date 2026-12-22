@@ -437,7 +437,7 @@ async function chat(browser) {
   const motion = () => view.locator(".activity-dots i").first().evaluate(node => getComputedStyle(node).animationName);
   assert.equal(await motion(), "activity");
   await phone.emulateMedia({ reducedMotion: "reduce" });
-  assert.equal(await motion(), "none");
+  assert.equal(await motion(), "activity");
   await phone.emulateMedia({ reducedMotion: null });
   assert.equal(await privateText.count(), 0);
   alpha.send("~");

@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { ChevronLeft, Menu, Monitor, ScanLine, Smartphone, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { Share } from "@/lib/remote";
+import { Mascots } from "../mascots";
 import { useSwipe, type Navigation } from "./navigation";
 
 export type ComputerName = { label: string; suffix?: string };
@@ -51,7 +52,7 @@ export function Drawer({ mobile, nav: { screen, open }, children, actions, pair,
     </header>}
     <div className={mobile ? "grow space-y-5 p-5" : "contents"}>
       {mobile && pairing && <>
-        <div className="starfield h-24" aria-hidden />
+        <div className="starfield h-24" aria-hidden><Mascots size={56} /></div>
         <p>Signed in as <strong className="text-primary">@{username}</strong></p>
         {pair}
       </>}

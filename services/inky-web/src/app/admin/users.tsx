@@ -5,6 +5,7 @@ import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, Search } fr
 import { ErrorAlert } from "@/components/error-alert";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Mascot } from "../mascots";
 import { useForeground } from "../use-foreground";
 
 type User = {
@@ -45,6 +46,7 @@ function Metrics({ users, today }: { users: User[]; today: string }) {
           <dt className="text-[11px] font-semibold md:text-sm">{label}</dt>
           <dd className="my-1 font-display text-[34px] leading-[1.05] font-semibold tracking-[-0.035em] md:text-5xl">
             {count}
+            <Mascot size={50} />
           </dd>
           <dd className="text-[11px] text-muted-foreground md:text-xs">{hint}</dd>
         </div>

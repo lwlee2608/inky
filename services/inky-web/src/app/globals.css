@@ -72,10 +72,11 @@
   }
 
   .account-page .starfield {
-    background:
-      url("/inky.svg") calc(50% - 34px) center / 56px no-repeat,
-      url("/pinky.svg") calc(50% + 34px) center / 56px no-repeat,
-      url("/stars.svg") center / cover no-repeat;
+    @apply flex items-center justify-center gap-3;
+  }
+
+  .mascot path {
+    transition: transform 160ms steps(2);
   }
 
   @media (prefers-reduced-motion: no-preference) {
@@ -109,21 +110,19 @@
     color: var(--primary);
   }
 
-  @media (min-width: 851px) {
-    .activity-metric::after {
-      content: "";
-      position: absolute;
-      right: 10%;
-      top: calc(50% - 25px);
-      width: 50px;
-      height: 50px;
-      background: url("/inky.svg") center / contain no-repeat;
-    }
+  .activity-metric .mascot {
+    position: absolute;
+    right: 10%;
+    top: calc(50% - 25px);
+  }
 
-    .activity-metric:not(:nth-child(2))::after {
-      filter: grayscale(1);
-      opacity: 0.35;
-    }
+  .activity-metric:not(:nth-child(2)) .mascot {
+    filter: grayscale(1);
+    opacity: 0.35;
+  }
+
+  @media (width < 851px) {
+    .activity-metric .mascot { display: none; }
   }
 
   .activity-title::after {

@@ -1598,6 +1598,15 @@ async function run(browser) {
   await inView(button("Steer"));
   await inView(button("Stop"));
   assert(await atBottom());
+  for (const height of [304, 320, keyboard.height]) {
+    await phone.setViewportSize({ ...keyboard, height });
+    for (const draft of ["One\nTwo\nThree\nFour\nFive", "Too long\n".repeat(200)]) {
+      await editor.fill(draft);
+      await inView(editor);
+      assert(await readable(), `Reply hidden at ${height}px`);
+    }
+  }
+  await editor.fill("New direction");
   await phone.setViewportSize(keyboard);
   await inView(editor);
   await panel.evaluate(node => new Promise(resolve => {

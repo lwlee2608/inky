@@ -124,6 +124,11 @@
   line-height: 1.25;
 }
 
+/* The rest of the chat needs 15.75rem: header, messages, activity and one line of the reply. */
+.composer textarea {
+  max-height: clamp(2.25rem, 100cqh - 15.75rem, 8.25rem);
+}
+
 /* Leave room for a reply even with a multiline draft and a pending outcome. */
 @container (height < 19rem) {
   .mobile-chat > header {

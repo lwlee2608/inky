@@ -111,7 +111,7 @@ func (h *AuthHandler) account(c *gin.Context, user sqlc.User, err error) {
 		sessionError(c, err)
 		return
 	}
-	data := gin.H{"username": user.Username, "createdAt": user.CreatedAt, "admin": h.Auth.IsAdmin(user.GithubID)}
+	data := gin.H{"username": user.Username, "createdAt": user.CreatedAt}
 	if h.Pairing {
 		browser, key := sessionCookies(c)
 		view := h.Auth.View(browser, key, user.GithubID)

@@ -1584,6 +1584,15 @@ async function run(browser) {
   await editor.fill("New direction");
   await phone.setViewportSize({ ...keyboard, height: 190 });
   await checkCompactControls(phone);
+  const readable = () => panel.evaluate(node => {
+    const { paddingTop, paddingBottom, lineHeight } = getComputedStyle(node);
+    return node.clientHeight - parseFloat(paddingTop) - parseFloat(paddingBottom) >= parseFloat(lineHeight);
+  });
+  await chat.getByText("Working…", { exact: true }).waitFor();
+  assert(await readable());
+  await editor.fill("One\nTwo\nThree");
+  assert(await readable());
+  await editor.fill("New direction");
   await inView(button("Steer"));
   await inView(button("Stop"));
   assert(await atBottom());

@@ -1,15 +1,14 @@
 import { ArrowRight } from "lucide-react";
-import Image from "next/image";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
+import { Mascots } from "./mascots";
 import SessionArt from "./session-art";
 
 export default function LandingPage() {
   return (
     <main className="max-w-[790px] space-y-6 pt-[clamp(32px,7vh,80px)] text-center max-md:pb-9">
       <p className="flex items-center justify-center gap-[9px] font-display text-[30px] font-semibold tracking-[-0.035em]">
-        <Image src="/inky.svg" alt="" width={36} height={36} />
-        <Image src="/pinky.svg" alt="" width={36} height={36} /> Pi-Inky
+        <Mascots /> Pi-Inky
       </p>
       <h1 className="mx-auto mb-[22px] max-w-[18ch] text-[clamp(38px,6vw,72px)] leading-[1.02] text-balance">Your Pi sessions, on your phone</h1>
       <p className="mx-auto mb-7 max-w-[51ch] leading-[1.65] text-muted-foreground md:text-[17px]">

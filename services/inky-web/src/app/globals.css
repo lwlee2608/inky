@@ -73,7 +73,8 @@
 
   .account-page .starfield {
     background:
-      url("/inky.svg") center / auto 56% no-repeat,
+      url("/inky.svg") calc(50% - 34px) center / 56px no-repeat,
+      url("/pinky.svg") calc(50% + 34px) center / 56px no-repeat,
       url("/stars.svg") center / cover no-repeat;
   }
 

@@ -15,7 +15,8 @@ export default function AdminPage() {
       <header className="border-b-2">
         <div className="mx-auto flex h-16 max-w-6xl items-center gap-3 px-5">
           <a href="/" className="flex items-center gap-[9px] font-display text-[26px] font-semibold tracking-[-0.035em] md:text-[30px]">
-            <Image src="/inky.svg" alt="" width={36} height={36} /> Inky
+            <Image src="/inky.svg" alt="" width={36} height={36} />
+            <Image src="/pinky.svg" alt="" width={36} height={36} /> Inky
           </a>
           <span className="hidden text-sm text-muted-foreground sm:inline">/</span>
           <span className="hidden text-sm text-muted-foreground sm:inline">Admin console</span>

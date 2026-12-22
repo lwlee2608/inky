@@ -35,6 +35,7 @@ export function Mascot({ size, pinky = false }: { size: number; pinky?: boolean 
     }
 
     function lookAt(event: MouseEvent) {
+      if (event.detail === 0) return; // Keyboard activation has no pointer position.
       const { left, top, width, height } = pupils.ownerSVGElement!.getBoundingClientRect();
       if (!width) return;
       const dx = event.clientX - (left + width / 2);

@@ -34,7 +34,7 @@ function restore(panel: HTMLElement, mark: NonNullable<ReturnType<typeof bookmar
   panel.scrollTop += rect.top - bounds.top - y;
 }
 
-function Chat({ chat, hidden, mobile }: { chat: Conversation; hidden: boolean; mobile: boolean }) {
+function Chat({ chat, busy, hidden, mobile }: { chat: Conversation; busy: boolean; hidden: boolean; mobile: boolean }) {
   const panel = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
   const width = useRef(0);
@@ -83,6 +83,7 @@ function Chat({ chat, hidden, mobile }: { chat: Conversation; hidden: boolean; m
       <summary className="cursor-pointer py-3 text-sm text-muted-foreground">Tool details ({chat.tools.length})</summary>
       {tools}
     </details>);
+  const activity = mobile && !chat.waiting && (chat.activity ?? (busy && "Working"));
   return <section aria-label="Conversation" hidden={hidden} className="space-y-2 pt-2">
     {!mobile && notice}
     <div ref={panel} tabIndex={0} className="max-h-[50svh] overflow-y-auto rounded-md border bg-background p-3"
@@ -97,6 +98,9 @@ function Chat({ chat, hidden, mobile }: { chat: Conversation; hidden: boolean; m
       </div>
     </div>
     {chat.waiting && !chat.questionnaire && <p role="status" className="text-primary">Pi needs input at the desk.</p>}
+    {activity && <p role="status" className="flex items-center gap-3 pb-3 text-sm text-primary">
+      <span className="activity-dots" aria-hidden><i /><i /><i /></span>{activity}…
+    </p>}
     {!mobile && tools}
   </section>;
 }
@@ -225,7 +229,7 @@ function TerminalStream({ session, link, selected, select, draft, setDraft, nav,
     </div>
     {current && <div ref={viewport} className={nav ? "mobile-chat" : "space-y-1"} hidden={hidden} {...(nav && !reading ? swipe : {})}>
       {nav && <MobileChatHeader computer={computerName} current={current} open={nav.open} back={reading ? () => setOpened(undefined) : undefined} />}
-      {current.conversation ? <Chat chat={current.conversation} hidden={hidden || reading} mobile={!!nav} /> : <p role="status">Chat unavailable. Check Pi and the helper.</p>}
+      {current.conversation ? <Chat chat={current.conversation} busy={current.busy} hidden={hidden || reading} mobile={!!nav} /> : <p role="status">Chat unavailable. Check Pi and the helper.</p>}
       {nav && form && !reading && <Button className="mx-4 my-2 h-11" onClick={() => setOpened(form.id)}>View questions</Button>}
       {form && <Questions key={`${form.id}:${control?.id}`} form={form} hidden={!!nav && !reading}
         locked={!control || !!control.pending || result === "sending" || accepted}

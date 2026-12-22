@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { ChevronLeft, Menu, Monitor, ScanLine, Smartphone, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { status, type Share } from "@/lib/remote";
+import type { Share } from "@/lib/remote";
 import { useSwipe, type Navigation } from "./navigation";
 
 export type ComputerName = { label: string; suffix?: string };
@@ -9,7 +9,6 @@ export type ComputerName = { label: string; suffix?: string };
 export function MobileChatHeader({ computer, current, open, back }: {
   computer: ComputerName; current: Share; open: Navigation["open"]; back?: () => void;
 }) {
-  const label = status(current);
   return <header className="flex items-center gap-3 border-b bg-card p-2">
     {back ? <Button variant="ghost" className="h-11 px-2" onClick={back}><ChevronLeft /> Back</Button> :
       <Button variant="ghost" className="size-11" aria-label="Menu" onClick={() => open("drawer")}><Menu className="size-5" /></Button>}
@@ -24,7 +23,7 @@ export function MobileChatHeader({ computer, current, open, back }: {
       <p className="truncate font-medium"><bdi>{current.name}</bdi></p>
     </div>
     <div className="shrink-0 pr-2 text-right text-xs">
-      <p className="text-primary"><span className={label === "Idle" ? undefined : "motion-safe:animate-pulse"}>●</span> Live · {label}</p>
+      <p className="text-primary">● Live</p>
       <p>{current.control ? "Control approved" : "Read-only"}</p>
     </div>
   </header>;

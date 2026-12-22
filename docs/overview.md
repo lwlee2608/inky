@@ -57,7 +57,8 @@ Use ↑ and ↓ to move, Enter to select and Esc to cancel. The shortcuts `/inky
 ## Follow and direct a run
 
 - **Read:** See live replies, up to 24 recent user and assistant messages on the active branch, including text from
-  before sharing, and the last eight tool statuses. The status shows when Pi is **Thinking** or **Compacting**.
+  before sharing, and the last eight tool statuses. A line below the phone chat shows when Pi is
+  **Working**, **Thinking** or **Compacting**.
   Inky marks shortened history. It omits model reasoning, skill expansions, raw tool arguments and results.
   Check chat and previews for sensitive information before sharing.
 - **Prompt:** While Pi is idle, enter text and tap **Send prompt**. Pi sends it to the model as user input, not as

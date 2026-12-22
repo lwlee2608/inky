@@ -6,6 +6,12 @@ import { useSwipe, type Navigation } from "./navigation";
 
 export type ComputerName = { label: string; suffix?: string };
 
+// Control lasts 12 hours at most, so the time alone is clear.
+export function Deadline({ until }: { until: number }) {
+  const date = new Date(until);
+  return <>Control until <time dateTime={date.toISOString()}>{date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</time></>;
+}
+
 export function MobileChatHeader({ computer, current, open, back }: {
   computer: ComputerName; current: Share; open: Navigation["open"]; back?: () => void;
 }) {
@@ -24,7 +30,7 @@ export function MobileChatHeader({ computer, current, open, back }: {
     </div>
     <div className="shrink-0 pr-2 text-right text-xs">
       <p className="text-primary">● Live</p>
-      <p>{current.control ? "Control approved" : "Read-only"}</p>
+      <p>{current.control ? <Deadline until={current.control.until} /> : "Read-only"}</p>
     </div>
   </header>;
 }

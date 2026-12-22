@@ -753,7 +753,7 @@ async function prompt(browser) {
   await a.goto(`${origin}/app`);
   await select(a);
   await editor(a).waitFor();
-  const deadline = () => a.locator("form time").getAttribute("datetime");
+  const deadline = () => a.locator(".mobile-chat time").getAttribute("datetime");
   const original = await deadline();
   await editor(a).fill("Only for Target");
   const saved = () => a.evaluate(() => localStorage.getItem("inky:last-terminal"));
@@ -1051,7 +1051,7 @@ async function prompt(browser) {
   await approve();
   await desk.wait(/Settled 13 · Model requests 6/);
   await a.waitForFunction(prior => {
-    const current = document.querySelector("form time")?.dateTime;
+    const current = document.querySelector(".mobile-chat time")?.dateTime;
     return current && current !== prior;
   }, priorDeadline);
   await idle(a);
@@ -1199,10 +1199,10 @@ async function inView(locator) {
 const keyboard = { width: 390, height: 344 };
 
 async function checkCompactControls(phone) {
-  await inView(phone.getByText("Control approved", { exact: true }));
+  await inView(phone.getByText(/^Control until/));
   const chat = phone.locator(".mobile-chat:visible");
   assert(await chat.evaluate(node => node.scrollTop === 0 && node.scrollHeight <= node.clientHeight));
-  for (const control of await chat.locator("form textarea, form button:enabled, form time, form p").all()) await inView(control);
+  for (const control of await chat.locator("form textarea, form button:enabled, form p").all()) await inView(control);
 }
 
 async function checkAnswers({ desk, phone, button, chat, form, login, pair }) {
@@ -1474,6 +1474,8 @@ async function run(browser) {
   await text("Holding turn").waitFor();
   const editor = phone.getByRole("textbox", { name: /Steer Pi/ });
   await editor.fill("Change direction");
+  await editor.press("Tab");
+  assert(await button("Steer").evaluate(node => node === document.activeElement));
   await button("Steer").click();
   await phone.getByText("Waiting for the next turn…").waitFor();
   assert.equal(await text("Change direction").count(), 0);
@@ -1572,7 +1574,7 @@ async function run(browser) {
   await phone.setViewportSize(keyboard);
   await inView(prompt);
   await inView(button("Send prompt"));
-  await inView(phone.getByText("Control approved"));
+  await inView(phone.getByText(/^Control until/));
   assert(await atBottom());
   await prompt.fill("One\nTwo\nThree");
   await inView(prompt);
@@ -1596,6 +1598,15 @@ async function run(browser) {
   await inView(button("Steer"));
   await inView(button("Stop"));
   assert(await atBottom());
+  for (const height of [304, 320, keyboard.height]) {
+    await phone.setViewportSize({ ...keyboard, height });
+    for (const draft of ["One\nTwo\nThree\nFour\nFive", "Too long\n".repeat(200)]) {
+      await editor.fill(draft);
+      await inView(editor);
+      assert(await readable(), `Reply hidden at ${height}px`);
+    }
+  }
+  await editor.fill("New direction");
   await phone.setViewportSize(keyboard);
   await inView(editor);
   await panel.evaluate(node => new Promise(resolve => {

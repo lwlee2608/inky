@@ -1,10 +1,11 @@
+import { ArrowUp, Square } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Link } from "@/lib/devices";
 import { follow, status, validText, type Conversation, type Share, type Submit } from "@/lib/remote";
 import type { Action, Outcome } from "@/lib/prompt-result";
 import { Button } from "@/components/ui/button";
 import Questions from "./questions";
-import { MobileChatHeader, type ComputerName } from "./mobile";
+import { Deadline, MobileChatHeader, type ComputerName } from "./mobile";
 import Reply from "./reply";
 import { useChatViewport, useSwipe, type Navigation } from "./navigation";
 import type { Session } from "@/lib/scan";
@@ -120,10 +121,8 @@ function outcome(result: Outcome, action: Action = "prompt", pending?: string) {
     uncertain: "Command outcome uncertain. Check chat before sending again.",
   }[result];
 }
-function Deadline({ until }: { until: number }) {
-  const date = new Date(until);
-  return <span className="text-xs text-muted-foreground">Control until <time dateTime={date.toISOString()}>{date.toLocaleString()}</time></span>;
-}
+// Extend the touch target to 44px without a larger button.
+const round = "relative rounded-full after:absolute after:-inset-1";
 export type Draft = { grant: string; text: string; request?: string };
 function Controls({ share, submit, result, action, value, change, mobile }: {
   mobile: boolean; share: Share; submit: Submit; result?: Outcome; action?: Action; value?: Draft;
@@ -139,19 +138,20 @@ function Controls({ share, submit, result, action, value, change, mobile }: {
     const request = await submit(control, { action: running ? "steer" : "prompt", text: draft });
     if (request) change(previous => previous === value ? { ...value, request } : previous);
   }}>
-    <label className="block"><span className={mobile ? "sr-only" : undefined}>{running ? "Steer Pi on the next turn" : "Prompt Pi"}</span>
-      <textarea value={draft} onChange={event => change({ grant: control.id, text: event.target.value })} rows={mobile ? 1 : 3}
-        placeholder={mobile ? (running ? "Steer Pi…" : "Prompt Pi…") : undefined}
-        className="block w-full rounded-md border bg-background p-2 text-base md:mt-1" />
-    </label>
-    {!!draft.trim() && !validText(draft) && <p>Use a shorter prompt without control characters.</p>}
-    <div className={mobile ? "contents" : "flex flex-wrap items-center gap-2"}>
-      <Button key={control.run} type="submit" disabled={disabled || !validText(draft)}>{running ? "Steer" : "Send prompt"}</Button>
-      {running && <Button key={`stop:${control.run}`} type="button" variant="destructive" disabled={disabled}
-        onClick={() => void submit(control, { action: "stop" })}>Stop</Button>}
-      <Deadline until={control.until} />
-    </div>
     {result && <p role="status">{outcome(result, action, control.pending)}</p>}
+    {!!draft.trim() && !validText(draft) && <p>Use a shorter prompt without control characters.</p>}
+    <div className="flex items-end gap-2 rounded-3xl border bg-background p-1 has-[textarea:focus-visible]:border-ring">
+      <label className="min-w-0 flex-1"><span className="sr-only">{running ? "Steer Pi on the next turn" : "Prompt Pi"}</span>
+        <textarea value={draft} onChange={event => change({ grant: control.id, text: event.target.value })} rows={1}
+          placeholder={running ? "Steer Pi…" : "Prompt Pi…"}
+          className="block field-sizing-content max-h-33 min-h-9 w-full resize-none bg-transparent py-1.5 pl-3 text-base outline-none" />
+      </label>
+      {/* Tab from the draft must reach Steer before Stop. */}
+      {(!running || !!draft.trim()) && <Button key={control.run} type="submit" size="icon" className={`${round} order-last`} aria-label={running ? "Steer" : "Send prompt"}
+        disabled={disabled || !validText(draft)}><ArrowUp /></Button>}
+      {running && <Button key={`stop:${control.run}`} type="button" variant="secondary" size="icon" className={round} aria-label="Stop" disabled={disabled}
+        onClick={() => void submit(control, { action: "stop" })}><Square className="size-3 fill-current" /></Button>}
+    </div>
   </form>;
 }
 
@@ -213,7 +213,7 @@ function TerminalStream({ session, link, selected, select, draft, setDraft, nav,
       <p>No shared terminals.</p>
       <p>In Pi, run <code className="text-primary">/inky</code> and choose <strong>Share this terminal</strong>.</p>
     </> : <>
-      {!nav && <h3 className="font-medium">Shared terminals{current && !current.control && " · Read-only"}</h3>}
+      {!nav && <h3 className="font-medium">Shared terminals{current && <span className="font-normal text-muted-foreground"> · {current.control ? <Deadline until={current.control.until} /> : "Read-only"}</span>}</h3>}
       <ul className="space-y-1">{shares.map(share => <li key={share.id}>
         <button type="button" aria-pressed={share.id === selected} onClick={() => select(!nav && share.id === selected ? undefined : share.id)}
           className="flex min-h-11 w-full items-center justify-between gap-2 rounded-md border px-2 text-left hover:bg-muted aria-pressed:border-primary aria-pressed:bg-muted">
@@ -234,11 +234,8 @@ function TerminalStream({ session, link, selected, select, draft, setDraft, nav,
       {form && <Questions key={`${form.id}:${control?.id}`} form={form} hidden={!!nav && !reading}
         locked={!control || !!control.pending || result === "sending" || accepted}
         respond={control && submit ? response => void submit(control, { action: "answer", questionnaire: form.id, response }) : undefined} />}
-      {form && control && <>
-        <Deadline until={control.until} />
-        {result && <p role="status">{result === "answered" && !accepted
-          ? "Pi accepted the previous response." : outcome(result, action, control.pending)}</p>}
-      </>}
+      {form && control && result && <p role="status">{result === "answered" && !accepted
+        ? "Pi accepted the previous response." : outcome(result, action, control.pending)}</p>}
       {!form && current?.control && submit && <Controls key={current.control.id} mobile={!!nav} share={current} submit={submit} result={result} action={action}
         value={draft?.grant === current.control.id ? draft : undefined} change={setDraft} />}
     </div>}

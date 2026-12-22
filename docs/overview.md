@@ -61,11 +61,11 @@ Use ↑ and ↓ to move, Enter to select and Esc to cancel. The shortcuts `/inky
   **Working**, **Thinking** or **Compacting**.
   Inky marks shortened history. It omits model reasoning, skill expansions, raw tool arguments and results.
   Check chat and previews for sensitive information before sharing.
-- **Prompt:** While Pi is idle, enter text and tap **Send prompt**. Pi sends it to the model as user input, not as
+- **Prompt:** While Pi is idle, enter text and tap **↑**. Pi sends it to the model as user input, not as
   a slash command. Phone prompts bypass desk input hooks. A virtual model router may treat one as a continuation.
-- **Steer:** While Pi runs, send a change of direction. Wait for **Steer accepted** at the next turn boundary.
+- **Steer:** While Pi runs, enter a change of direction and tap **↑**. Wait for **Steer accepted** at the next turn boundary.
   If Pi cannot take it in time, check the run before trying again.
-- **Stop:** Interrupt the current run. This does not undo work. Inky can refuse a command during compaction,
+- **Stop:** Tap **■** to interrupt the current run. This does not undo work. Inky can refuse a command during compaction,
   a blocking dialog, or when desk drafts or queued text are at risk. After a desk steer or follow-up, use Escape
   at the desk instead. Pi does not expose all queued extension messages. Let Pi process them before using Stop.
   Use one device at a time to start a run and wait for desk commands and cleanup to finish. See the

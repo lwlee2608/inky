@@ -120,6 +120,7 @@ Close the drawer to keep the current chat.
 ```text
 ┌────────────────────────────────┐
 │ [Menu]    Laptop / A12  ● Live │
+│            Control until 21:00 │
 ├────────────────────────────────┤
 │             You: Run the tests │
 │                                │
@@ -128,12 +129,11 @@ Close the drawer to keep the current chat.
 │ All 12 tests passed.           │
 │                                │
 ├────────────────────────────────┤
-│ ✓ Control approved             │
-│ [Prompt Pi…]     [Send prompt] │
+│ (Prompt Pi…                 ↑) │
 └────────────────────────────────┘
 ```
 
-- **Pi at work:** Replace Send prompt with Steer and Stop.
+- **Pi at work:** Show **■** to stop. Show **↑** to steer once there is text.
 - **Ask User:** Replace the prompt with **View questions**. Open the questionnaire in a full-screen view.
 - **Read-only:** Let readers view questions and previews, but not edit, submit or cancel.
 

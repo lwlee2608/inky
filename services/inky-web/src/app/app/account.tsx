@@ -1,6 +1,6 @@
 "use client";
 
-import { LogOut, Users } from "lucide-react";
+import { LogOut } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ErrorAlert } from "@/components/error-alert";
 import { useLayoutEffect, useState, useSyncExternalStore } from "react";
@@ -8,7 +8,7 @@ import { useForeground } from "../use-foreground";
 import Scanner from "./scanner";
 import { forgetOnLogout } from "./navigation";
 
-type User = { username: string; createdAt: string; admin: boolean; pairing?: { view: string; account: string } };
+type User = { username: string; createdAt: string; pairing?: { view: string; account: string } };
 
 const failureKey = "inky:logout-failed";
 const narrow = "(width < 48rem)";
@@ -68,11 +68,6 @@ export default function Account() {
   const fullScreen = mobile && !!user?.pairing && !signingOut;
   const actions = (
     <>
-      {user?.admin && (
-        <Button size="lg" className="w-full" asChild>
-          <a href="/admin"><Users aria-hidden /> Admin console</a>
-        </Button>
-      )}
       {loadError && <ErrorAlert message={loadError} retry="/app" />}
       {logoutFailed && <ErrorAlert message="Could not sign out. Please try again." />}
       {!checking && (

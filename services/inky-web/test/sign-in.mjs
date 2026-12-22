@@ -112,7 +112,6 @@ try {
   await account("before-rename");
   assert((await context.cookies(origin)).some((cookie) => cookie.value === session.value));
   console.log("Monday 21:00 UTC: two visits counted once. Tuesday 09:00 UTC: returned and reopened with the same session");
-  assert.equal(await admin.count(), 0);
   await denied(403);
   await page.goto(`${origin}/admin`);
   await page.getByText("Access denied.", { exact: false }).waitFor();
@@ -141,7 +140,8 @@ try {
   await accountTab.goto(`${origin}/app`);
   await accountTab.getByText("@operator", { exact: true }).waitFor();
   await fixture("later");
-  await admin.click();
+  assert.equal(await admin.count(), 0);
+  await page.goto(`${origin}/admin`);
   const search = page.getByRole("searchbox");
   await search.fill("operator");
   await page.evaluate(() => window.dispatchEvent(new FocusEvent("blur")));
@@ -207,7 +207,6 @@ try {
     });
   }
   assert.equal(await page.getByRole("table").count(), 0);
-  assert.equal(await accountTab.getByRole("link", { name: "Admin console" }).count(), 0);
   await accountTab.getByText("@after-rename", { exact: true }).waitFor();
   await accountTab.getByText("2026-01-05", { exact: true }).waitFor();
   console.log("Focus without visibility change rechecked both views; delayed admin results discarded");

@@ -33,7 +33,7 @@ test.afterEach(() => {
 });
 
 test("use hosted Inky by default and honor an explicit origin", () => {
-  for (const expected of ["https://inky-web-production.up.railway.app", origin]) {
+  for (const expected of ["https://piinky.dev", origin]) {
     process.env = expected === origin ? { INKY_ORIGIN: origin } : {};
     const hooks = {};
     let actual;

@@ -1,6 +1,6 @@
 {
   "name": "@lwlee2608/pi-inky",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Monitor and control the Pi coding agent from your phone. Follow live replies, send prompts, steer Pi and stop runs remotely.",
   "type": "module",
   "license": "MIT",
@@ -10,7 +10,7 @@
     "url": "git+https://github.com/lwlee2608/inky.git",
     "directory": "services/inky-pi"
   },
-  "homepage": "https://inky-web-production.up.railway.app",
+  "homepage": "https://piinky.dev",
   "keywords": [
     "pi-package",
     "pi-extension",

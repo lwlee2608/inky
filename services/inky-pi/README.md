@@ -16,7 +16,7 @@ Start Pi or run `/reload` in an open session. Keep Pi open and your computer awa
 
 ## Link your phone
 
-1. On your phone, open [Inky](https://inky-web-production.up.railway.app/app) and sign in with GitHub.
+1. On your phone, open [Inky](https://piinky.dev/app) and sign in with GitHub.
 2. In Pi, run `/inky` and choose **Link a phone**.
 3. In Inky, tap **Scan QR code** and scan your terminal. The code expires after two minutes. Keep it private.
 4. Compare the GitHub account, both device IDs and all eight digits. If they match, tap **Link this computer**

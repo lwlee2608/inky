@@ -78,7 +78,7 @@ export default function inky(pi: ExtensionAPI) {
 }
 
 function webOrigin() {
-  return process.env.INKY_ORIGIN ?? "https://inky-web-production.up.railway.app";
+  return process.env.INKY_ORIGIN ?? "https://piinky.dev";
 }
 
 const supportsAdmission = VERSION === "1.10.0";

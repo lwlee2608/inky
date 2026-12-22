@@ -128,6 +128,10 @@ export default function fixture(pi: ExtensionAPI) {
         const thinking = { type: "thinking" as const, thinking: "Private thinking" };
         message.content.push(thinking);
         stream.push({ type: "thinking_start", contentIndex: 0, partial: message });
+        if (prompt.includes("Hold thinking")) {
+          await new Promise<void>(resolve => { release = resolve; });
+          release = undefined;
+        }
         stream.push({ type: "thinking_end", contentIndex: 0, content: thinking.thinking, partial: message });
         const text = { type: "text" as const, text: "" };
         message.content.push(text);
@@ -229,6 +233,10 @@ export default function fixture(pi: ExtensionAPI) {
     async handler(_, ctx) { testEscape = true; ctx.ui.notify("Escape test ready"); },
   });
   registerInky(pi, new URL("./helper.mjs", import.meta.url));
+  pi.on("session_before_compact", async (_, ctx) => {
+    await pause(ctx, "Holding compaction");
+    return { cancel: true };
+  });
   pi.on("agent_settled", async (_, ctx) => {
     if (checkCleanup) {
       checkCleanup = false;

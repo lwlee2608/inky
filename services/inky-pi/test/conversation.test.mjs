@@ -153,17 +153,39 @@ test("skill-like placeholders remain visible but malformed skill tags stay priva
   assert.deepEqual(messages.slice(2), Array(5).fill("[Skill invocation]"));
 });
 
-test("hidden message events never schedule chat work", () => {
+test("hidden message events schedule work only when thinking starts or ends", () => {
   const f = fixture();
   const message = { role: "assistant", content: [{ type: "thinking", thinking: "private" }] };
-  for (const type of ["thinking_start", "thinking_delta", "thinking_end", "toolcall_start", "toolcall_delta", "toolcall_end"]) {
-    f.emit("message_update", { assistantMessageEvent: { type }, message });
-  }
+  const update = type => f.emit("message_update", { assistantMessageEvent: { type }, message });
+  for (const type of ["thinking_start", "thinking_delta", "thinking_delta"]) update(type);
+  assert.equal(f.changes, 1);
+  assert.equal(f.read().activity, "Thinking");
+  assert(!JSON.stringify(f.read()).includes("private"));
+  for (const type of ["thinking_end", "toolcall_start", "toolcall_delta", "toolcall_end"]) update(type);
+  assert.equal(f.read().activity, undefined);
   f.emit("message_end", { message });
   f.emit("message_end", { message: { role: "toolResult" } });
-  assert.equal(f.changes, 0);
+  assert.equal(f.changes, 2);
   f.emit("message_update", { assistantMessageEvent: { type: "text_delta" }, message: { role: "assistant", content: [{ type: "text", text: "Hi" }] } });
-  assert.equal(f.changes, 1);
+  assert.equal(f.changes, 3);
+});
+
+test("activity clears after an interrupted thought and after compaction succeeds or fails", () => {
+  const f = fixture();
+  const message = { role: "assistant", content: [] };
+  const think = () => f.emit("message_update", { assistantMessageEvent: { type: "thinking_start" }, message });
+  for (const [name, event] of [["message_end", { message }], ["agent_settled"], ["agent_start"], ["session_tree"]]) {
+    think();
+    assert.equal(f.read().activity, "Thinking");
+    f.emit(name, event);
+    assert.equal(f.read().activity, undefined);
+  }
+  for (const end of ["session_compact", "session_compact_failed"]) {
+    f.emit("session_before_compact");
+    assert.equal(f.read().activity, "Compacting");
+    f.emit(end);
+    assert.equal(f.read().activity, undefined);
+  }
 });
 
 test("recent tool statuses survive runs and follow the active branch without raw tool or prompt data", () => {

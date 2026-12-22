@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, readdirSync } from "node:fs";
+import { copyFileSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -7,7 +7,9 @@ export function terminal(origin, name = "first", profile = name, askUserMode) {
   const root = process.env.INKY_TEST_HOME;
   if (!root) throw new Error("Start the fixture with make test-scan");
   const home = resolve(root, profile);
-  mkdirSync(home, { recursive: true });
+  mkdirSync(resolve(home, ".pi/agent"), { recursive: true });
+  // Let /compact run on the short fixture chat.
+  writeFileSync(resolve(home, ".pi/agent/settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 1 } }));
   const env = { HOME: home, PATH: process.env.PATH, TERM: "xterm-256color", INKY_ORIGIN: origin };
   const tmux = (...args) => execFileSync("tmux", ["-f", "/dev/null", "-S", `${root}/tmux`, ...args], {
     cwd: home, env, timeout: 3000, encoding: "utf8",

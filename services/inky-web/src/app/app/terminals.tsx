@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Link } from "@/lib/devices";
-import { follow, validText, type Conversation, type Share, type Submit } from "@/lib/remote";
+import { follow, status, validText, type Conversation, type Share, type Submit } from "@/lib/remote";
 import type { Action, Outcome } from "@/lib/prompt-result";
 import { Button } from "@/components/ui/button";
 import Questions from "./questions";
@@ -218,7 +218,7 @@ function TerminalStream({ session, link, selected, select, draft, setDraft, nav,
             <span className="font-mono text-xs text-muted-foreground">#{share.id.slice(0, 8)}</span>
           </span>
           {nav && <span className="shrink-0 text-xs text-primary">● Live{share.id === selected && " · Current"}</span>}
-          <span className={share.busy ? "text-primary" : "text-muted-foreground"}>{share.busy ? "Busy" : "Idle"}</span>
+          <span className={share.busy ? "text-primary" : "text-muted-foreground"}>{status(share)}</span>
         </button>
       </li>)}</ul>
     </>}

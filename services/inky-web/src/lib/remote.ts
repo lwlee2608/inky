@@ -13,11 +13,15 @@ export type Conversation = {
   messages: { id?: string; role: "user" | "assistant"; text: string }[];
   tools: { name: string; status: "Running" | "Done" | "Failed" | "Unfinished" }[];
   waiting: boolean;
+  activity?: "Thinking" | "Compacting";
   truncated: boolean;
 };
 export type Control = { id: string; until: number; run: string; issued: number; pending?: string; challenge?: string;
   active?: boolean; pendingAction?: Action; receipt?: Receipt };
 export type Share = { id: string; name: string; busy: boolean; conversation?: Conversation; control?: Control };
+export function status({ busy, conversation }: Share) {
+  return conversation?.activity ?? (busy ? "Busy" : "Idle");
+}
 type Snapshot = { shares: Share[]; hostname?: string };
 type Command = { action: "prompt" | "steer"; text: string } | { action: "stop" } |
   { action: "answer"; questionnaire: string; response: Response };
@@ -41,7 +45,7 @@ function valid(chat: Conversation) {
         q.options.length >= 2 && q.options.length <= 8 && q.options.every(o => typeof o.label === "string" &&
           optional(o.description) && optional(o.preview))))) return false;
   const ids = new Set<string>();
-  return typeof chat.waiting === "boolean" && typeof chat.truncated === "boolean" &&
+  return typeof chat.waiting === "boolean" && [undefined, "Thinking", "Compacting"].includes(chat.activity) && typeof chat.truncated === "boolean" &&
     Array.isArray(chat.messages) && chat.messages.length <= 24 && chat.messages.every(m => {
       if (m.id !== undefined) {
         if (typeof m.id !== "string" || !m.id || m.id.length > 36 || ids.has(m.id)) return false;

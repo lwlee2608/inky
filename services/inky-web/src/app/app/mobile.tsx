@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { ChevronLeft, Menu, Monitor, ScanLine, Smartphone, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import type { Share } from "@/lib/remote";
+import { status, type Share } from "@/lib/remote";
 import { useSwipe, type Navigation } from "./navigation";
 
 export type ComputerName = { label: string; suffix?: string };
@@ -23,7 +23,7 @@ export function MobileChatHeader({ computer, current, open, back }: {
       <p className="truncate font-medium"><bdi>{current.name}</bdi></p>
     </div>
     <div className="shrink-0 pr-2 text-right text-xs">
-      <p className="text-primary">● Live · {current.busy ? "Busy" : "Idle"}</p>
+      <p className="text-primary">● Live · {status(current)}</p>
       <p>{current.control ? "Control approved" : "Read-only"}</p>
     </div>
   </header>;

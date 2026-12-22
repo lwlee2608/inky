@@ -426,6 +426,17 @@ async function chat(browser) {
   assert(await gap() < 2);
   await phone.setViewportSize(mobile.viewport);
   console.log("chat: collapsing tools to fit the panel resumed following the next reply");
+  await alpha.type("Hold thinking");
+  await phone.getByText(/Live · Thinking/).waitFor();
+  assert.equal(await privateText.count(), 0);
+  alpha.send("~");
+  await phone.getByText(/Live · Idle/).waitFor();
+  await alpha.type("/compact");
+  await alpha.wait(/Holding compaction/);
+  await phone.getByText(/Live · Compacting/).waitFor();
+  alpha.send("~");
+  await phone.getByText(/Live · Idle/).waitFor();
+  console.log("chat: status showed thinking without its text, then compaction, and returned to idle");
   assert.equal(await text("Pi needs input at the desk.").count(), 0);
   assert.equal(await privateText.count(), 0);
   await background();

@@ -654,7 +654,7 @@ async function restartPhone(browser, desk) {
 }
 
 async function recovery(browser, lost) {
-  const { login, fixture, signIn } = pairing(browser);
+  const { login, signIn } = pairing(browser);
   const page = await login("after-rename");
   const button = name => tap(page, name);
   await page.evaluate(() => {
@@ -682,11 +682,8 @@ async function recovery(browser, lost) {
   await devices(page);
   await button("Reset browser key and sign out").click();
   await page.waitForURL("**/login?error=device");
-  await fixture("admin");
   await signIn(page);
-  await page.getByRole("link", { name: "Admin console" }).waitFor();
-  await fixture("rename");
-  console.log("chat: unlinked browser removed a lost computer and signed out without a camera, reset an invalid key and retained admin navigation");
+  console.log("chat: unlinked browser removed a lost computer and signed out without a camera, then reset an invalid key and signed in again");
 }
 
 // Ignore the handshake. Input 1 is the command, input 2 is its confirmation.

@@ -55,8 +55,8 @@ The `.env` file is optional. If it exists but cannot be loaded, the server stops
 In `application.yml`, Adder requires `adminIDs` to be a string. Under `auth`, quote the entire value:
 `adminIDs: "42"` for one admin or `adminIDs: "42,99"` for two. Adder ignores an unquoted number.
 
-Sign in as a configured admin and open **Admin console** from `/app`. The server checks each list
-request. The console shows all accounts, including those with no visits. Times are UTC. A visible
+Sign in as a configured admin and go to `/admin` directly; `/app` does not link to it. The server checks
+each list request. The console shows all accounts, including those with no visits. Times are UTC. A visible
 app open or return updates the last visit. Each UTC day counts once per account. GitHub sign-in,
 background requests and the console itself do not count. Existing accounts start with no visits.
 

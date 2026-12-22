@@ -428,9 +428,15 @@ async function chat(browser) {
   console.log("chat: collapsing tools to fit the panel resumed following the next reply");
   await alpha.type("Hold thinking");
   await phone.getByText(/Live · Thinking/).waitFor();
+  const motion = () => phone.locator(".mobile-chat header").getByText("●", { exact: true }).evaluate(node => getComputedStyle(node).animationName);
+  assert.equal(await motion(), "pulse");
+  await phone.emulateMedia({ reducedMotion: "reduce" });
+  assert.equal(await motion(), "none");
+  await phone.emulateMedia({ reducedMotion: null });
   assert.equal(await privateText.count(), 0);
   alpha.send("~");
   await phone.getByText(/Live · Idle/).waitFor();
+  assert.equal(await motion(), "none");
   await alpha.type("/compact");
   await alpha.wait(/Holding compaction/);
   await phone.getByText(/Live · Compacting/).waitFor();

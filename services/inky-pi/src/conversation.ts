@@ -8,6 +8,7 @@ export interface Conversation {
   messages: { id: string; role: "user" | "assistant"; text: string }[];
   tools: { name: string; status: "Running" | "Done" | "Failed" | "Unfinished" }[];
   waiting: boolean;
+  activity?: "Thinking" | "Compacting";
   truncated: boolean;
 }
 
@@ -156,7 +157,7 @@ export function conversation(pi: ExtensionAPI, changed: () => void) {
     return next;
   }
   let partial: { id: string; message: Message } | undefined;
-  let waiting = false;
+  let waiting = false, thinking = false, compacting = false;
   let tools: LiveTool[] = [];
   // Children can outlive settlement or the eight visible rows. Keep bounded
   // start markers (not arguments or results) until completion or a branch switch.
@@ -175,8 +176,15 @@ export function conversation(pi: ExtensionAPI, changed: () => void) {
       if (pendingResults.length > 8) pendingResults.shift();
     }
   });
+  // Thinking can stream many deltas. Only a change of state needs a flush.
+  function think(next: boolean) {
+    if (thinking === next) return;
+    thinking = next;
+    changed();
+  }
   function clear() {
     tools = [];
+    thinking = false;
     partial = undefined;
     changed();
   }
@@ -209,16 +217,20 @@ export function conversation(pi: ExtensionAPI, changed: () => void) {
   pi.on("session_tree", () => { children.length = 0; pendingResults.length = 0; clear(); });
   pi.on("agent_settled", () => {
     partial = undefined;
+    thinking = false;
     tools = tools.filter(item => item.tool.status !== "Running");
     changed();
   });
   pi.on("message_update", ({ message, assistantMessageEvent: event }) => {
-    if (message.role !== "assistant" || (event.type !== "text_delta" && event.type !== "text_end")) return;
+    if (message.role !== "assistant") return;
+    think(event.type === "thinking_start" || event.type === "thinking_delta");
+    if (event.type !== "text_delta" && event.type !== "text_end") return;
     partial = { id: partial && !ids.has(partial.message) ? partial.id : randomUUID(), message };
     changed();
   });
   pi.on("message_end", ({ message }) => {
     if (message.role === "assistant") {
+      think(false);
       if (!partial && !message.content?.some(block => block.type === "text")) return;
       // Later hooks may delay persistence. Keep the final object visible once,
       // even if a snapshot runs before Pi appends that same object to history.
@@ -234,6 +246,9 @@ export function conversation(pi: ExtensionAPI, changed: () => void) {
   pi.on("tool_execution_end", (event, ctx) => tool(event, event.isError ? "Failed" : "Done", ctx));
   pi.on("ui_prompt_start", () => { waiting = true; changed(); });
   pi.on("ui_prompt_end", () => { waiting = false; changed(); });
+  pi.on("session_before_compact", () => { compacting = true; changed(); });
+  pi.on("session_compact", () => { compacting = false; changed(); });
+  pi.on("session_compact_failed", () => { compacting = false; changed(); });
   pi.on("session_info_changed", changed);
   return (ctx: ExtensionContext, questionnaire?: Questionnaire): Conversation => {
     // Once saved, read the reply in branch order: a steer may already follow it.
@@ -251,6 +266,7 @@ export function conversation(pi: ExtensionAPI, changed: () => void) {
     // Reserve space for the entire live form, including previews, before chat.
     const form = waiting && questionnaire ? { questionnaire } : undefined;
     const remaining = 10300 - (form ? Buffer.byteLength(JSON.stringify(form)) : 0);
-    return { ...recent(ctx, tools, pendingResults, remaining, messageId, partial), waiting, ...form };
+    const activity = compacting ? "Compacting" : thinking ? "Thinking" : undefined;
+    return { ...recent(ctx, tools, pendingResults, remaining, messageId, partial), waiting, ...(activity && { activity }), ...form };
   };
 }

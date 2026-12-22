@@ -116,6 +116,12 @@ async function list(browser) {
   console.log("list: matching desk and phone IDs distinguished two unnamed shares, then two with the same name");
 }
 
+// The phone chat hides the terminal list but keeps its status up to date.
+async function idle(page) {
+  await page.locator(".mobile-chat header").waitFor();
+  await page.locator('[aria-pressed="true"]').filter({ hasText: "Idle" }).waitFor({ state: "attached" });
+}
+
 async function chat(browser) {
   const { fixture, login, pair, signIn, camera, compare, linked } = pairing(browser);
   await fixture("rename");
@@ -421,11 +427,28 @@ async function chat(browser) {
   assert.equal(await gap(), 0);
   await alpha.type("After collapse");
   await text("After collapse").waitFor();
-  await phone.getByText(/Live · Idle/).waitFor();
+  await idle(phone);
   assert(await panel.evaluate(node => node.scrollHeight > node.clientHeight));
   assert(await gap() < 2);
   await phone.setViewportSize(mobile.viewport);
   console.log("chat: collapsing tools to fit the panel resumed following the next reply");
+  await alpha.type("Hold thinking");
+  await text("Thinking…").waitFor();
+  const motion = () => view.locator(".activity-dots i").first().evaluate(node => getComputedStyle(node).animationName);
+  assert.equal(await motion(), "activity");
+  await phone.emulateMedia({ reducedMotion: "reduce" });
+  assert.equal(await motion(), "none");
+  await phone.emulateMedia({ reducedMotion: null });
+  assert.equal(await privateText.count(), 0);
+  alpha.send("~");
+  await idle(phone);
+  assert.equal(await view.locator(".activity-dots").count(), 0);
+  await alpha.type("/compact");
+  await alpha.wait(/Holding compaction/);
+  await text("Compacting…").waitFor();
+  alpha.send("~");
+  await idle(phone);
+  console.log("chat: status showed thinking without its text, then compaction, and returned to idle");
   assert.equal(await text("Pi needs input at the desk.").count(), 0);
   assert.equal(await privateText.count(), 0);
   await background();
@@ -859,7 +882,7 @@ async function prompt(browser) {
     const screen = await desk.wait(edited ? /Settled 3 · Model requests 1/ : /Settled 2 · Model requests 1/);
     assert(screen.includes("Local editor text"));
     await a.getByText(/Prompt rejected/).waitFor();
-    await a.getByText(/Live · Idle/).waitFor();
+    await idle(a);
     await observer.getByText("Another prompt is pending.").waitFor({ state: "hidden" });
     assert.equal(await observer.getByText(/Prompt started|Prompt rejected/).count(), 0);
     assert.equal(await editor(a).inputValue(), edited ? "Newer phone edit" : "Cancelled before model");
@@ -888,7 +911,7 @@ async function prompt(browser) {
   await interceptInput(a, 2, "disconnect");
   await submit("Lost at final delivery");
   await a.getByText(/outcome uncertain/).waitFor();
-  await a.getByText(/Live · Idle/).waitFor();
+  await idle(a);
   await desk.wait(/Settled 6 · Model requests 2/);
   assert.equal(await a.getByText("Lost at final delivery").count(), 0);
   assert.equal(await editor(a).inputValue(), "");
@@ -1031,7 +1054,7 @@ async function prompt(browser) {
     const current = document.querySelector("form time")?.dateTime;
     return current && current !== prior;
   }, priorDeadline);
-  await a.getByText(/Live · Idle/).waitFor();
+  await idle(a);
   await editor(a).waitFor();
   assert.equal(await editor(a).inputValue(), "");
   assert.equal(await chat.getByText("Do not restore across renewal").count(), 0);
@@ -1090,7 +1113,7 @@ async function prompt(browser) {
   await desk.type("Trigger delayed settlement");
   await desk.wait(/Holding settlement/);
   await chat.getByText("Trigger delayed settlement", { exact: true }).waitFor();
-  await a.getByText(/Live · Busy/).waitFor();
+  await chat.getByText("Working…", { exact: true }).waitFor();
   await editor(a).fill("Deferred phone prompt");
   assert(await a.getByRole("button", { name: "Send prompt" }).isDisabled());
   desk.send("-l", "~");
@@ -1357,7 +1380,7 @@ async function demo(browser) {
   await chat.getByText("Holding turn", { exact: true }).waitFor();
   desk.send("-l", "~");
   await chat.getByText("Holding turn until released").waitFor();
-  await phone.getByText(/Live · Idle/).waitFor();
+  await idle(phone);
   console.log("demo: followed a live reply on Demo; a second terminal stayed private");
 
   // Lose the connection after dispatching the confirmation but before the
@@ -1414,7 +1437,7 @@ async function demo(browser) {
   await desk.cancel();
   await tap(phone, "Scan QR code").waitFor({ timeout: 12000 });
   await linked(phone).waitFor({ state: "hidden" });
-  await reader.getByText(/Live · Idle/).waitFor();
+  await idle(reader);
   assert(await phone.evaluate(() => new Promise(resolve => {
     if (!window.claim) return resolve(false);
     const socket = new WebSocket("/api/v1/pair/remote");
@@ -1461,7 +1484,7 @@ async function run(browser) {
   const screen = await desk.wait(/Settled 1 · Model requests 2/);
   assert(screen.includes("Change direction"));
   await phone.reload();
-  await phone.getByText(/Live · Idle/).waitFor();
+  await idle(phone);
   await text("New direction taken").waitFor();
   assert.equal(await text("Change direction").count(), 1);
   console.log("run: one steer reached the next model turn, stayed in the same run and returned in chat after reload");
@@ -1495,7 +1518,7 @@ async function run(browser) {
   desk.send("-l", "~");
   await text("Preparing desk steer").waitFor();
   await desk.wait(/Settled 2 · Model requests 4/);
-  await phone.getByText(/Live · Idle/).waitFor();
+  await idle(phone);
   assert.equal(await text("Preparing desk steer").count(), 1);
   console.log("run: Stop refused during a later input hook and Pi took the desk steer once");
 
@@ -1521,7 +1544,7 @@ async function run(browser) {
   assert(await stopping.evaluate(node => node.isConnected));
   assert.equal(await text("Holding turn").count(), 1);
   assert.equal(await text("During Stop").count(), 1);
-  await phone.getByText(/Live · Idle/).waitFor();
+  await idle(phone);
   assert.equal(await phone.getByRole("textbox", { name: "Prompt Pi" }).inputValue(), "Keep phone draft");
   console.log("run: desk input during Stop ran once after settlement; the phone draft survived");
 
@@ -1543,7 +1566,7 @@ async function run(browser) {
 
   await desk.type("Run the tests");
   await chat.locator("strong").filter({ hasText: "All 12 tests passed." }).waitFor();
-  await phone.getByText(/Live · Idle/).waitFor();
+  await idle(phone);
   const top = () => panel.evaluate(node => node.scrollTop);
   await prompt.focus();
   await phone.setViewportSize(keyboard);
@@ -1561,6 +1584,15 @@ async function run(browser) {
   await editor.fill("New direction");
   await phone.setViewportSize({ ...keyboard, height: 190 });
   await checkCompactControls(phone);
+  const readable = () => panel.evaluate(node => {
+    const { paddingTop, paddingBottom, lineHeight } = getComputedStyle(node);
+    return node.clientHeight - parseFloat(paddingTop) - parseFloat(paddingBottom) >= parseFloat(lineHeight);
+  });
+  await chat.getByText("Working…", { exact: true }).waitFor();
+  assert(await readable());
+  await editor.fill("One\nTwo\nThree");
+  assert(await readable());
+  await editor.fill("New direction");
   await inView(button("Steer"));
   await inView(button("Stop"));
   assert(await atBottom());
@@ -1579,7 +1611,7 @@ async function run(browser) {
   assert(!await atBottom());
   assert.equal(await top(), 80);
   desk.send("-l", "~");
-  await phone.getByText(/Live · Idle/).waitFor();
+  await idle(phone);
   await latest.getByText("Holding turn until released", { exact: true }).waitFor();
   assert.equal(await top(), 80);
   console.log("run: keyboard and editor height changes preserved the bottom or earlier reading position during a streamed reply");
@@ -1626,7 +1658,7 @@ async function run(browser) {
   assert(streamId);
   desk.send("-l", "~");
   await latest.getByText(/Paragraph 479/).waitFor();
-  await phone.getByText(/Live · Idle/).waitFor();
+  await idle(phone);
   assert(await streamed.evaluate(node => node.isConnected));
   assert.equal(await latest.locator("..").getAttribute("data-message"), streamId);
   console.log("run: Pi saved the streamed reply under the same ID and React retained its row");

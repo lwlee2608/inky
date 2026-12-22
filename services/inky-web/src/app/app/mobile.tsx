@@ -23,7 +23,7 @@ export function MobileChatHeader({ computer, current, open, back }: {
       <p className="truncate font-medium"><bdi>{current.name}</bdi></p>
     </div>
     <div className="shrink-0 pr-2 text-right text-xs">
-      <p className="text-primary">● Live · {current.busy ? "Busy" : "Idle"}</p>
+      <p className="text-primary">● Live</p>
       <p>{current.control ? "Control approved" : "Read-only"}</p>
     </div>
   </header>;

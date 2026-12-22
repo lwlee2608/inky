@@ -1,5 +1,4 @@
-.env
-
-# Local data and config left behind by the service rename.
-/services/shellfinch-server/
-/services/shellfinch-web/
+.env*
+!.env.example
+*.pem
+/services/*/data/

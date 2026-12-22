@@ -75,11 +75,11 @@
     @apply flex items-center justify-center gap-3;
   }
 
-  @media (prefers-reduced-motion: no-preference) {
-    .mascot path {
-      transition: transform 160ms steps(2);
-    }
+  .mascot path {
+    transition: transform 160ms steps(2);
+  }
 
+  @media (prefers-reduced-motion: no-preference) {
     .session-art .signal {
       animation: session-pulse 2.8s steps(3) infinite backwards;
     }

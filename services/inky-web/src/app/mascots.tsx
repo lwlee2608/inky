@@ -11,7 +11,6 @@ export function Mascot({ size, pinky = false }: { size: number; pinky?: boolean 
 
   useEffect(() => {
     const pupils = eyes.current!;
-    const motion = matchMedia("(prefers-reduced-motion: no-preference)");
     let glance: Animation | undefined;
     let timer: number;
     let side = pinky ? -1 : 1;
@@ -35,16 +34,7 @@ export function Mascot({ size, pinky = false }: { size: number; pinky?: boolean 
       scheduleTurn();
     }
 
-    function reset() {
-      clearTimeout(timer);
-      glance?.cancel();
-      pupils.style.removeProperty("transform");
-      side = pinky ? -1 : 1;
-      if (motion.matches) scheduleTurn();
-    }
-
     function lookAt(event: MouseEvent) {
-      if (!motion.matches) return;
       const { left, top, width, height } = pupils.ownerSVGElement!.getBoundingClientRect();
       if (!width) return;
       const dx = event.clientX - (left + width / 2);
@@ -58,12 +48,10 @@ export function Mascot({ size, pinky = false }: { size: number; pinky?: boolean 
       glance = pupils.animate([pose, pose], 850);
     }
 
-    reset();
-    motion.addEventListener("change", reset);
+    scheduleTurn();
     window.addEventListener("click", lookAt, true);
     return () => {
       clearTimeout(timer);
-      motion.removeEventListener("change", reset);
       window.removeEventListener("click", lookAt, true);
       glance?.cancel();
     };

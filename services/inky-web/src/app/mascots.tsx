@@ -39,10 +39,10 @@ export function Mascot({ size, pinky = false }: { size: number; pinky?: boolean 
       if (!width) return;
       const dx = event.clientX - (left + width / 2);
       const dy = event.clientY - (top + height * 6.5 / 16);
-      // A 2×2 pupil can move 1 unit sideways and 1.5 vertically in a 4×5 eye.
-      const distance = Math.hypot(dx, dy) || 1;
-      const x = dx / distance;
-      const y = 1.5 * dy / distance - 0.5;
+      // Only centered pupils fit in the narrow top and bottom rows of each eye.
+      const vertical = Math.abs(dy) > Math.abs(dx);
+      const x = vertical ? 0 : Math.sign(dx);
+      const y = vertical ? 1.5 * Math.sign(dy) - 0.5 : -0.5;
       const pose = { transform: `translate(${x}px, ${y}px)` };
       glance?.cancel();
       glance = pupils.animate([pose, pose], 850);

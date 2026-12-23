@@ -4,7 +4,7 @@ Use Inky to leave a run at your desk, answer Pi on your phone and return to the 
 and the computer awake. Inky does not start a new Pi session or provide a remote shell.
 
 **Control lets the phone direct Pi to run commands and read or change files with your permissions.** Only approve a
-phone you trust. Keep the service private: a private GitHub repository does not restrict who can sign in.
+phone you trust. Anyone with a GitHub account can sign in. Each account sees only its own linked computers.
 
 ## Try it without credentials
 
@@ -44,8 +44,8 @@ phone cannot reconnect.
    The npm release `@lwlee2608/pi-ask-user@0.5.0` lacks the full questionnaire events and stays desk-only.
 3. Every terminal starts private. Optionally use `/name` to name this one. Run `/inky` and choose
    **Share this terminal**, or press Enter at **Phone linked**. Select **Read-only**
-   or match the phone ID to **This browser** in Inky and confirm control for up to 12 hours. The phone can be
-   offline when you approve it. Check the terminal's share ID, controller and deadline before leaving.
+   or match the phone ID to **This browser** under **Account devices** in Inky and confirm control for up to 12 hours.
+   The phone can be offline when you approve it. Check the terminal's share ID, controller and deadline before leaving.
 4. On the phone, open **Shared terminals**. Tap a terminal under the computer’s hostname. If two computers share
    a hostname, use the short device ID. If terminal names repeat, match the `#` ID. Tap another share to switch.
    **Every signed-in phone linked to this computer** can read this share, even if you link it later.
@@ -110,6 +110,8 @@ credential store where available. The browser keeps its private device key in In
 
 The browser and helper authenticate fresh encryption keys with their device keys and confirmed link. The relay
 can see account and device identities, traffic timing and sizes. It cannot see hostnames, terminal names, chat,
-questions or commands.
+questions or commands. The server stores GitHub usernames and IDs, device links, sign-up dates, last visits and
+active days. Admins can list usernames and visit data. Server logs record IP addresses, browser user agents and
+request times.
 **Trust the web app host:** its JavaScript can read decrypted text and use the browser's keys. Inky keeps no
 additional chat history. The browser tab stores an outstanding request ID to match a receipt, not command text.

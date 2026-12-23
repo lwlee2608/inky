@@ -28,6 +28,8 @@ but not prompt, steer or stop. If you installed Pi with npm, you can switch to 1
 npm install -g @earendil-works/pi-coding-agent@1.10.0
 ```
 
+Then quit and restart Pi. `/reload` does not change the version.
+
 ## Get started
 
 ![Link your phone, pick a terminal, then steer or stop Pi](https://raw.githubusercontent.com/lwlee2608/inky/main/services/inky-pi/assets/steps.png)

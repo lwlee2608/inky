@@ -10,6 +10,7 @@ send prompts, and steer or stop the Pi coding agent from your phone browser. Pi 
 - **End-to-end encrypted.** The relay cannot read your chat or commands. See [Privacy](#privacy) for the limits.
 - **Private by default.** You choose which terminals to share.
 - **You approve control at your desk.** It goes to one phone for up to 12 hours. Press **F6** to withdraw it.
+  Control currently needs Pi 1.10.0. See [Install](#install).
 
 ## Install
 
@@ -20,7 +21,12 @@ pi install npm:@lwlee2608/pi-inky
 Start Pi or run `/reload` in an open session. Keep Pi open and your computer awake.
 
 You need macOS or Linux, Node.js 22.19 or later and a GitHub account to sign in.
-**Phone control requires Pi 1.10.0.** On other Pi versions, Inky offers read-only access.
+**Phone control works only on Pi 1.10.0 for now.** On other versions, including the newer 1.11.0, phones can read
+but not prompt, steer or stop. If you installed Pi with npm, you can switch to 1.10.0:
+
+```sh
+npm install -g @earendil-works/pi-coding-agent@1.10.0
+```
 
 ## Get started
 

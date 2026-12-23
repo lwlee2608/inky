@@ -61,8 +61,8 @@ These actions need control. If you chose **Read-only**, run `/inky share` and ap
 Send a prompt while Pi is idle, or steer it during a run. Tap **Stop** to interrupt the run.
 Stop does not undo changes.
 
-Dialogs and questions from other extensions stay at your desk. The current npm release of `pi-ask-user` (0.5.0)
-does not support answers from the phone yet.
+Dialogs and questions from other extensions stay at your desk. The current npm release of
+`@lwlee2608/pi-ask-user` (0.5.0) does not support answers from the phone yet.
 
 Inky does not send notifications. To get an alert when Pi needs you, add
 [pi-notify](https://pi.dev/packages/@lwlee2608/pi-notify).

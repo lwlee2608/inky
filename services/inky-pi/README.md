@@ -59,7 +59,9 @@ npm install -g @earendil-works/pi-coding-agent@1.10.0
 These actions need control. If you chose **Read-only**, run `/inky share` and approve your phone first.
 
 Send a prompt while Pi is idle, or steer it during a run. Tap **Stop** to interrupt the run.
-Stop does not undo changes. Dialogs and questions from other extensions stay at your desk. The current npm release of `pi-ask-user` (0.5.0)
+Stop does not undo changes.
+
+Dialogs and questions from other extensions stay at your desk. The current npm release of `pi-ask-user` (0.5.0)
 does not support answers from the phone yet.
 
 Inky does not send notifications. To get an alert when Pi needs you, add

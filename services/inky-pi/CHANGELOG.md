@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.1.2]
+
+- Rewrite the README with screenshots, clearer privacy details and the Pi version that phone control needs.
+
 ## [0.1.1]
 
 - Connect to Inky at https://piinky.dev. Sign in and link your phone again at the new address.

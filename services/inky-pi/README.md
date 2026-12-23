@@ -56,6 +56,8 @@ npm install -g @earendil-works/pi-coding-agent@1.10.0
 > Approve only a phone you trust. Press **F6** in Pi to withdraw control and keep read access.
 > Run `/inky unshare` to stop all access to this terminal.
 
+These actions need control. If you chose **Read-only**, run `/inky share` and approve your phone first.
+
 Send a prompt while Pi is idle, or steer it during a run. Tap **Stop** to interrupt the run.
 Stop does not undo changes. You can also answer questions from a compatible Ask User extension.
 Other dialogs stay at your desk.

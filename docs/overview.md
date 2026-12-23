@@ -109,7 +109,8 @@ connects the terminals to the Go relay through one outbound connection. The help
 credential store where available. The browser keeps its private device key in IndexedDB. Keep both profiles safe.
 
 The browser and helper authenticate fresh encryption keys with their device keys and confirmed link. The relay
-can see account and device identities, traffic timing and sizes. It cannot see hostnames, terminal names, chat,
-questions or commands.
+can see account and device identities, IP addresses, traffic timing and sizes. It cannot see hostnames, terminal
+names, chat, questions or commands. The server stores GitHub usernames and IDs, device links, sign-up dates, last
+visits and active days. Admins can list usernames and visit data.
 **Trust the web app host:** its JavaScript can read decrypted text and use the browser's keys. Inky keeps no
 additional chat history. The browser tab stores an outstanding request ID to match a receipt, not command text.

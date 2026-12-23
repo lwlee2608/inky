@@ -81,7 +81,9 @@ Inky does not send notifications. To get an alert when Pi needs you, add
   messages, even from before the share, plus tool status, supported questions and previews. Check for sensitive
   text first.
 - **Never sent to a phone:** model reasoning, raw tool arguments and tool results.
-- **The relay sees** account and device IDs, traffic sizes and times, but not chat, commands or computer names.
+- **The Inky server stores** your GitHub username and ID, device IDs and links, sign-up date, last visit and number
+  of active days. The service operator can see these.
+- **The Inky server also sees** IP addresses, traffic sizes and times, but not chat, commands or computer names.
 - **The web app can read decrypted messages** in your phone browser. Use only a web app you trust.
 - **On your computer,** Inky stores device data in `~/.inky` and uses the OS credential store when available.
   Linked browsers can see your computer name even when no terminal is shared.

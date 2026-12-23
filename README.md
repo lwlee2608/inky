@@ -1,6 +1,7 @@
 # Inky
 
 [![npm](https://img.shields.io/npm/v/@lwlee2608/pi-inky)](https://www.npmjs.com/package/@lwlee2608/pi-inky)
+[![CI](https://github.com/lwlee2608/inky/actions/workflows/npm-publish.yml/badge.svg?branch=main)](https://github.com/lwlee2608/inky/actions/workflows/npm-publish.yml)
 [![MIT license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 **Leave your desk without leaving your [Pi](https://pi.dev) session.** Inky puts the Pi coding agent on your phone.

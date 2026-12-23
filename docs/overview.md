@@ -4,7 +4,7 @@ Use Inky to leave a run at your desk, answer Pi on your phone and return to the 
 and the computer awake. Inky does not start a new Pi session or provide a remote shell.
 
 **Control lets the phone direct Pi to run commands and read or change files with your permissions.** Only approve a
-phone you trust. Keep the service private: a private GitHub repository does not restrict who can sign in.
+phone you trust. Anyone with a GitHub account can sign in. Each account sees only its own linked computers.
 
 ## Try it without credentials
 

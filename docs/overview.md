@@ -44,8 +44,8 @@ phone cannot reconnect.
    The npm release `@lwlee2608/pi-ask-user@0.5.0` lacks the full questionnaire events and stays desk-only.
 3. Every terminal starts private. Optionally use `/name` to name this one. Run `/inky` and choose
    **Share this terminal**, or press Enter at **Phone linked**. Select **Read-only**
-   or match the phone ID to **This browser** in Inky and confirm control for up to 12 hours. The phone can be
-   offline when you approve it. Check the terminal's share ID, controller and deadline before leaving.
+   or match the phone ID to **This browser** under **Account devices** in Inky and confirm control for up to 12 hours.
+   The phone can be offline when you approve it. Check the terminal's share ID, controller and deadline before leaving.
 4. On the phone, open **Shared terminals**. Tap a terminal under the computer’s hostname. If two computers share
    a hostname, use the short device ID. If terminal names repeat, match the `#` ID. Tap another share to switch.
    **Every signed-in phone linked to this computer** can read this share, even if you link it later.

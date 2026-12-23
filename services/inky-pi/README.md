@@ -45,8 +45,8 @@ Then quit and restart Pi. `/reload` does not change the version.
 ### 2. Share a terminal
 
 1. Press **Enter** at **Phone linked**, or run `/inky` and choose **Share this terminal**.
-2. Choose **Read-only** for your first share. To grant control, match the phone ID to **This browser**
-   and approve that phone for up to 12 hours.
+2. Choose **Read-only** for your first share. To grant control, open **Account devices** on your phone, match the ID
+   next to **This browser** to the phone ID in Pi, and approve that phone for up to 12 hours.
 3. On your phone, open **Shared terminals** and select the terminal. If it says **Untitled**, run
    `/name Release checklist` in Pi to give it a name.
 

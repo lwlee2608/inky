@@ -104,7 +104,7 @@ bytes including selections and notes. Prompt and steer text have the same byte l
 
 ## What stays private
 
-The original Pi process keeps the session, files, tools and model credentials. One local helper per OS user
+The original Pi process keeps the session, files, tools and model credentials. One local helper per origin
 connects the terminals to the Go relay through one outbound connection. The helper uses `~/.inky` and the OS
 credential store where available. The browser keeps its private device key in IndexedDB. Keep both profiles safe.
 

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -13,10 +14,11 @@ export function local(origin: string) {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const stat = lstatSync(dir);
   if (!stat.isDirectory() || stat.uid !== process.getuid?.() || stat.mode & 0o077) throw new Error("Unsafe Inky directory");
-  const path = join(dir, "pi.sock");
+  const id = createHash("sha256").update(origin).digest("hex").slice(0, 16);
+  const path = join(dir, `${id}.sock`);
   // Node can silently truncate a Unix socket path outside the private directory.
   if (Buffer.byteLength(path) > 103) throw new Error("Inky socket path too long");
-  return { dir, path };
+  return { dir, path, lock: join(dir, `${id}.lock`) };
 }
 
 export function messages(socket: Socket, receive: (value: Record<string, unknown>) => void) {

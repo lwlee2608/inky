@@ -49,7 +49,7 @@ jobs:
           helper=$!
           trap 'kill "$helper" 2>/dev/null || true' EXIT
           for _ in {1..40}; do
-            if [[ -S "$tmp/.inky/pi.sock" ]]; then exit 0; fi
+            if compgen -G "$tmp/.inky/*.sock" >/dev/null; then exit 0; fi
             kill -0 "$helper"
             sleep 0.1
           done

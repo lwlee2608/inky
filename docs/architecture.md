@@ -83,12 +83,14 @@ All endpoints below start with `/api/v1`.
 | `POST /pair/devices`  | Phone     | List or remove devices                        |
 | `/auth/*`             | Phone     | GitHub sign-in, session and sign-out          |
 
-## One helper for all terminals
+## One helper per origin
+
+Pi sessions that use the same `INKY_ORIGIN` share one helper. It exits when its last session closes.
 
 ```text
 ┌─ Terminal A ─────┐
 │ Pi + extension   ├──┐
-└──────────────────┘  │   ~/.inky/pi.sock   ┌──────────┐   One WebSocket
+└──────────────────┘  │ ~/.inky/<hash>.sock ┌──────────┐   One WebSocket
                       ├────────────────────►│  Helper  ├──────────────────► Relay
 ┌─ Terminal B ─────┐  │     Unix socket     └──────────┘
 │ Pi + extension   ├──┘
@@ -98,7 +100,7 @@ All endpoints below start with `/api/v1`.
 | Component                | What it keeps                                   |
 | ------------------------ | ----------------------------------------------- |
 | Pi process               | Session, files, tools, model credentials        |
-| Helper (one per OS user) | Active shares and control grants                |
+| Helper (one per origin)  | Active shares and control grants                |
 | Relay                    | Account and device links, no chat history       |
 | Browser                  | Current view in memory, device key in IndexedDB |
 

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { fork } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { createConnection } from "node:net";
@@ -7,8 +8,7 @@ import test from "node:test";
 import { WebSocketServer } from "ws";
 import { messages } from "../src/local.ts";
 
-async function startHelper(t, script, args = [], execArgv = []) {
-  const home = mkdtempSync("/tmp/inky-runtime-");
+async function startHelper(t, script, args = [], execArgv = [], home = mkdtempSync("/tmp/inky-runtime-")) {
   const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
   const signal = AbortSignal.timeout(5000);
   t.after(() => {
@@ -23,7 +23,8 @@ async function startHelper(t, script, args = [], execArgv = []) {
   });
   t.after(() => helper.kill());
   await once(helper, "message", { signal });
-  const path = `${home}/.inky/pi.sock`;
+  const id = createHash("sha256").update(origin).digest("hex").slice(0, 16);
+  const path = `${home}/.inky/${id}.sock`;
   assert.equal(statSync(path).mode & 0o077, 0);
   function connect(role) {
     const socket = createConnection(path);
@@ -31,7 +32,7 @@ async function startHelper(t, script, args = [], execArgv = []) {
     messages(socket, message => socket.emit("reply", message))({ origin, role });
     return socket;
   }
-  return { helper, server, signal, connect };
+  return { home, helper, server, signal, connect };
 }
 
 test("helper discards an unused QR after sleep even if the socket stays open", async t => {
@@ -87,3 +88,27 @@ for (const stage of ["startup", "command"]) {
     assert.deepEqual(await exited, [0, null]);
   });
 }
+
+test("two origins under one home run side by side and exit on their own", async t => {
+  const first = await startHelper(t, "./delayed-store.mjs", ["Infinity"]);
+  const second = await startHelper(t, "./delayed-store.mjs", ["Infinity"], [], first.home);
+  async function online({ server, signal, connect }) {
+    const connected = once(server, "connection", { signal });
+    const session = connect("session");
+    await once(session, "reply", { signal });
+    const [peer] = await connected;
+    peer.send(JSON.stringify("A".repeat(26)));
+    await once(peer, "message", { signal });
+    peer.send(JSON.stringify("online"));
+    return { session, peer };
+  }
+  const a = await online(first);
+  const b = await online(second);
+  a.session.destroy();
+  assert.deepEqual(await once(first.helper, "exit", { signal: first.signal }), [0, null]);
+  b.peer.ping();
+  await once(b.peer, "pong", { signal: second.signal });
+  assert.equal(b.session.destroyed, false);
+  b.session.destroy();
+  assert.deepEqual(await once(second.helper, "exit", { signal: second.signal }), [0, null]);
+});

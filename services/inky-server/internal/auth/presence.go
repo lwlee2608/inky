@@ -48,7 +48,7 @@ func (s *Service) ConnectRemote(ctx context.Context, origin, computer string, ac
 	}, nil
 }
 
-// A helper needs committed invitations even when no phone has a live reader.
+// A bridge needs committed invitations even when no phone has a live reader.
 // Coalesce changes; take a fresh snapshot after subscribing, including on reconnect.
 func (s *Service) WatchLinks(computer, remote string) <-chan struct{} {
 	s.deviceMu.Lock()
@@ -98,7 +98,7 @@ func (s *Service) disconnect(computer string) {
 	}
 }
 
-// Reader belongs to one sign-in, one committed invitation and one live helper.
+// Reader belongs to one sign-in, one committed invitation and one live bridge.
 // Link changes and replacement cancel it under the same lock as admission.
 type Reader struct {
 	Remote string

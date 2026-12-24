@@ -1,6 +1,5 @@
 import { existsSync, lstatSync, unlinkSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
-import { join } from "node:path";
 import lockfile from "proper-lockfile";
 import { run } from "./command.ts";
 import { local, messages } from "./local.ts";
@@ -11,9 +10,9 @@ import { profile, profilePath, type OpenStore } from "./profile.ts";
 
 export function serve(open: OpenStore) {
   const origin = process.env.INKY_ORIGIN!;
-  const { dir, path } = local(origin);
+  const { dir, path, lock } = local(origin);
   // Racing launches must acquire ownership before cleaning up a crashed socket.
-  lockfile.lockSync(dir, { lockfilePath: join(dir, "scan.lock"), stale: 5000 });
+  lockfile.lockSync(dir, { lockfilePath: lock, stale: 5000 });
   if (lstatSync(path, { throwIfNoEntry: false })?.isSocket()) unlinkSync(path);
   process.umask(0o077);
   let idle = setTimeout(() => process.exit(), 5000);

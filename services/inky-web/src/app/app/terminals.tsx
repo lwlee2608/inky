@@ -229,7 +229,7 @@ function TerminalStream({ session, link, selected, select, draft, setDraft, nav,
     </div>
     {current && <div ref={viewport} className={nav ? "mobile-chat" : "space-y-1"} hidden={hidden} {...(nav && !reading ? swipe : {})}>
       {nav && <MobileChatHeader computer={computerName} current={current} open={nav.open} back={reading ? () => setOpened(undefined) : undefined} />}
-      {current.conversation ? <Chat chat={current.conversation} busy={current.busy} hidden={hidden || reading} mobile={!!nav} /> : <p role="status">Chat unavailable. Check Pi and the helper.</p>}
+      {current.conversation ? <Chat chat={current.conversation} busy={current.busy} hidden={hidden || reading} mobile={!!nav} /> : <p role="status">Chat unavailable. Check Pi and the bridge.</p>}
       {nav && form && !reading && <Button className="mx-4 my-2 h-11" onClick={() => setOpened(form.id)}>View questions</Button>}
       {form && <Questions key={`${form.id}:${control?.id}`} form={form} hidden={!!nav && !reading}
         locked={!control || !!control.pending || result === "sending" || accepted}

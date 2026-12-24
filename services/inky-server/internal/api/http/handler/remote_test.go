@@ -14,7 +14,7 @@ import (
 	"github.com/coder/websocket/wsjson"
 )
 
-func TestCongestedCloseResetsHelper(t *testing.T) {
+func TestCongestedCloseResetsBridge(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
@@ -29,21 +29,21 @@ func TestCongestedCloseResetsHelper(t *testing.T) {
 		time.Sleep(3 * time.Second)
 		synctest.Wait()
 		if ctx.Err() != context.Canceled {
-			t.Fatal("lost route close did not end the helper connection")
+			t.Fatal("lost route close did not end the bridge connection")
 		}
 	})
 }
 
-func TestBlockedHelperDispatch(t *testing.T) {
-	for _, event := range []string{"reader cancelled", "expiry", "helper disconnected"} {
+func TestBlockedBridgeDispatch(t *testing.T) {
+	for _, event := range []string{"reader cancelled", "expiry", "bridge disconnected"} {
 		t.Run(event, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				helper, disconnect := context.WithCancel(t.Context())
+				bridge, disconnect := context.WithCancel(t.Context())
 				defer disconnect()
 				reader, revoke := context.WithCancel(t.Context())
 				defer revoke()
 				// A nil socket is deliberate: reaching the socket fails the test.
-				h := relay{ctx: helper, writer: make(chan struct{}, 1)}
+				h := relay{ctx: bridge, writer: make(chan struct{}, 1)}
 				h.writer <- struct{}{}
 				allowed := true
 				done := make(chan error, 1)
@@ -53,14 +53,14 @@ func TestBlockedHelperDispatch(t *testing.T) {
 				synctest.Wait()
 				select {
 				case <-done:
-					t.Fatal("did not wait for the helper writer")
+					t.Fatal("did not wait for the bridge writer")
 				default:
 				}
 				switch event {
 				case "expiry":
 					allowed = false // the login can expire without cancelling the context
 					<-h.writer
-				case "helper disconnected":
+				case "bridge disconnected":
 					disconnect()
 				default:
 					revoke()

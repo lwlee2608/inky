@@ -26,7 +26,7 @@ export function terminal(origin, name = "first", profile = name, askUserMode) {
     for (let i = 0; i < 100; i++) {
       const screen = tmux("capture-pane", "-t", name, "-p");
       if (pattern.test(screen)) return screen;
-      status = screen.match(/Helper unavailable|Scan ended|No linked phones|Prepare QR code|Forget a phone|Restart Pi|Scan QR code|Approval still pending/)?.[0];
+      status = screen.match(/Inky Bridge unavailable|Scan ended|No linked phones|Prepare QR code|Forget a phone|Restart Pi|Scan QR code|Approval still pending/)?.[0];
       await sleep(80);
     }
     throw new Error(`Pi did not show ${pattern} (status: ${status})`);

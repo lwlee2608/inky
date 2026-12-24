@@ -232,7 +232,7 @@ export default function fixture(pi: ExtensionAPI) {
     description: "Hold cancellation cleanup so late input arrives before settlement",
     async handler(_, ctx) { testEscape = true; ctx.ui.notify("Escape test ready"); },
   });
-  registerInky(pi, new URL("./helper.mjs", import.meta.url));
+  registerInky(pi, new URL("./bridge.mjs", import.meta.url));
   pi.on("session_before_compact", async (_, ctx) => {
     await pause(ctx, "Holding compaction");
     return { cancel: true };

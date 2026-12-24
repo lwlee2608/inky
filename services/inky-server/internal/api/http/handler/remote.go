@@ -16,7 +16,7 @@ import (
 	"github.com/lwlee2608/inky/internal/auth"
 )
 
-// Each helper multiplexes its readers over its authenticated presence socket.
+// Each bridge multiplexes its readers over its authenticated presence socket.
 // No terminal fields exist in the relay protocol.
 type relay struct {
 	conn   *websocket.Conn
@@ -35,7 +35,7 @@ type packet struct {
 	WithHostname bool   `json:"withHostname,omitempty"`
 }
 
-// Bound the encoded fields before forwarding them over the shared helper socket.
+// Bound the encoded fields before forwarding them over the shared bridge socket.
 func (p packet) validProofSize() bool {
 	field := func(s string, size int) bool {
 		b, err := base64.StdEncoding.DecodeString(s)
@@ -70,7 +70,7 @@ func (h *relay) read() {
 }
 
 // A lost close leaves an authenticated reader and possibly a pending input
-// at the helper. Reset the presence lease if we cannot deliver the close.
+// at the bridge. Reset the presence lease if we cannot deliver the close.
 func (h *relay) closeRoute(id string) {
 	h.routes.Delete(id)
 	if h.send(gin.H{"id": id, "close": true}) != nil {
@@ -82,7 +82,7 @@ func (h *relay) send(frame any) error {
 	return h.dispatch(h.ctx, nil, frame)
 }
 
-// Serialize all helper writes before checking authorization. A cancelled
+// Serialize all bridge writes before checking authorization. A cancelled
 // reader must not wait behind another route and then send a stale confirmation.
 func (h *relay) dispatch(parent context.Context, live func() bool, frame any) error {
 	ctx, cancel := context.WithTimeout(parent, 3*time.Second)

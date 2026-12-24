@@ -50,7 +50,7 @@ export function deviceDialog(ctx: ExtensionCommandContext, active: { origin: str
     const wait = setInterval(() => {
       if (!active.ready && performance.now() < deadline) return;
       clearInterval(wait);
-      if (!active.ready) return show({ title: "Helper unavailable", tone: "warning", finished: true,
+      if (!active.ready) return show({ title: "Inky Bridge unavailable", tone: "warning", finished: true,
         details: ["Check INKY_ORIGIN and restart Pi."] });
       client = createConnection(path);
       send = messages(client, receive);
@@ -98,7 +98,7 @@ export function deviceDialog(ctx: ExtensionCommandContext, active: { origin: str
     function receive(message: Record<string, unknown>) {
       const { qr, username, account, computer, phone, digits, confirm, result } = message;
       if (typeof result === "string") {
-        // A helper from an earlier Pi session may still send the old link message.
+        // A bridge from an earlier Pi session may still send the old link message.
         if (result.startsWith("Phone linked")) {
           invitation = typeof message.invitation === "string" ? message.invitation : "";
           const shared = sharing();

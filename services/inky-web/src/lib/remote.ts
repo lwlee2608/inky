@@ -71,7 +71,7 @@ async function handshake({ account, view }: Session, link: Link, data: string, s
   const senderPublicKey = await suite.kem.deserializePublicKey(decode(exchange));
   const text = new TextEncoder();
   const info = text.encode(JSON.stringify(["inky/remote/list", ...fields, ours]));
-  // Selection is sequence zero on the phone → helper stream. Commands cannot
+  // Selection is sequence zero on the phone → bridge stream. Commands cannot
   // move to another selection, sign-in or socket.
   const input = selected ? await suite.createSenderContext({ senderKey: recipientKey, recipientPublicKey: senderPublicKey,
     info: text.encode(JSON.stringify(["inky/remote/select", ...fields, ours])) }) : undefined;
@@ -98,7 +98,7 @@ async function handshake({ account, view }: Session, link: Link, data: string, s
       const raw = await stream.open(decode(frame.ct));
       const snapshot = JSON.parse(new TextDecoder().decode(raw));
       if (snapshot === null && previous) return; // encrypted heartbeat
-      // Older helpers send the list without a computer name.
+      // Older bridges send the list without a computer name.
       const list = Array.isArray(snapshot) ? snapshot : snapshot.shares;
       const hostname = typeof snapshot.hostname === "string" && /^[\p{L}\p{N}_.-]{1,253}$/u.test(snapshot.hostname) ? snapshot.hostname : undefined;
       if (!Array.isArray(list) || list.length > 16 || !list.every(item => typeof item.id === "string" &&

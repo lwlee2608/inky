@@ -11,7 +11,7 @@ import { matchesKey, truncateToWidth } from "@earendil-works/pi-tui";
 import { deviceDialog } from "./devices.ts";
 
 // Preserve local CA trust, never arbitrary Node flags, credentials or TLS bypasses.
-export function helperOptions(origin: string) {
+export function bridgeOptions(origin: string) {
   const { HOME, DBUS_SESSION_BUS_ADDRESS, NODE_EXTRA_CA_CERTS, NODE_USE_SYSTEM_CA, SSL_CERT_FILE, SSL_CERT_DIR, NODE_OPTIONS } = process.env;
   const args = [...(NODE_OPTIONS ?? "").split(/\s+/), ...process.execArgv];
   return {
@@ -20,9 +20,9 @@ export function helperOptions(origin: string) {
   };
 }
 
-// A session socket is a lease: even SIGKILL closes it. The detached helper
+// A session socket is a lease: even SIGKILL closes it. The detached bridge
 // survives the terminal that launched it, but not the last lease.
-function attach(origin: string, helper: URL, lost: () => void, receive: (frame: Record<string, unknown>) => void) {
+function attach(origin: string, bridge: URL, lost: () => void, receive: (frame: Record<string, unknown>) => void) {
   const { path } = local(origin);
   let closed = false;
   let ready = false;
@@ -45,8 +45,8 @@ function attach(origin: string, helper: URL, lost: () => void, receive: (frame: 
     socket.once("error", (error: NodeJS.ErrnoException) => {
       if (closed || !["ENOENT", "ECONNREFUSED"].includes(error.code ?? "") || performance.now() - lastLaunch < 2000) return;
       lastLaunch = performance.now();
-      const { env, execArgv } = helperOptions(origin);
-      const child = spawn(process.execPath, [...execArgv, fileURLToPath(helper)], { env, detached: true, stdio: "ignore" });
+      const { env, execArgv } = bridgeOptions(origin);
+      const child = spawn(process.execPath, [...execArgv, fileURLToPath(bridge)], { env, detached: true, stdio: "ignore" });
       child.on("error", () => {});
       child.unref();
     });
@@ -73,8 +73,8 @@ function attach(origin: string, helper: URL, lost: () => void, receive: (frame: 
 }
 
 export default function inky(pi: ExtensionAPI) {
-  const helper = import.meta.url.endsWith(".ts") ? "./helper.ts" : "./helper.js";
-  registerInky(pi, new URL(helper, import.meta.url));
+  const bridge = import.meta.url.endsWith(".ts") ? "./bridge.ts" : "./bridge.js";
+  registerInky(pi, new URL(bridge, import.meta.url));
 }
 
 function webOrigin() {
@@ -120,7 +120,7 @@ function accessChoice(ctx: ExtensionCommandContext, title: string, options: stri
   }, { overlay: true, overlayOptions: { width: "100%" }, blocked: { kind: "permission", message: "Review terminal access" } });
 }
 
-export function registerInky(pi: ExtensionAPI, helper: URL, connect = attach) {
+export function registerInky(pi: ExtensionAPI, bridge: URL, connect = attach) {
   let cancel: (() => void) | undefined;
   let session: ReturnType<typeof attach> | undefined;
   let shared: { id: string; ctx: ExtensionCommandContext; timer: NodeJS.Timeout; flush?: NodeJS.Timeout; busy?: boolean; active?: boolean; run?: string; leaf?: string | null;
@@ -186,7 +186,7 @@ export function registerInky(pi: ExtensionAPI, helper: URL, connect = attach) {
     clearInterval(timer);
     clearTimeout(flush);
     ctx.ui.setWidget("inky", undefined);
-    if (lost) ctx.ui.notify("Sharing stopped. Check the Inky helper.", "warning");
+    if (lost) ctx.ui.notify("Sharing stopped. Check Inky Bridge.", "warning");
   }
   function update(poll = false, change = false) {
     if (!shared) return;
@@ -214,7 +214,7 @@ export function registerInky(pi: ExtensionAPI, helper: URL, connect = attach) {
   }
   pi.on("session_start", () => {
     const origin = webOrigin();
-    if (!session && origin) session = connect(origin, helper, () => { phones = []; end(true); }, receive);
+    if (!session && origin) session = connect(origin, bridge, () => { phones = []; end(true); }, receive);
   });
   pi.on("session_shutdown", () => {
     end();
@@ -286,7 +286,7 @@ export function registerInky(pi: ExtensionAPI, helper: URL, connect = attach) {
       } else if (action !== "share") {
         return ctx.ui.notify("Run /inky to choose an action.", "warning");
       }
-      if (!active.ready) return ctx.ui.notify("Helper unavailable. Reopen /inky in a moment.", "warning");
+      if (!active.ready) return ctx.ui.notify("Inky Bridge unavailable. Reopen /inky in a moment.", "warning");
       // Observe before the share decision: a desk run may start or enter settlement.
       prompts.observe(ctx);
       const attempt = ++epoch;

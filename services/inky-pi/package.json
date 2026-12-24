@@ -1,6 +1,6 @@
 {
   "name": "@lwlee2608/pi-inky",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Remote control for the Pi coding agent from your phone. Scan a QR code to follow live sessions, send prompts, and steer or stop Pi. End-to-end encrypted, with no server to set up.",
   "type": "module",
   "license": "MIT",

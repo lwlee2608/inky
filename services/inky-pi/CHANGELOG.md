@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.1.3]
 
 - Fix `/inky` when another Pi session uses a different Inky server. Each server address now has its own connection.
 - Rename the local helper to Inky Bridge.

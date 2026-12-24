@@ -8,7 +8,7 @@ import test from "node:test";
 import { WebSocketServer } from "ws";
 import { messages } from "../src/local.ts";
 
-async function startHelper(t, script, args = [], execArgv = [], home = mkdtempSync("/tmp/inky-runtime-")) {
+async function startBridge(t, script, args = [], execArgv = [], home = mkdtempSync("/tmp/inky-runtime-")) {
   const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
   const signal = AbortSignal.timeout(5000);
   t.after(() => {
@@ -18,11 +18,11 @@ async function startHelper(t, script, args = [], execArgv = [], home = mkdtempSy
   });
   await once(server, "listening", { signal });
   const origin = `http://localhost:${server.address().port}`;
-  const helper = fork(new URL(script, import.meta.url), args, {
+  const bridge = fork(new URL(script, import.meta.url), args, {
     env: { HOME: home, INKY_ORIGIN: origin }, execArgv,
   });
-  t.after(() => helper.kill());
-  await once(helper, "message", { signal });
+  t.after(() => bridge.kill());
+  await once(bridge, "message", { signal });
   const id = createHash("sha256").update(origin).digest("hex").slice(0, 16);
   const path = `${home}/.inky/${id}.sock`;
   assert.equal(statSync(path).mode & 0o077, 0);
@@ -32,13 +32,13 @@ async function startHelper(t, script, args = [], execArgv = [], home = mkdtempSy
     messages(socket, message => socket.emit("reply", message))({ origin, role });
     return socket;
   }
-  return { home, helper, server, signal, connect };
+  return { home, bridge, server, signal, connect };
 }
 
-test("helper discards an unused QR after sleep even if the socket stays open", async t => {
+test("bridge discards an unused QR after sleep even if the socket stays open", async t => {
   // Only the test process advances wall time; keep real timers and monotonic time.
   const preload = `process.once('message', () => { const now = Date.now(); Date.now = () => now + 120000; });`;
-  const { helper, server, signal, connect } = await startHelper(t, "./helper.mjs", [], [
+  const { bridge, server, signal, connect } = await startBridge(t, "./bridge.mjs", [], [
     "--import", `data:text/javascript,${encodeURIComponent(preload)}`,
   ]);
   server.on("connection", socket => socket.once("message", () => socket.send(JSON.stringify("A".repeat(26)))));
@@ -50,17 +50,17 @@ test("helper discards an unused QR after sleep even if the socket stays open", a
   const competing = connect("command");
   competing.on("reply", () => assert.fail("Another session received the QR"));
   await once(competing, "close", { signal });
-  helper.send("wake");
+  bridge.send("wake");
   await once(scan, "close", { signal });
   assert.equal(session.destroyed, false);
   session.destroy();
-  assert.deepEqual(await once(helper, "exit", { signal }), [0, null]);
+  assert.deepEqual(await once(bridge, "exit", { signal }), [0, null]);
 });
 
 for (const stage of ["startup", "command"]) {
   test(`pending ${stage} keychain read serializes commands but not sessions or shutdown`, async t => {
-    const { helper, server, signal, connect } = await startHelper(t, "./delayed-store.mjs", [stage === "startup" ? "2" : "3"]);
-    const waiting = once(helper, "message", { signal });
+    const { bridge, server, signal, connect } = await startBridge(t, "./delayed-store.mjs", [stage === "startup" ? "2" : "3"]);
+    const waiting = once(bridge, "message", { signal });
     const connected = stage === "command" && once(server, "connection", { signal });
     const session = connect("session");
     await once(session, "reply", { signal });
@@ -72,7 +72,7 @@ for (const stage of ["startup", "command"]) {
     }
     const command = connect("command");
     assert.equal((await waiting)[0], "waiting");
-    helper.on("message", () => assert.fail("overlapping keychain access"));
+    bridge.on("message", () => assert.fail("overlapping keychain access"));
     const other = connect("session");
     await once(other, "reply", { signal });
     const competing = connect("command");
@@ -82,7 +82,7 @@ for (const stage of ["startup", "command"]) {
       peer.ping();
       await once(peer, "pong", { signal });
     }
-    const exited = once(helper, "exit", { signal: AbortSignal.timeout(2000) });
+    const exited = once(bridge, "exit", { signal: AbortSignal.timeout(2000) });
     session.destroy();
     other.destroy();
     assert.deepEqual(await exited, [0, null]);
@@ -90,8 +90,8 @@ for (const stage of ["startup", "command"]) {
 }
 
 test("two origins under one home run side by side and exit on their own", async t => {
-  const first = await startHelper(t, "./delayed-store.mjs", ["Infinity"]);
-  const second = await startHelper(t, "./delayed-store.mjs", ["Infinity"], [], first.home);
+  const first = await startBridge(t, "./delayed-store.mjs", ["Infinity"]);
+  const second = await startBridge(t, "./delayed-store.mjs", ["Infinity"], [], first.home);
   async function online({ server, signal, connect }) {
     const connected = once(server, "connection", { signal });
     const session = connect("session");
@@ -105,10 +105,10 @@ test("two origins under one home run side by side and exit on their own", async 
   const a = await online(first);
   const b = await online(second);
   a.session.destroy();
-  assert.deepEqual(await once(first.helper, "exit", { signal: first.signal }), [0, null]);
+  assert.deepEqual(await once(first.bridge, "exit", { signal: first.signal }), [0, null]);
   b.peer.ping();
   await once(b.peer, "pong", { signal: second.signal });
   assert.equal(b.session.destroyed, false);
   b.session.destroy();
-  assert.deepEqual(await once(second.helper, "exit", { signal: second.signal }), [0, null]);
+  assert.deepEqual(await once(second.bridge, "exit", { signal: second.signal }), [0, null]);
 });

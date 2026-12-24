@@ -130,7 +130,7 @@ test("a fresh signed exchange and exact local approval protect a single ordered 
   assert.deepEqual(frames, [{ id }]);
 });
 
-test("helper binds commands and final checks to one reader, approval, share and matching run", async t => {
+test("bridge binds commands and final checks to one reader, approval, share and matching run", async t => {
   const root = mkdtempSync("/tmp/inky-input-");
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const origin = "https://inky.test", account = "42", nonce = "B".repeat(26), view = "D".repeat(26);

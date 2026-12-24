@@ -6,7 +6,7 @@
   Your computer                   Inky server             Your phone
 ┌──────────────────────┐        ┌─────────────┐        ┌─────────────┐
 │ Pi A ──┐             │        │             │        │             │
-│        ├──► Helper ──┼──WSS──►│    Relay    │◄──WSS──┼── Web app   │
+│        ├──► Bridge ──┼──WSS──►│    Relay    │◄──WSS──┼── Web app   │
 │ Pi B ──┘      ▲      │        │             │        │      ▲      │
 └───────────────┼──────┘        └─────────────┘        └──────┼──────┘
                 │                                             │
@@ -27,7 +27,7 @@ The phone needs no direct access to your computer.
     │ └────────┼────────────────────────────────────────┘ │
     │          │ Unix socket                              │
     │   ┌──────▼──────┐             ┌─────────────────┐   │
-┌───┼──►│    Helper   │◄───────────►│    Key store    │   │
+┌───┼──►│    Bridge   │◄───────────►│    Key store    │   │
 │   │   └──────┬──────┘             └─────────────────┘   │
 │   └──────────┼──────────────────────────────────────────┘
 │              │ WSS
@@ -58,13 +58,13 @@ The HPKE line on the left is the end-to-end encryption. The server forwards this
 | Extension       | Shows the `/inky` menu, reads chat, runs approved commands       |
 | Pi              | Runs the session and tools. Works without Inky                   |
 | Model API       | Answers the model calls that Pi makes                            |
-| Helper          | Tracks shares and grants, encrypts snapshots, decrypts commands  |
+| Bridge          | Tracks shares and grants, encrypts snapshots, decrypts commands  |
 | Key store       | Keeps the device key of the computer                             |
 | nginx           | Serves the web app and forwards `/api` to the Go server          |
 | Auth            | Handles GitHub sign-in and sessions                              |
 | Pairing         | Links and removes devices                                        |
 | Presence        | Tracks which computers are online                                |
-| Relay           | Forwards encrypted frames between helper and phone               |
+| Relay           | Forwards encrypted frames between bridge and phone               |
 | SQLite          | Stores users, devices and links                                  |
 | Web app         | Shows terminals, decrypts snapshots, encrypts commands           |
 | Browser storage | Keeps the device key of the phone and the outstanding request ID |
@@ -74,8 +74,8 @@ All endpoints below start with `/api/v1`.
 
 | Endpoint              | Opened by | Purpose                                       |
 | --------------------- | --------- | --------------------------------------------- |
-| `WSS /pair/presence`  | Helper    | Online status and all encrypted phone traffic |
-| `WSS /pair/computer`  | Helper    | Link a phone, or manage links                 |
+| `WSS /pair/presence`  | Bridge    | Online status and all encrypted phone traffic |
+| `WSS /pair/computer`  | Bridge    | Link a phone, or manage links                 |
 | `WSS /pair/phone`     | Phone     | Link this browser after the QR scan           |
 | `WSS /pair/remote`    | Phone     | View one computer and send commands           |
 | `POST /pair/confirm`  | Phone     | Confirm the link                              |
@@ -83,15 +83,15 @@ All endpoints below start with `/api/v1`.
 | `POST /pair/devices`  | Phone     | List or remove devices                        |
 | `/auth/*`             | Phone     | GitHub sign-in, session and sign-out          |
 
-## One helper per origin
+## One bridge per origin
 
-Pi sessions that use the same `INKY_ORIGIN` share one helper. It exits when its last session closes.
+Pi sessions that use the same `INKY_ORIGIN` share one bridge. It exits when its last session closes.
 
 ```text
 ┌─ Terminal A ─────┐
 │ Pi + extension   ├──┐
 └──────────────────┘  │ ~/.inky/<hash>.sock ┌──────────┐   One WebSocket
-                      ├────────────────────►│  Helper  ├──────────────────► Relay
+                      ├────────────────────►│  Bridge  ├──────────────────► Relay
 ┌─ Terminal B ─────┐  │     Unix socket     └──────────┘
 │ Pi + extension   ├──┘
 └──────────────────┘
@@ -100,12 +100,12 @@ Pi sessions that use the same `INKY_ORIGIN` share one helper. It exits when its 
 | Component                | What it keeps                                   |
 | ------------------------ | ----------------------------------------------- |
 | Pi process               | Session, files, tools, model credentials        |
-| Helper (one per origin)  | Active shares and control grants                |
+| Bridge (one per origin)  | Active shares and control grants                |
 | Relay                    | Account and device links, no chat history       |
 | Browser                  | Current view in memory, device key in IndexedDB |
 
-The helper uses the OS credential store where available.
-The extensions and helper exchange newline-delimited JSON through a private Unix socket.
+The bridge uses the OS credential store where available.
+The extensions and bridge exchange newline-delimited JSON through a private Unix socket.
 
 ## Who can see or control a terminal?
 
@@ -128,7 +128,7 @@ See [Device setup](device-pairing.md) and [Terminal access](overview.md).
 ## How the devices connect
 
 ```text
-  Helper                         Relay                         Browser
+  Bridge                         Relay                         Browser
      │                             │                              │
      │──── Open /presence ────────►│                              │
      │◄─── Random challenge ───────│                              │
@@ -142,14 +142,14 @@ See [Device setup](device-pairing.md) and [Terminal access](overview.md).
      │◄─── Encrypted command ──────│◄─── Encrypted command ───────│
 ```
 
-These paths use the prefix `/api/v1/pair`. The helper uses `/computer` to link and manage devices.
+These paths use the prefix `/api/v1/pair`. The bridge uses `/computer` to link and manage devices.
 The Pi extension shows the QR code and collects the approval.
-The helper signs the challenge, origin, account and computer ID.
+The bridge signs the challenge, origin, account and computer ID.
 
 ### What can the relay read?
 
 ```text
-Helper                      Relay                       Browser
+Bridge                      Relay                       Browser
   │◄──── TLS connection ─────►│◄──── TLS connection ──────►│
   │                           │                            │
   │◄──────────── End-to-end encryption (HPKE) ────────────►│
@@ -159,7 +159,7 @@ Helper                      Relay                       Browser
 - **Visible to the relay:** Account and device IDs, message sizes and times.
 - **Private to the endpoints:** Hostnames, terminal names, chat, questions and commands.
 
-The helper and browser use device keys and the confirmed link to authenticate fresh P-256 ECDH keys.
+The bridge and browser use device keys and the confirmed link to authenticate fresh P-256 ECDH keys.
 Hybrid Public Key Encryption (HPKE) protects message content. Trust the web app host: its JavaScript can read decrypted text.
 
 ## How a reply reaches the phone
@@ -167,7 +167,7 @@ Hybrid Public Key Encryption (HPKE) protects message content. Trust the web app 
 **The phone gets a snapshot, not a copy of the terminal screen.**
 
 ```text
-Pi ────► Extension ────► Helper ────► Relay ────► Phone
+Pi ────► Extension ────► Bridge ────► Relay ────► Phone
 events   collect         encrypt      forward     decrypt
 ```
 
@@ -186,14 +186,14 @@ Chat and any open question share about 10 KB, so Inky can shorten long messages 
 ## How a phone command reaches Pi
 
 ```text
-Phone               Helper             Extension
+Phone               Bridge             Extension
   │── Command ────────►│── Command ───────►│
   │◄─ Challenge ───────│◄─ Ready ──────────│
   │── Confirm ────────►│── Confirmed ─────►│ Act
   │◄─ Receipt ─────────│◄─ Result ─────────│
 ```
 
-The helper checks the control grant, request ID, deadline and run. The extension checks the state of Pi.
+The bridge checks the control grant, request ID, deadline and run. The extension checks the state of Pi.
 
 The challenge proves that the same phone connection is still live just before Pi acts.
 If a check fails, Pi does not act. The receipt says `rejected`, or `uncertain` if the connection was lost.
@@ -216,7 +216,7 @@ If a check fails, Pi does not act. The receipt says `rejected`, or `uncertain` i
 The browser tab retains the outstanding request ID, not the command text.
 Inky does not queue offline commands, resend uncertain commands or extend control after a reconnect.
 
-| Helper connection   | Limit                           |
+| Bridge connection   | Limit                           |
 | ------------------- | ------------------------------- |
 | WebSocket handshake | 5 seconds                       |
 | No ping from relay  | Close after 15 seconds          |
@@ -225,9 +225,9 @@ Inky does not queue offline commands, resend uncertain commands or extend contro
 
 | Phone connection | Limit                       |
 | ---------------- | --------------------------- |
-| Helper heartbeat | Every 4 seconds             |
+| Bridge heartbeat | Every 4 seconds             |
 | No valid update  | Reconnect after 10 seconds  |
 | Retry delay      | 1, 2, 4, 8, then 10 seconds |
 
-A session switch, reload, Pi exit or loss of the helper ends the share. A new share requires approval.
+A session switch, reload, Pi exit or loss of the bridge ends the share. A new share requires approval.
 The phone cannot run Pi if your computer sleeps.

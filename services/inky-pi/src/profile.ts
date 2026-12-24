@@ -30,7 +30,7 @@ export async function hasSecretService(bus: MessageBus) {
   } finally { bus.connection.stream.destroy(); }
 }
 
-// Both the probe and the native keyring run in this private helper.
+// Both the probe and the native keyring run in this private bridge.
 export function sessionBusAddress(env: NodeJS.ProcessEnv, socket: string) {
   if (env.DBUS_SESSION_BUS_ADDRESS) return env.DBUS_SESSION_BUS_ADDRESS;
   if (!lstatSync(socket, { throwIfNoEntry: false })) return null;

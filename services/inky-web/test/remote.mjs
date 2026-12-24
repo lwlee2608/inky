@@ -82,7 +82,7 @@ async function list(browser) {
   assert.equal(await terminals(a).count(), 0);
   assert.equal(await a.getByText("Next release").count(), 0);
   assert.deepEqual(await connections(), before);
-  console.log("list: unshare cleared both lists; after offline forget, only the remaining phone saw the new share on one helper connection");
+  console.log("list: unshare cleared both lists; after offline forget, only the remaining phone saw the new share on one bridge connection");
   await b.context().setOffline(true);
   await terminals(b).waitFor({ state: "hidden", timeout: 12000 });
   await pi.type("/name After reconnect");
@@ -833,9 +833,9 @@ async function prompt(browser) {
   }
   console.log("prompt: stale and failed sends retained the draft without showing an earlier success");
   // A successful send only means the browser accepted the bytes. Drop the
-  // first encrypted command before the helper can replace its old receipt.
+  // first encrypted command before the bridge can replace its old receipt.
   await interceptInput(a, 1, "disconnect");
-  await editor(a).fill("Lost before helper admission");
+  await editor(a).fill("Lost before bridge admission");
   await editor(a).evaluate(field => {
     field.form.requestSubmit();
     // Edit the next draft while the retry awaits encryption.
@@ -849,9 +849,9 @@ async function prompt(browser) {
   await editor(a).waitFor();
   assert.equal(await a.getByText("Prompt started.").count(), 0);
   await a.getByText(/outcome uncertain/).waitFor();
-  assert.equal(await a.getByText("Lost before helper admission").count(), 0);
+  assert.equal(await a.getByText("Lost before bridge admission").count(), 0);
   assert.equal(await editor(a).inputValue(), "");
-  assert(!await a.evaluate(() => JSON.stringify(sessionStorage).includes("Lost before helper admission")));
+  assert(!await a.evaluate(() => JSON.stringify(sessionStorage).includes("Lost before bridge admission")));
   console.log("prompt: reload after a lost first frame did not claim the previous success or replay text");
   // Pause the final frame so the desk can interrupt startup.
   async function holdConfirmation(text) {
@@ -1025,7 +1025,7 @@ async function prompt(browser) {
   await approve(otherID);
   await editor(b).waitFor();
   // Keep B's authenticated stream open but delay its actual encrypted command
-  // until A replaces it. The helper must reject it, not merely hide the form.
+  // until A replaces it. The bridge must reject it, not merely hide the form.
   await interceptInput(b, 1, "hold");
   await editor(b).fill("Former controller");
   await b.getByRole("button", { name: "Send prompt" }).click();
@@ -1042,7 +1042,7 @@ async function prompt(browser) {
   })));
   await readOnly(b);
   assert.equal(await a.getByText("Former controller").count(), 0);
-  console.log("prompt: the helper rejected the second phone's encrypted command after local replacement");
+  console.log("prompt: the bridge rejected the second phone's encrypted command after local replacement");
   const priorDeadline = await deadline();
   await holdConfirmation("Do not restore across renewal");
   await approve();

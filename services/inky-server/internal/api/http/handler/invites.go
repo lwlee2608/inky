@@ -106,7 +106,7 @@ func (s *Invites) admit(c *gin.Context, slots chan struct{}) bool {
 }
 
 func (s *Invites) native(c *gin.Context) *websocket.Conn {
-	// Native helper only. No ambient browser credentials.
+	// Native bridge only. No ambient browser credentials.
 	if c.GetHeader("Origin") != "" || c.GetHeader("Cookie") != "" || c.GetHeader("X-Inky-Origin") != s.WebOrigin {
 		c.Status(http.StatusForbidden)
 		return nil

@@ -63,7 +63,7 @@ function payload(shares: Share[], reader: Reader, heartbeat: boolean, control?: 
     if (!heartbeat) return;
     if (reader.selected && !control) return { bytes: Buffer.from("null"), sent };
   }
-  // Refresh helper time on heartbeats without forcing a packet on every
+  // Refresh bridge time on heartbeats without forcing a packet on every
   // unrelated chat update. The phone need not have a synchronized clock.
   if (selected && "control" in selected) Object.assign(selected.control as object, { issued: Date.now() });
   if (selected && conversation) Object.assign(selected, same ? { unchanged: true } : { conversation });
@@ -77,7 +77,7 @@ function payload(shares: Share[], reader: Reader, heartbeat: boolean, control?: 
   return { bytes: Buffer.from(JSON.stringify(snapshot)), sent };
 }
 
-// The helper challenges each reader with a fresh signed exchange key. Neither
+// The bridge challenges each reader with a fresh signed exchange key. Neither
 // a login nor replaying a signed phone response can open another stream.
 export function remote(origin: string, account: string, device: Device, nonce: string,
     list: () => Share[], send: (frame: object) => void) {

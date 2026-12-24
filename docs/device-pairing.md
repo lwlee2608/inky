@@ -52,8 +52,8 @@ INKY_ORIGIN=http://localhost:3000 pnpm -C services/inky-pi exec pi -e ./src/inde
 
 ## Reconnect or remove a device
 
-- Start Pi with the same extension, OS profile and origin. These sessions share one private helper in `~/.inky`.
-  Close the last session to go offline. No login service or manual helper start is needed.
+- Start Pi with the same extension, OS profile and origin. These sessions share one private bridge in `~/.inky`.
+  Close the last session to go offline. No login service or manual bridge start is needed.
 - The app refreshes status every few seconds. **Status unavailable** means the browser could not check.
   A dead computer connection normally expires within ten seconds. Restore the network and allow about half a minute
   for a retry. Unlock the OS credential store if needed. Keep the profile directory private and intact.

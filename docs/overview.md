@@ -96,7 +96,7 @@ bytes including selections and notes. Prompt and steer text have the same byte l
   control until the original deadline. Sign-out does **not** revoke a phone.
 - **Withdraw control:** Press **F6** in Pi, even while Ask User owns the editor. This keeps read access and the
   desk form open. In `/inky`, choose **Withdraw control** or use **Change access** to renew or replace approval.
-- **Stop sharing:** Choose **Stop sharing** in `/inky`. A session switch, reload, exit or loss of the local helper
+- **Stop sharing:** Choose **Stop sharing** in `/inky`. A session switch, reload, exit or loss of the local bridge
   also ends the share. A new share needs new approval.
 - **Lost phone:** Choose **Forget a phone** in `/inky` to unlink it from this computer, or
   [remove the device from the account](device-pairing.md#reconnect-or-remove-a-device).
@@ -104,11 +104,11 @@ bytes including selections and notes. Prompt and steer text have the same byte l
 
 ## What stays private
 
-The original Pi process keeps the session, files, tools and model credentials. One local helper per origin
-connects the terminals to the Go relay through one outbound connection. The helper uses `~/.inky` and the OS
+The original Pi process keeps the session, files, tools and model credentials. One local bridge per origin
+connects the terminals to the Go relay through one outbound connection. The bridge uses `~/.inky` and the OS
 credential store where available. The browser keeps its private device key in IndexedDB. Keep both profiles safe.
 
-The browser and helper authenticate fresh encryption keys with their device keys and confirmed link. The relay
+The browser and bridge authenticate fresh encryption keys with their device keys and confirmed link. The relay
 can see account and device identities, traffic timing and sizes. It cannot see hostnames, terminal names, chat,
 questions or commands. The server stores GitHub usernames and IDs, device links, sign-up dates, last visits and
 active days. Admins can list usernames and visit data. Server logs record IP addresses, browser user agents and

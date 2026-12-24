@@ -27,7 +27,7 @@ func deviceService(t *testing.T) *Service {
 }
 
 func TestRemoteReaderLifetime(t *testing.T) {
-	for _, event := range []string{"logout", "expiry", "forget", "replace link", "replace helper", "remove phone", "remove computer"} {
+	for _, event := range []string{"logout", "expiry", "forget", "replace link", "replace bridge", "remove phone", "remove computer"} {
 		t.Run(event, func(t *testing.T) {
 			s := deviceService(t)
 			ctx := t.Context()
@@ -52,7 +52,7 @@ func TestRemoteReaderLifetime(t *testing.T) {
 				select {
 				case <-changes:
 				default:
-					t.Fatal("helper not notified of committed links")
+					t.Fatal("bridge not notified of committed links")
 				}
 				ids, err := s.Invitations(ctx, link.Computer)
 				if err != nil || want == "" && len(ids) != 0 || want != "" && (len(ids) != 1 || ids[0] != want) {
@@ -94,7 +94,7 @@ func TestRemoteReaderLifetime(t *testing.T) {
 				replacement := link
 				replacement.Invitation = "second"
 				err = s.Link(ctx, login, replacement, "first:0", live)
-			case "replace helper":
+			case "replace bridge":
 				_, err = s.Connect(ctx, login.Origin, link.Computer, login.Account, func() {})
 			case "remove phone":
 				_, err = s.Devices(ctx, login, link.Phone, link.Phone)

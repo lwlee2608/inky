@@ -23,7 +23,7 @@ function tab(t) {
   return { data, storage };
 }
 
-test("reload before helper admission never turns an old receipt into a new success", t => {
+test("reload before bridge admission never turns an old receipt into a new success", t => {
   const { data } = tab(t);
   const page = reload();
   page.dispatch("A", sent);

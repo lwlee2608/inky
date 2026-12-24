@@ -102,6 +102,6 @@ Inky does not send notifications. To get an alert when Pi needs you, add
 - **Lost phone:** Use **Account devices → Remove** from another browser. Sign-out alone does not revoke access.
 
 To use another trusted Inky server, set `INKY_ORIGIN` to its HTTPS origin without a path or trailing slash.
-Close all Pi sessions first. Restart Pi and open the same address on your phone.
+Restart Pi in each terminal that needs it and open the same address on your phone. Other sessions can stay open.
 
 To uninstall, run `pi remove npm:@lwlee2608/pi-inky`.
